@@ -3,6 +3,7 @@
 
 - Plan-slug: `2026-11-27-lean-agent-waves`
 - Status: locked 2026-11-27
+- Parked: 2026-11-28, until #480's release (0.9.15) ships. Noah, oldest-first triage: AC1 (#563) merges as built; AC2 to AC5 do not start until then, and the 115k versus 101.7k baseline question waits with AC5.
 
 tl;dr: One two-day multi-agent wave (borg-collective session e414a487, Nov 25-27) opened 14 PRs for about $58.48, or $4.18 per PR. 37% of that was agents rewriting their whole context to the prompt cache after idling past its 5-minute lifetime. This directive stops agents from waiting, starts fresh agents instead of waking stale ones, and takes routine ship steps out of agent turns. The gate is 30% of the per-PR baseline ($1.25). The levers in this directive are estimated to reach about 40%, so meeting the gate may need the two levers listed under Non-Goals; that trade-off was accepted when the plan was locked.
 
