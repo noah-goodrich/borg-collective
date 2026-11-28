@@ -64,16 +64,16 @@ Make borg's live evals trustworthy, recorded and scheduled; put every skill and 
   - Evidence: `bats:tests/eval_ledger.bats`
 - [ ] **AC4: Skills are sorted, and the self-firing ones have trigger suites.** A triage table records each skill's invocation mode; slash-command-only skills carry `disable-model-invocation: true`; each self-firing skill has at least 20 labeled queries with at least 40% near-misses, run isolated and in situ. The in-situ runner reads the plugin list from the `system/init` event and aborts on a mismatch.
   - Verify: `jq 'length' evals/triggers/<skill>.json` is 20 or more per self-firing skill; a floor case feeds the runner a wrong plugin list and requires an abort; the listing size before and after is recorded in the PR.
-  - Evidence: `path:evals/triggers`
+  - Evidence: `pr:noah-goodrich/borg-collective#558`
 - [ ] **AC5: The Cortex question is answered, not assumed.** One recorded probe says whether a skill invocation can be detected in Cortex's stream or hook payloads. If it can, the Cortex trigger check is built under a ceiling below the monthly allowance; if not, the check stays advisory. No employer-account run or passive capture happens without Noah's recorded approval.
   - Verify: `docs/evidence/2026-11-cortex-skill-trigger.md` states the finding and the trial end date; `rg -n "employer" docs/evidence/2026-11-cortex-skill-trigger.md` shows the approval line or the words "not approved".
   - Evidence: `path:docs/evidence/2026-11-cortex-skill-trigger.md`
 - [ ] **AC6: The first description hillclimb reports honestly.** For at least one skill: one rewrite from the misfire cases on the 60% train split; held-out never read by the rewrite; accuracy and tokens reported separately; a paired comparison. The change merges only if the held-out gain is outside the interval or the suite has at least 40 queries; otherwise the report says "do not merge".
   - Verify: the report file under `docs/evidence/` carries the paired interval and the token counts; the PR links it.
-  - Evidence: `path:docs/evidence/2026-12-description-hillclimb.md`
+  - Ticked by hand after borg-verify of the step 6 hillclimb PR.
 - [ ] **AC7: Nothing breaks.** `make test`, `make test-bats`, `make lint` and `make eval` are green; `tests/context_budget.bats` is green.
   - Verify: the four make targets and the bats file.
-  - Evidence: `bats:tests/context_budget.bats`
+  - Ticked by hand at the release SHA, when make test, make test-bats, make lint, make eval and tests/context_budget.bats are all green.
 
 ## Testability
 
