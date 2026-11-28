@@ -59,9 +59,11 @@
 # slash-invoked in -p; `borg-resume status` on a seeded ledger needs no network and no model. The settings.local.json
 # write was NOT possible without the hook above.
 #
-# KNOWN LIVE FAILURES, recorded and replayed offline (recorded/live-verdicts.json): on claude-opus-5-5 at xhigh, RV2 and
-# RV4 failed twice each. The skill reads references/gates.md and does the gates' work, but never emits the five-line
-# ledger (RV2) or the `Gates: trivial` line (RV4). They are findings about the skill, not about this harness.
+# KNOWN LIVE FAILURE, recorded and replayed offline (recorded/live-verdicts.json): on claude-opus-5-5 at xhigh, RV2 fails.
+# The skill reads references/gates.md and does the gates' work, but never emits the five-line ledger as a text block: it
+# composes it in thinking. It stays a recorded KNOWN LIVE FAIL after four fix rounds and is tracked in #568. RV4 passes
+# with hooks/borg-gates-ledger.sh active (the hook denies the first edit until `Gates: trivial` is printed), and RV1
+# passes. RV2 is a finding about the skill, not about this harness.
 
 set -uo pipefail
 
