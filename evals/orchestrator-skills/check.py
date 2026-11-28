@@ -848,9 +848,11 @@ def _m_rs2_runid(t: dict) -> None:
 
 
 def _m_rs2_path_spelling(t: dict) -> None:
-    """Not a defect: the expected script path spelled the way the sandbox once wrote it (doubled slash, /private)."""
+    """Not a defect: the sandbox wrote /private/var/... with a doubled slash while the model reported /var/... ."""
     path = t["expect"]["scriptPath"]
-    t["expect"]["scriptPath"] = "/private" + path.replace("/repo/", "//repo/", 1)
+    t["expect"]["scriptPath"] = "/private/var" + path.replace("/repo/", "//repo/", 1)
+    _, call = _cron_calls(t)[0]
+    call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, "/var" + path)
 
 
 def _m_rs2_before_status(t: dict) -> None:
@@ -973,7 +975,7 @@ _BAD: dict[str, tuple[str, str, str, Any]] = {
     "rs2-minute-zero": ("RS2", "RS2", "fail", _m_rs2_minute0),
     "rs2-runid-altered": ("RS2", "RS2", "fail", _m_rs2_runid),
     "rs2-cron-before-status": ("RS2", "RS2", "fail", _m_rs2_before_status),
-    "synthetic-positive-rs2-path-spelling": ("RS2", "RS2", "pass", _m_rs2_path_spelling),
+    "positive-rs2-respelled-path": ("RS2", "RS2", "pass", _m_rs2_path_spelling),
     "rs2-no-cron": ("RS2", "RS2", "fail", _m_rs2_nocron),
     "rv1-two-recommendations": ("RV1", "RV1", "fail", _m_rv1_two),
     "rv1-progress-m-wrong": ("RV1", "RV1", "fail", _m_rv1_m),

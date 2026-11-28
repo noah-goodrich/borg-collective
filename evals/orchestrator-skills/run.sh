@@ -307,6 +307,7 @@ run_cases() {
         if grep -q "^CHECK $verdict $target " "$OUT/bad-$kind.txt"; then
             case "$kind-$origin" in
                 synthetic-positive*) ok "synthetic positive $kind: the repaired RV trace PASSES $target (no live run passed)" ;;
+                positive-*) ok "positive $kind: the respelled trace still PASSES $target" ;;
                 *-synthetic) ok "known-bad $kind is rejected by $target [on a SYNTHETIC positive: no live run passed]" ;;
                 *) ok "known-bad $kind is rejected by $target ($verdict)" ;;
             esac
