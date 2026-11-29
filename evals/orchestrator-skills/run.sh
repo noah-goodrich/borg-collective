@@ -414,6 +414,10 @@ _plant_run() {
 _allow_write_cases() {
     local want="/private/var/folders/zz/T/sb/repo/.claude/settings.local.json" path out bad_n=0
     local other="/var/folders/zz/T/sb/repo/other.json" hook="$HERE/allow-write.sh"
+    if ! command -v jq >/dev/null 2>&1; then
+        skip "ALLOWWRITE jq not found -- the hook reads its payload with jq"
+        return 0
+    fi
     for path in "$want" "${want#/private}" "${want/T\/sb/T\/\/sb}"; do
         out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
         case "$out" in
