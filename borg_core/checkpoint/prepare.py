@@ -29,10 +29,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 VERSION_LINE = "borg checkpoint-prepare v1"
-PLAN_TRACKED_HINT = (
-    "(tracked by git; still read as the plan. Migrate: git rm --cached PROJECT_PLAN.md, move it to "
-    "docs/plans/directives/<date>-<slug>.md, then borg start <slug>)"
-)
+PLAN_TRACKED_LEAD = "(tracked by git; still read as the plan. Migrate: git rm --cached {rel}, "
+LEGACY_PLAN = "docs/plans/PROJECT_PLAN.md"
+
+
+def plan_tracked_hint(tracked: str, stem: str) -> str:
+    """The migration hint for a tracked plan: the path actually found, and the `<date>-<slug>` stem `borg start` needs.
+
+    Without a known stem (no directive yet) it says to move the file to the directives directory first."""
+    rel = LEGACY_PLAN if tracked.replace("\\", "/").endswith("/" + LEGACY_PLAN) else "PROJECT_PLAN.md"
+    lead = PLAN_TRACKED_LEAD.format(rel=rel)
+    if stem:
+        return f"{lead}then borg start {stem})"
+    return f"{lead}move it to docs/plans/directives/<date>-<slug>.md, then borg start <date>-<slug>)"
+
 
 MAX_OUTPUT_BYTES = 24576
 MAX_BODY_BYTES = 6144
@@ -92,6 +102,7 @@ class Facts:  # pylint: disable=too-many-instance-attributes
     checkpoint_path: str = "unknown"
     plan: str = ""
     plan_tracked: str = ""
+    plan_stem: str = ""
     source_dir: str = "unknown"
     git_status: str | None = None
     git_reason: str = "not read"
@@ -207,7 +218,9 @@ def _assemble(facts: Facts, body_limit: int) -> list[str]:
         # Only when tracked, so the default document is byte-identical to before. PLAN still names the plan (a tracked
         # plan is read as before, expand before contract); this line only warns, and PLAN is `none` when the tracked
         # plan is a dangling link (#538).
-        lines.append(f"PLAN_TRACKED: {_one_line(facts.plan_tracked)} {PLAN_TRACKED_HINT}")
+        lines.append(
+            f"PLAN_TRACKED: {_one_line(facts.plan_tracked)} {plan_tracked_hint(facts.plan_tracked, facts.plan_stem)}"
+        )
     lines.append(f"BORG_SOURCE_DIR: {_one_line(facts.source_dir)}")
     lines.extend(_git_block(facts.git_status, facts.git_reason))
     if facts.manifest_stem:

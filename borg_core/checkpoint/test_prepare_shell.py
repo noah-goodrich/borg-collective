@@ -128,6 +128,19 @@ def test_a_tracked_dangling_link_is_reported_and_is_no_plan(tmp_path):
     facts = prepare_shell.gather(str(repo))
     assert facts.plan == ""
     assert facts.plan_tracked.endswith("PROJECT_PLAN.md")
+    assert facts.plan_stem == ""
+
+
+def test_directive_stem_is_the_full_stem_of_a_linked_directive_else_empty(tmp_path):
+    repo = _git_repo(tmp_path)
+    directives = repo / "docs" / "plans" / "directives"
+    directives.mkdir(parents=True)
+    (directives / "2026-11-29-my-slug.md").write_text("x")
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/2026-11-29-my-slug.md")
+    assert prepare_shell.directive_stem(str(repo / "PROJECT_PLAN.md")) == "2026-11-29-my-slug"
+    (repo / "docs" / "plans" / "PROJECT_PLAN.md").write_text("x")
+    assert prepare_shell.directive_stem(str(repo / "docs" / "plans" / "PROJECT_PLAN.md")) == ""
+    assert prepare_shell.directive_stem("") == ""
 
 
 # ------------------------------------------------------------------------------------ git status

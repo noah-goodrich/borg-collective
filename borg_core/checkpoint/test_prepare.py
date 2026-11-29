@@ -98,6 +98,35 @@ def test_plan_tracked_line_appears_only_for_a_tracked_plan():
     assert "leak" not in tracked[0]
 
 
+def _tracked_line(path: str, stem: str = "") -> str:
+    lines = prepare.render(_facts(plan=path, plan_tracked=path, plan_stem=stem)).splitlines()
+    return [line for line in lines if line.startswith("PLAN_TRACKED")][0]
+
+
+def test_plan_tracked_hint_names_the_root_path_and_the_stem_when_known():
+    line = _tracked_line("/work/repo/PROJECT_PLAN.md", "2026-11-29-my-slug")
+    assert "git rm --cached PROJECT_PLAN.md" in line
+    assert "borg start 2026-11-29-my-slug" in line
+    assert "move it to" not in line
+
+
+def test_plan_tracked_hint_names_the_legacy_path():
+    line = _tracked_line("/work/repo/docs/plans/PROJECT_PLAN.md", "2026-11-29-my-slug")
+    assert "git rm --cached docs/plans/PROJECT_PLAN.md" in line
+    assert "git rm --cached PROJECT_PLAN.md" not in line
+
+
+def test_plan_tracked_hint_says_to_move_the_file_when_no_stem_is_known():
+    for path, rel in (
+        ("/work/repo/PROJECT_PLAN.md", "PROJECT_PLAN.md"),
+        ("/work/repo/docs/plans/PROJECT_PLAN.md", "docs/plans/PROJECT_PLAN.md"),
+    ):
+        line = _tracked_line(path)
+        assert f"git rm --cached {rel}" in line
+        assert "move it to docs/plans/directives/<date>-<slug>.md" in line
+        assert "borg start <date>-<slug>" in line
+
+
 def test_borg_source_dir_is_a_path_line_and_unknown_by_default():
     assert "BORG_SOURCE_DIR: unknown" in prepare.render(_facts()).splitlines()
     assert "BORG_SOURCE_DIR: /opt/borg" in prepare.render(_facts(source_dir="/opt/borg")).splitlines()

@@ -130,6 +130,20 @@ def plan_tracked(root: str, plan: str, budget: Budget) -> bool:
     return answer is not None and answer[0] == 0
 
 
+def directive_stem(plan: str) -> str:
+    """The `<date>-<slug>` stem `borg start` needs, when `plan` is a link to a directive under docs/plans/directives.
+
+    "" when `plan` is a plain file, a dangling link or a link elsewhere: no directive exists yet."""
+    if not plan or not os.path.islink(plan):
+        return ""
+    target = os.path.realpath(plan)
+    if not os.path.isfile(target) or os.path.basename(os.path.dirname(target)) != "directives":
+        return ""
+    if not target.endswith(".md"):
+        return ""
+    return os.path.basename(target)[: -len(".md")]
+
+
 def source_dir() -> str:
     """The directory holding the `borg_core` package this command runs from: what the skill puts on PYTHONPATH."""
     return os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -332,6 +346,7 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         checkpoint_path=path,
         plan=plan,
         plan_tracked=tracked,
+        plan_stem=reader.step("plan directive stem", "", lambda: directive_stem(tracked)),
         source_dir=source,
         git_status=git[0],
         git_reason=git[1],
