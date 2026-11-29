@@ -7,15 +7,16 @@
 # body is Python 3 stdlib (borg_core/decisiongate/hook.py, pure detection in borg_core/decisiongate/core.py).
 #
 # FAIL-OPEN AND QUIET: with no python3, no borg_core, or any error, this prints nothing and exits 0 (the turn ends). A
-# plugin hook fires in every session on the machine, Queen and repository, which is the intent. It blocks at most
-# once in a row: the payload's stop_hook_active makes the Python body pass. No `set -e`: every path ends in exit 0.
+# plugin hook fires in every session on the machine, Queen and repository, which is the intent. It blocks a turn at
+# most once: stop_hook_active passes, and a per-session marker under the state root covers a host that omits it
+# (Cortex). No `set -e`: every path ends in exit 0.
 # Copied by build-plugin.sh WITHOUT the "borg on PATH" guard: it finds borg_core the way borg-arrival-brief.sh does.
 
 PATH="${PATH:+$PATH:}${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin"
 export PATH
 
 [ "${BORG_NO_SESSION_HOOKS:-}" = "1" ] && exit 0
-# BORG_DECISION_GATE=0: opt out. A `claude -p` run cannot ask AskUserQuestion, and a block would replace its final output.
+# BORG_DECISION_GATE=0 opts out: a `claude -p` run cannot ask AskUserQuestion, and a block replaces its final output.
 [ "${BORG_DECISION_GATE:-}" = "0" ] && exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
@@ -29,7 +30,8 @@ elif [ -n "${BORG_ROOT:-}" ] && [ -d "$BORG_ROOT/borg_core" ]; then
 else
     _borg_bin=$(command -v borg 2>/dev/null) || _borg_bin=""
     if [ -n "$_borg_bin" ]; then
-        _borg_dir=$(python3 -I -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$_borg_bin" 2>/dev/null)
+        _borg_dir=$(python3 -I -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' \
+            "$_borg_bin" 2>/dev/null)
         [ -d "$_borg_dir/borg_core" ] && _core_root="$_borg_dir"
     fi
 fi
