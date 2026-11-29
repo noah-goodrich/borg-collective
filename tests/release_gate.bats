@@ -55,6 +55,24 @@ commit_file() { # <path> <content>
     [[ "$output" != *"borg-cortex-restore.sh"* ]]
 }
 
+@test "paths: complete against a real build (every packaged hook's source is listed)" {
+    export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
+    out="${BATS_TEST_TMPDIR}/built"
+    PLUGIN_DIR_OVERRIDE="$out" run "$BUILD"
+    [ "$status" -eq 0 ]
+    run "$GATE" paths
+    listed="$output"
+    n=0
+    for f in "$out"/hooks/*.sh; do
+        [[ "$listed" == *"hooks/${f##*/}"* ]]
+        n=$((n + 1))
+    done
+    [ "$n" -gt 10 ]
+    for lib in borg-hooks.sh reaper.sh; do
+        [[ "$listed" == *"lib/$lib"* ]]
+    done
+}
+
 @test "plugin hook change at the released version fails with the two remedies" {
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
@@ -102,28 +120,72 @@ commit_file() { # <path> <content>
     [ "$status" -eq 0 ]
 }
 
-@test "newest tag is chosen by version order, not text order" {
+@test "VERSION already tagged fails, naming the released version" {
     git -C "$R" tag v0.9.9
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"v0.9.14"* ]]
+    [[ "$output" == *"release-gate FAILED"* ]]
+    [[ "$output" == *"v0.9.14 is already released"* ]]
 }
 
-@test "no tags at all fails loudly" {
-    git -C "$R" tag -d v0.9.14
+@test "VERSION not yet tagged passes even with newer and older tags around" {
+    git -C "$R" tag v0.9.9
+    git -C "$R" tag v1.0.0
+    commit_file VERSION 0.9.15
+    commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"no vX.Y.Z tag"* ]]
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"not tagged yet"* ]]
 }
 
-@test "an rc or four-part tag is not the newest release" {
+@test "an rc VERSION that is already tagged fails" {
+    commit_file VERSION 0.9.15-rc1
     git -C "$R" tag v0.9.15-rc1
-    git -C "$R" tag v1.2.3.4
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"(v0.9.14)"* ]]
+    [[ "$output" == *"v0.9.15-rc1 is already released"* ]]
+}
+
+@test "an empty VERSION fails closed, naming the step" {
+    commit_file hooks/bash-guard.sh b
+    commit_file VERSION ""
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"release-gate FAILED: VERSION"* ]]
+    [[ "$output" == *"is empty"* ]]
+}
+
+@test "a missing build-plugin.sh fails closed, naming the step" {
+    rm "$R/scripts/build-plugin.sh"
+    commit_file skills/x/SKILL.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"derive plugin paths"* ]]
+    run "$GATE" paths
+    [ "$status" -ne 0 ]
+}
+
+@test "a build-plugin.sh that yields no hook paths fails closed, naming the step" {
+    printf '#!/usr/bin/env bash\necho nothing\n' > "$R/scripts/build-plugin.sh"
+    commit_file skills/x/SKILL.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"derive plugin paths"* ]]
+}
+
+@test "comment lines in build-plugin.sh add no paths" {
+    {
+        echo '# old: _build_self_contained_hook "$HOOKS_SRC/old.sh" "$HOOKS_DST/old.sh" 0'
+        echo '    # and "$LIB_SRC/gone.sh"'
+        echo '_build_self_contained_hook "$HOOKS_SRC/bash-guard.sh" "$HOOKS_DST/bash-guard.sh" 0'
+    } > "$R/scripts/build-plugin.sh"
+    run "$GATE" paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/bash-guard.sh"* ]]
+    [[ "$output" != *"old.sh"* ]]
+    [[ "$output" != *"gone.sh"* ]]
 }
 
 @test "an unreachable BASE_SHA fails closed, naming the step" {

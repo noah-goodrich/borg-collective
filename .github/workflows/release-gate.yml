@@ -6,6 +6,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
+permissions:
+  contents: read
+
+# A push and a label change seconds apart must not finish out of order and leave a stale red check.
+concurrency:
+  group: release-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   release-gate:
     # #536: plugin content may not change under an already-released VERSION unless the PR carries the
