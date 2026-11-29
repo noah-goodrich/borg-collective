@@ -510,11 +510,28 @@ _cortex_accepted() {
     mkdir -p "${FAKE_REPO}/.cortex/plans" "${FAKE_REPO}/docs/plans/directives"
     printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
     printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md"
-    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")")"
+    local resp
+    resp="$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")"
+    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$resp")"
 
     [ "$status" -eq 0 ]
     [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-10-22-widgets-discount.md" ]
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md")" = "agent wrote this" ]
+    grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+}
+
+@test "plan_promote cortex: a failing borg start leaves the directive, still syncs the team plan, rc 0" {
+    mkdir -p "${FAKE_REPO}/.cortex/plans"
+    printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+    local resp
+    resp="$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")"
+    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$resp")"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md" ]
+    [ ! -e "$PLAN_PRIMARY" ]
     grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
     ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
 }
@@ -667,6 +684,41 @@ _cortex_accepted() {
     [ "$status" -eq 0 ]
     [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
     [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a declared slug ending in .md names x.md, not x.md.md, and links it" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: 2026-11-29-foo.md'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/2026-11-29-foo.md" ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives/2026-11-29-foo.md.md" ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-29-foo.md" ]
+}
+
+@test "plan_promote: an undeclared plan promoted twice while the link fails leaves ONE directive" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plain Plan\n\nNo slug here."
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/other.py")"
+    [ "$status" -eq 0 ]
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+}
+
+@test "plan_promote: a different undeclared plan the same day still gets its own file" {
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan A\n\nFirst."
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan B\n\nSecond."
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
 }
 
 @test "plan_promote: the hook keeps no link or exclude code of its own, it calls borg start" {

@@ -57,14 +57,35 @@ _promote_plan() {
         slug=$(_borg_plan_declared_slug "$tmp" 2>/dev/null) || slug=""
     fi
     [[ -n "$tmp" ]] && rm -f "$tmp"
+    # `borg start` strips one trailing .md, so a declared `foo.md` names the file foo.md, not foo.md.md.
+    slug="${slug:-}"
+    slug="${slug%.md}"
     # A slug becomes a filename: refuse anything that could leave docs/plans/directives/.
-    if [[ -n "${slug:-}" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    if [[ -n "$slug" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
         declared=1
     else
         slug="$(date -u +%Y-%m-%d)-session-plan"
     fi
     rel="docs/plans/directives/${slug}.md"
-    if [[ -e "${root}/${rel}" && "$declared" -eq 1 ]]; then
+    local reuse=""
+    if [[ "$declared" -eq 0 ]]; then
+        # Idempotence: an earlier promotion of this exact plan (its link step failed, so gate 4 stayed open) is reused,
+        # not duplicated. The plan text is what follows this hook's own two-line header.
+        local f body want
+        want="$text"
+        for f in "${root}/docs/plans/directives/${slug}"*.md; do
+            [[ -f "$f" ]] || continue
+            body=$(tail -n +3 "$f" 2>/dev/null) || continue
+            if [[ "$body" == "$want" ]]; then
+                reuse="$f"
+                break
+            fi
+        done
+    fi
+    if [[ -n "$reuse" ]]; then
+        rel="docs/plans/directives/${reuse##*/}"
+        _debug "directive ${rel} holds this plan already; linking it"
+    elif [[ -e "${root}/${rel}" && "$declared" -eq 1 ]]; then
         # A declared slug is one directive: its file already exists (the agent's own write won), so nothing is written
         # and it is linked as it stands. An undeclared slug varies the name instead: a second promotion in a day.
         _debug "directive ${rel} already exists; linking it"
@@ -80,14 +101,16 @@ _promote_plan() {
     fi
     # The one link creator is `borg start` (the relative link and the info/exclude line): this hook keeps no copy.
     # Without borg on PATH the directive stays, the plan is not linked, and the hook fails open.
+    # Return 2 means "directive on disk, not linked" (PLAN_DIRECTIVE is set); 1 means no directive was written.
+    PLAN_DIRECTIVE="$rel"
     if ! command -v borg >/dev/null 2>&1; then
         _debug "borg not on PATH; ${rel} written but PROJECT_PLAN.md not linked"
-        return 1
+        return 2
     fi
     local stem="${rel##*/}"
     (cd "$root" && borg start "${stem%.md}") >/dev/null 2>&1 \
-        || { _debug "borg start ${stem%.md} failed in ${root}"; return 1; }
-    PLAN_DIRECTIVE="$rel"
+        || { _debug "borg start ${stem%.md} failed in ${root}"; return 2; }
+    return 0
 }
 
 INPUT=$(cat /dev/stdin 2>/dev/null || true)
@@ -156,8 +179,11 @@ if [[ "$HOOK_EVENT" == "PostToolUse" ]]; then
         exit 0
     fi
 
-    _promote_plan "$REPO_ROOT" "$PLAN_TEXT" || exit 0
-    _debug "cortex: promoted plan to $PLAN_DIRECTIVE"
+    # Return 2 (written, not linked) still syncs the team plan below; only a failed directive write skips it.
+    _rc=0
+    _promote_plan "$REPO_ROOT" "$PLAN_TEXT" || _rc=$?
+    [[ "$_rc" -eq 1 ]] && exit 0
+    _debug "cortex: promoted plan to $PLAN_DIRECTIVE (rc=$_rc)"
 
     # Team mode: workers implement from .cortex/plans/plan-<task-id>.md (hyphen), which keeps Cortex's native plan.
     # The response names it after "Plan saved to" in backticks. Only a plan-*.md under <repo>/.cortex/plans/ is
