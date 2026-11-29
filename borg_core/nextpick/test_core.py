@@ -891,10 +891,10 @@ def test_plan_rows_carry_the_whole_criterion_as_detail_beside_the_cut_next_step(
     assert rows[0]["next_step"].endswith("…") and rows[0]["detail"].endswith("twenty-two characters")
 
 
-def test_checkpoint_row_of_a_decision_card_keeps_the_title_as_detail_and_adds_the_card():
+def test_checkpoint_row_of_a_decision_card_adds_the_card():
     item = {"text": "Close #97?", "owner": "YOU", "decision_card": "Close #97?\n  - Recommend: close it."}
     row = core._checkpoint_row(item)  # pylint: disable=protected-access
-    assert row["detail"] == "Close #97?"
+    assert row["next_step"] == "Close #97?"
     assert row["decision_card"] == item["decision_card"]
     plain = core._checkpoint_row({"text": "plain", "owner": "YOU"})  # pylint: disable=protected-access
     assert "decision_card" not in plain
@@ -908,3 +908,36 @@ def test_numbered_rows_carry_the_card_only_when_the_row_has_one():
     wire = core.numbered_rows(rows, [{"name": "p", "status": "waiting"}])
     assert wire[0]["decision_card"] == "t\n  - Recommend: x"
     assert "decision_card" not in wire[1]
+
+
+def test_decision_card_row_detail_is_the_whole_card_not_the_title():
+    card = "Close #97?\n  - Context: stale since May.\n  - Recommend: close it."
+    item = {"text": "Close #97?", "owner": "YOU", "decision_card": card}
+    row = core._checkpoint_row(item)  # pylint: disable=protected-access
+    assert row["next_step"] == "Close #97?"
+    assert row["detail"] == card
+
+
+def test_chooser_card_of_a_decision_card_row_previews_the_card_body():
+    card = "Close #97?\n  - Recommend: close it."
+    row = _card_row(next_step="Close #97?", item="", ref=None, decision_card=card)
+    lines = core.chooser_card(row)
+    _assert_fits(lines)
+    assert any("Recommend: close it." in line for line in lines), lines
+
+
+def test_same_title_cards_in_sibling_worktrees_with_different_bodies_both_survive():
+    ranked = [{**_rank("a"), "repo": "/g"}, {**_rank("b"), "repo": "/g"}]
+    checkpoints = {
+        name: {"items": [{"text": "Close #97?", "owner": "YOU", "decision_card": f"Close #97?\n  - Context: {name}"}]}
+        for name in ("a", "b")
+    }
+    rows, _ = core.work_items(ranked, {}, {}, checkpoints)
+    assert [r["project"] for r in rows] == ["a", "b"]
+
+
+def test_identical_cards_in_sibling_worktrees_still_dedupe():
+    ranked = [{**_rank("a"), "repo": "/g"}, {**_rank("b"), "repo": "/g"}]
+    item = {"text": "Close #97?", "owner": "YOU", "decision_card": "Close #97?\n  - Context: same"}
+    rows, _ = core.work_items(ranked, {}, {}, {"a": {"items": [item]}, "b": {"items": [item]}})
+    assert [r["project"] for r in rows] == ["a"]

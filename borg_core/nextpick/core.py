@@ -386,12 +386,12 @@ def _checkpoint_row(item: dict[str, str]) -> dict[str, Any]:
     """The row one checkpoint item earns: `next_step` is the text cut to NEXT_STEP_MAX, `detail` is all of it.
 
     A decision-card wait (`recon.core._wait_entry`) has a one-line title as its text and adds `decision_card`, the
-    whole card.
+    whole card, which is also its `detail`: the title is `next_step`, and `detail` is all of the item.
     """
     row: dict[str, Any] = {
         "item": "",
         "next_step": _truncate(item["text"]),
-        "detail": item["text"],
+        "detail": item.get("decision_card") or item["text"],
         "owner": item["owner"],
         "ready": "",
         "ref": None,
@@ -668,6 +668,15 @@ def _wrap(text: str, width: int, max_lines: int, indent: str = "") -> list[str]:
     return lines
 
 
+def _card_text(row: dict[str, Any]) -> str:
+    """The text a preview shows for a row: its next step, or for a decision card the title and the body under it."""
+    card = row.get("decision_card")
+    if not card:
+        return row.get("next_step") or ""
+    title, *body = str(card).splitlines()
+    return " ".join([title, *(line.strip().removeprefix("- ") for line in body)])
+
+
 def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     """The preview card `/borg-next` shows beside a row's option: at most `CARD_LINES` lines of `CARD_WIDTH` columns.
 
@@ -683,7 +692,7 @@ def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     room = max(CARD_LINES - len(command_lines), 1)
     label = row["project"] + (f" · {row['item']}" if row.get("item") else "")
     room -= 1
-    step = _wrap(row.get("next_step") or "", CARD_WIDTH, min(2, max(room, 0)))
+    step = _wrap(_card_text(row), CARD_WIDTH, min(2, max(room, 0)))
     room -= len(step)
     ref = row.get("ref")
     meta = [str(ref)] if ref else []
