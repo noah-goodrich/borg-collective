@@ -5,21 +5,47 @@
 #
 # Reuses Step 0.75's own scan idiom (grep directives/*.md for a `*Parent plan:*` line) run
 # after archival instead of before it. Provides:
-#   _borg_promote_next_candidates <directives_dir>
+#   _borg_promote_next_candidates <directives_dir> [root]
 #   _borg_promote_next_pointer <shipped_plan_file>
-#   _borg_promote_next_decide <directives_dir> [shipped_plan_file]
+#   _borg_promote_next_decide <directives_dir> [shipped_plan_file] [root]
 #   _borg_plan_declared_slug <plan_file>                   -- Step 0.75
 #   _borg_child_directives <directives_dir> <slug>         -- Step 0.75
 
+# The physical path of the in-flight directive for the repository root that owns <dir>, or nothing. The ONE
+# resolver is lib/plan-resolve.sh (_borg_plan_inflight); this only finds it. The hook inlines plan-resolve.sh
+# (build-plugin.sh '# >>> plan-resolve.sh'); a skill sources lib/promote-next.sh alone, so fall back to the
+# installed copy. When neither is loadable there is nothing to exclude, which is the pre-#551 behaviour.
+# Args: <directives_dir> [root]. The root defaults to the repository root when <dir> ends in docs/plans/directives.
+_borg_promote_inflight() {
+    local dir="${1%/}" root="${2:-}"
+    if [ -z "$root" ]; then
+        case "$dir" in
+            docs/plans/directives) root="." ;;
+            */docs/plans/directives) root="${dir%/docs/plans/directives}" ;;
+            *) return 0 ;;
+        esac
+    fi
+    if ! type _borg_plan_inflight >/dev/null 2>&1; then
+        # shellcheck source=plan-resolve.sh
+        [ -f "${HOME}/.claude/lib/plan-resolve.sh" ] && . "${HOME}/.claude/lib/plan-resolve.sh"
+        type _borg_plan_inflight >/dev/null 2>&1 || return 0
+    fi
+    _borg_plan_inflight "$root"
+}
+
 # List top-level directive candidate slugs in a directory: every `<dir>/*.md` file with no
-# line matching `^\*Parent plan:`. Prints one slug (basename, no `.md`) per line. Silent
+# line matching `^\*Parent plan:`, except the in-flight directive PROJECT_PLAN.md links to (#551: it stays in
+# directives/ now, so it would be promoted onto itself). Prints one slug (basename, no `.md`) per line. Silent
 # no-op (prints nothing) when the directory doesn't exist or has no candidates.
+# Args: <directives_dir> [root]
 _borg_promote_next_candidates() {
-    local dir="$1" f slug
+    local dir="$1" f slug inflight
     [ -d "$dir" ] || return 0
+    inflight=$(_borg_promote_inflight "$dir" "${2:-}")
     for f in "$dir"/*.md; do
         [ -f "$f" ] || continue
         grep -q '^\*Parent plan:' "$f" && continue
+        [ -n "$inflight" ] && [ "$(_borg_phys_path "$f")" = "$inflight" ] && continue
         slug="${f##*/}"
         slug="${slug%.md}"
         printf '%s\n' "$slug"
@@ -36,7 +62,7 @@ _borg_promote_next_pointer() {
 }
 
 # Decide the Step 4c outcome.
-# Args: <directives_dir> [shipped_plan_file]
+# Args: <directives_dir> [shipped_plan_file] [root]
 # Prints exactly one line to stdout:
 #   AUTO <slug>   — a resolved *Next:* pointer, or exactly one top-level candidate
 #   ASK <n>       — two or more candidates and no resolved *Next:* signal (n = candidate count)
@@ -45,14 +71,21 @@ _borg_promote_next_pointer() {
 # A `*Next:*` pointer to a nonexistent slug is ignored (falls through to the count branch)
 # rather than treated as a resolved signal — it does not crash.
 _borg_promote_next_decide() {
-    local dir="$1" shipped="${2:-}"
-    local candidates pointer count
+    local dir="$1" shipped="${2:-}" root="${3:-}"
+    local candidates pointer count inflight
 
-    candidates=$(_borg_promote_next_candidates "$dir")
+    candidates=$(_borg_promote_next_candidates "$dir" "$root")
+    inflight=$(_borg_promote_inflight "$dir" "$root")
 
     pointer=""
     if [ -n "$shipped" ]; then
         pointer=$(_borg_promote_next_pointer "$shipped")
+    fi
+
+    # A pointer at the in-flight directive would promote it onto itself: ignore it like a dangling one.
+    if [ -n "$pointer" ] && [ -n "$inflight" ] && [ -f "$dir/$pointer.md" ] &&
+        [ "$(_borg_phys_path "$dir/$pointer.md")" = "$inflight" ]; then
+        pointer=""
     fi
 
     if [ -n "$pointer" ] && [ -f "$dir/$pointer.md" ]; then

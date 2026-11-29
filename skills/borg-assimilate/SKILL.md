@@ -250,6 +250,9 @@ instead of before it.
 1. Scan `docs/plans/directives/*.md` for top-level candidates: files with **no** line matching
    `^\*Parent plan:` (children of an in-flight plan are not top-level). Ignore
    `docs/plans/assimilated/` and `docs/plans/severed/`.
+   The in-flight directive `PROJECT_PLAN.md` links to stays in `docs/plans/directives/` (#551) and is not a candidate:
+   `source lib/plan-resolve.sh && source lib/promote-next.sh` and use `_borg_promote_next_decide docs/plans/directives`,
+   which excludes it.
 2. Check whether the plan that just shipped carries a `^\*Next: <slug>\*` line pointing at
    another directive.
 3. Decide the outcome:

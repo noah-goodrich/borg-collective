@@ -279,3 +279,89 @@ _mk_plan() {   # <path> <annotation-line-or-empty>
         echo "no children on the live tree (grep agrees): the plan is ready for Step 0.75 to pass"
     fi
 }
+
+# ── #551: PROJECT_PLAN.md links to the in-flight directive, which now STAYS in directives/ ───────────────
+# Before #551 `borg start` moved it out, so no scanner could see it. Now every scanner can.
+
+PLAN_LIB="${BATS_TEST_DIRNAME}/../lib/plan-resolve.sh"
+
+_mk_inflight_repo() {
+    ROOT="${BATS_TEST_TMPDIR}/repo"
+    DIR="$ROOT/docs/plans/directives"
+    mkdir -p "$DIR"
+    printf '# Directive: inflight\n\n- Plan-slug: `inflight`\n' > "$DIR/inflight.md"
+    ln -s docs/plans/directives/inflight.md "$ROOT/PROJECT_PLAN.md"
+}
+
+@test "step4c: the in-flight directive is not a candidate beside a real pending one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_candidates '$DIR'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "pending" ]
+}
+
+@test "step4c: decide is AUTO on the real pending directive, never on the in-flight one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "AUTO pending" ]
+}
+
+@test "step4c: the in-flight directive alone is NOOP, not an AUTO onto itself" {
+    _mk_inflight_repo
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "NOOP" ]
+}
+
+@test "step4c: a *Next:* pointer at the in-flight directive is ignored like a dangling one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    _mk_top_level other
+    _mk_shipped "${BATS_TEST_TMPDIR}/shipped.md" "inflight"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR' '${BATS_TEST_TMPDIR}/shipped.md'"
+    [ "$output" = "ASK 2" ]
+}
+
+@test "step4c: the relative skill form (docs/plans/directives from the root) excludes it too" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; \
+        _borg_promote_next_candidates docs/plans/directives"
+    [ "$output" = "pending" ]
+}
+
+@test "step4c: without plan-resolve loaded and no installed copy, behaviour is the pre-#551 scan (no crash)" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run env HOME="${BATS_TEST_TMPDIR}/nohome" bash -c "source '$LIB'; _borg_promote_next_candidates '$DIR'"
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | grep -qx pending
+}
+
+@test "step4c: a link into assimilated/ (archival done) excludes nothing, the archived file is not in directives/" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    mkdir -p "$ROOT/docs/plans/assimilated"
+    mv "$DIR/inflight.md" "$ROOT/docs/plans/assimilated/inflight.md"
+    ln -sfn docs/plans/assimilated/inflight.md "$ROOT/PROJECT_PLAN.md"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "AUTO pending" ]
+}
+
+@test "step075: LEFT ALONE on purpose: children of the plan are found with the in-flight directive linked beside them" {
+    _mk_inflight_repo
+    _mk_child real-child inflight
+    _mk_child other-child someone-else
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_child_directives '$DIR' inflight"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$DIR/real-child.md" ]
+}
+
+@test "step075: an in-flight directive that is itself a child of another plan is never reported as its own child" {
+    _mk_inflight_repo
+    printf '# Directive: inflight\n\n*Parent plan: parent-plan*\n- Plan-slug: `inflight`\n' > "$DIR/inflight.md"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_child_directives '$DIR' inflight"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
