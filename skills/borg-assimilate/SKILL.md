@@ -171,10 +171,7 @@ below before presenting it for confirmation.
 #### Shipping Actions
 
 1. Present the shipping actions as a numbered list:
-   - Archive the directive on the PR branch, BEFORE the merge: `git mv` it from `docs/plans/directives/<slug>.md`
-     to `docs/plans/assimilated/<slug>.md` with checkboxes marked + ship date, commit and push, so the archive
-     lands on main with the work (`PROJECT_PLAN.md` is an untracked link to that directive; re-point it at the
-     archived path right after the `git mv`; see Plan Archival Format)
+   - Archive the directive on the PR branch, BEFORE the merge: `git mv` it from `docs/plans/directives/<slug>.md` to `docs/plans/assimilated/<slug>.md` with checkboxes marked + ship date, commit and push, so the archive lands on main with the work (`PROJECT_PLAN.md` is an untracked link to that directive; re-point it at the archived path right after the `git mv`; see Plan Archival Format)
    - Merge PR (show exact `gh pr merge` command)
    - Any plan-specific ship definition steps
    - Run 03-followup extensions (see below) — only after the merge has been confirmed
@@ -227,10 +224,7 @@ developer to resolve manually.
 
 ### Plan Archival Format
 
-`PROJECT_PLAN.md` is meant to be untracked (#538): a relative symlink to the in-flight directive, so the directive
-itself is what gets archived, and it is archived on the PR branch before the merge. A `PROJECT_PLAN.md` that git
-still tracks (`git ls-files --error-unmatch PROJECT_PLAN.md` succeeds) has not been migrated yet and is still the
-plan: archive it directly with `git mv PROJECT_PLAN.md docs/plans/assimilated/<slug>.md`, and skip the link steps.
+`PROJECT_PLAN.md` is meant to be untracked (#538): a relative symlink to the in-flight directive, so the directive itself is what gets archived, and it is archived on the PR branch before the merge. A `PROJECT_PLAN.md` that git still tracks (`git ls-files --error-unmatch PROJECT_PLAN.md` succeeds) has not been migrated yet and is still the plan: archive it directly with `git mv PROJECT_PLAN.md docs/plans/assimilated/<slug>.md`, and skip the link steps.
 
 When archiving the plan:
 - `git mv` the directive the link points at (`readlink PROJECT_PLAN.md`) to `docs/plans/assimilated/<slug>.md`, then
