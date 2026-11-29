@@ -40,12 +40,14 @@ _PHRASE = (
     r"|(?:open\s+)?questions?\s+(?:for|to)\s+(?:you|noah)|open\s+questions?"
     r"|questions?\s+for\s+you)"
 )
-_LABEL = re.compile(_MARKUP + _PHRASE + r"(?:\*\*|__|\*|_)?\s*(?P<after>[:—–-].*|\.|\?)?\s*$", re.IGNORECASE)
+_AFTER = r"(?P<after>[:—–].*|\s[-—–]\s.*|\.|\?)?"
+_LABEL = re.compile(_MARKUP + _PHRASE + r"(?:\*\*|__|\*|_)?\s*" + _AFTER + r"\s*$", re.IGNORECASE)
 _INLINE_LABEL = re.compile(r"[.!?]\s+(?:\*\*|__)?" + _PHRASE + r"(?:\*\*|__)?\s*(?P<after>:.*)$", re.IGNORECASE)
 _NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input))"
 _NONE = re.compile(r"^(?:\*\*|__)?\s*" + _NOTHING + r"\b(?!\s+of\b)(?P<rest>.*)$", re.IGNORECASE)
 _CONTRAST = re.compile(r"\b(?:but|except|however)\b(?P<carries>.*)$", re.IGNORECASE)
 _CUE = re.compile(r"\?|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)", re.IGNORECASE)
+_HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
 
@@ -85,13 +87,40 @@ def _says_none(content: str) -> bool:
     return not (contrast and _CUE.search(contrast["carries"]))
 
 
+def _starts_label(line: str) -> bool:
+    return bool(_LABEL.match(line.rstrip()) or _INLINE_LABEL.search(line.rstrip()))
+
+
+def _block_after(lines: list[str], index: int) -> list[str]:
+    """The block under a bare label: its list items, or its paragraph up to a blank line, heading or label."""
+    block: list[str] = []
+    listy = False
+    for line in lines[index + 1 :]:
+        if not line.strip():
+            if block and not listy:
+                break
+            continue
+        if _HEADING.match(line) or _starts_label(line):
+            break
+        item = bool(_MARKER_PREFIX.match(line))
+        if not block:
+            listy = item
+        elif listy and not item and not line[0].isspace():
+            break
+        block.append(line)
+    return block
+
+
 def _is_label(lines: list[str], index: int) -> bool:
     """True for a request label at `lines[index]`.
 
-    A label over nothing or over a none line (`None.`, `1. None.`) is not a request. A label with inline content is a
-    request when it is a decision label (`Decide`, `Open questions`, ...), or, for a chore label (`Needs you`, `Waits
-    on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits on you: rotate
-    the demo token." is a chore, a one-line bullet that is never asked."""
+    A label phrase must be followed by `:`, a dash, a spaced dash or the end of the line ("call-site" is not a label).
+    A bare label (nothing after it) is judged by the block under it, its list items or paragraph: none lines are
+    dropped, and it is a request when a remaining line carries a choice cue, or when it is a decision label (not a
+    chore label) over list items. A bare label over no block at all (`Your call.`) is a request. A label with inline
+    content is a request when it is a decision label (`Decide`, `Open questions`, ...), or, for a chore label (`Needs
+    you`, `Waits on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits
+    on you: rotate the demo token." is a chore, a one-line bullet that is never asked."""
     line = lines[index].rstrip()
     found = _LABEL.match(line) or _INLINE_LABEL.search(line)
     if not found:
@@ -104,8 +133,13 @@ def _is_label(lines: list[str], index: int) -> bool:
         if _says_none(content):
             return False
         return not found.group("chore") or bool(_CUE.search(content))
-    following = next((rest for rest in lines[index + 1 :] if rest.strip()), "")
-    return not _says_none(following)
+    block = _block_after(lines, index)
+    if not block:
+        return True
+    kept = [line for line in block if not _says_none(line)]
+    if any(_CUE.search(line) for line in kept):
+        return True
+    return bool(kept) and not found.group("chore") and bool(_MARKER_PREFIX.match(block[0]))
 
 
 def asks_for_decision(text: str) -> bool:
