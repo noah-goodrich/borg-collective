@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -32,8 +33,13 @@ from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
-_FEEDBACK_PREFIX = "Stop hook feedback"
-_BOARD_PAINT = re.compile(r"(?:^|<command-name>)\s*/(?:borg-collective:)?borg-link(?:-up)?(?![-\w])", re.MULTILINE)
+MARKER_MAX_AGE = 7 * 86400
+_FEEDBACK = re.compile(r"Stop hook feedback:\s*")
+# The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
+_BOARD_PAINT = re.compile(
+    r"\A\s*(?:<command-message>[^<\n]*</command-message>\s*)?(?:<command-name>)?\s*/(?:borg-collective:)?borg-link"
+    r"(?:-up)?(?![-\w])"
+)
 _BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:-up)?(?:\s|$)")
 
 
@@ -41,14 +47,14 @@ def _split(text: str) -> list[str]:
     return text.splitlines()
 
 
-def _tail_lines(path: str) -> list[str]:
-    """The last `TAIL_BYTES` of a file as lines, the first (possibly cut) line dropped."""
+def _tail_lines(path: str) -> tuple[list[str], bool]:
+    """The last `TAIL_BYTES` of a file as lines, the first (possibly cut) line dropped, and whether it was cut."""
     with open(path, "rb") as handle:
         size = handle.seek(0, os.SEEK_END)
         handle.seek(max(0, size - TAIL_BYTES))
         raw = handle.read().decode("utf-8", errors="replace")
     lines = _split(raw)
-    return lines[1:] if size > TAIL_BYTES else lines
+    return (lines[1:], True) if size > TAIL_BYTES else (lines, False)
 
 
 def _blocks(content: Any) -> list[dict[str, Any]]:
@@ -103,12 +109,19 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
         text = precompact.user_prompt_text(entry, commands=True)
     else:
         text = precompact.user_prompt_text_cortex(entry, commands=True)
-    feedback = bool(text) and (text.startswith(_FEEDBACK_PREFIX) or core.reason() in text)
+    feedback = bool(text) and _is_feedback(text)
     if feedback or (not text and "message" in entry and precompact.is_injected(entry) and not entry.get("isSidechain")):
         return "injected", "", set()  # not a prompt (our block fed back, a notification) but it ends the text run
     if not text and "message" in entry and _is_image_prompt(entry, blocks):
         return "prompt", "", set()
     return ("prompt", text, set()) if text else None
+
+
+def _is_feedback(text: str) -> bool:
+    """True when `text` is the gate's own block fed back: the harness label, then the reason exactly as emitted. A typed
+    prompt that merely starts with the label, or pastes the reason, is a prompt."""
+    found = _FEEDBACK.match(text)
+    return bool(found) and text[found.end() :].strip() == core.reason()
 
 
 def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
@@ -118,8 +131,11 @@ def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> boo
     return any(b.get("type") == "image" for b in blocks)
 
 
-def _scan(lines: list[str]) -> tuple[str, bool, str]:
-    """`(final assistant message, turn needs no gate, key of the turn's prompt)`; see `read_turn` and `_turn_key`."""
+def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, str]:
+    """`(final assistant message, turn needs no gate, key of the turn's prompt)`; see `read_turn` and `_turn_key`.
+
+    `truncated` says `lines` is only the tail of the transcript. With no prompt in it the turn's start, an earlier ask
+    and the borg-link exemption may all be out of the window, so the turn needs no gate."""
     events: list[tuple[str, str, set[str]]] = []
     keys: list[str] = []
     for raw in lines:
@@ -132,10 +148,14 @@ def _scan(lines: list[str]) -> tuple[str, bool, str]:
             events.append(event)
             keys.append(_turn_key(entry, event[1]))
     last_prompt = max((i for i, event in enumerate(events) if event[0] == "prompt"), default=-1)
+    if truncated and last_prompt < 0:
+        return "", True, ""
     turn = events[last_prompt + 1 :]
     prompt = events[last_prompt][1] if last_prompt >= 0 else ""
     skills = {name[len("skill:") :] for event in turn for name in event[2] if name.startswith("skill:")}
     asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn) or _is_board_paint(prompt, skills)
+    while turn and turn[-1][0] == "injected":
+        turn = turn[:-1]  # entries after the last text (a notification) do not cut it: it is still the final message
     tail: list[str] = []
     for kind, text, _ in reversed(turn):
         if kind != "assistant":
@@ -168,7 +188,7 @@ def _marker(payload: dict[str, Any], transcript: str) -> Path:
     return paths.state_root() / "decision-gate" / re.sub(r"[^\w.-]", "_", name)
 
 
-def _transcript_lines(path: str) -> list[str]:
+def _transcript_lines(path: str) -> tuple[list[str], bool]:
     if path.endswith(".json"):
         path = path[: -len(".json")] + ".history.jsonl"
     return _tail_lines(path)
@@ -181,13 +201,15 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     transcript = payload.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return None
+    given = payload.get("last_assistant_message")
+    given = given if isinstance(given, str) and given.strip() else ""
+    if given and not core.asks_for_decision(given):
+        return None  # the cheap text test finds nothing to gate: skip reading the transcript
     try:
-        message, asked, key = _scan(_transcript_lines(transcript))
+        message, asked, key = _scan(*_transcript_lines(transcript))
     except OSError:
         return None
-    given = payload.get("last_assistant_message")
-    if isinstance(given, str) and given.strip():
-        message = given
+    message = given or message
     if asked or not message or not core.asks_for_decision(message):
         return None
     marker = _marker(payload, transcript)
@@ -199,9 +221,21 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(key, encoding="utf-8")
+        _prune_markers(marker.parent)
     except OSError:
         pass
     return {"decision": "block", "reason": core.reason()}
+
+
+def _prune_markers(root: Path) -> None:
+    """Delete markers under `root` untouched for `MARKER_MAX_AGE`: one small file per ever-blocked session otherwise."""
+    cutoff = time.time() - MARKER_MAX_AGE
+    for entry in root.iterdir():
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                entry.unlink()
+        except OSError:
+            continue
 
 
 def main() -> None:

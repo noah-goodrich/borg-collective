@@ -33,9 +33,10 @@ _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _QUOTE = re.compile(r"^\s*>")
 _MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?\s*"
 _PHRASE = (
-    r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:call|decision|input|approval|answer))"
+    r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:input|answer))"
     r"|waits?\s+on\s+(?:you|noah)|waiting\s+on\s+(?:you|noah)|blocked\s+on\s+(?:you|noah)"
     r"|awaiting\s+(?:your|noah(?:'s)?)\s+\w+)"
+    r"|needs?\s+your\s+(?:decision|call|approval)"
     r"|decisions?\s+(?:needed|required|for\s+(?:you|noah)|waiting)"
     r"|decide|your\s+call|you\s+decide|for\s+you\s+to\s+decide|to\s+decide"
     r"|(?:open\s+)?questions?\s+(?:for|to)\s+(?:you|noah)|open\s+questions?"
@@ -48,33 +49,68 @@ _NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|ite
 _NONE = re.compile(r"^(?:\*\*|__)?\s*" + _NOTHING + r"\b(?!\s+of\b)(?P<rest>.*)$", re.IGNORECASE)
 _CONTRAST = re.compile(r"\b(?:but|except|however)\b(?P<carries>.*)$", re.IGNORECASE)
 _CUE = re.compile(
-    r"\?(?=[\s)\]}\"'”’]|$)|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)\b",
+    r"\?(?=[\s)\]}\"'”’*_`]|$)|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)\b",
     re.IGNORECASE,
 )
+_FIRST_WORD = re.compile(r"^[\s*_`>\"'(\[-]*(?P<word>[A-Za-z]+)")
+_PAST_IRREGULAR = frozenset(
+    "chose made went took ran gave found built kept sent wrote did had was were said got left began brought bought came "
+    "held lost met paid saw sold told thought won".split()
+)
+_NOT_PAST = frozenset({"embed", "shred", "hundred", "sacred", "naked", "wicked", "kindred"})
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
 
 
 def _prose_lines(text: str) -> list[str]:
-    """The lines of `text` outside fenced code and block quotes."""
+    """The lines of `text` outside fenced code, indented code and block quotes.
+
+    An indented code block (CommonMark) starts after a blank line, or at the start of the text, with a line indented 4+
+    columns, and runs while lines stay indented. It cannot interrupt a paragraph, and inside a list item the 4 columns
+    count from the item's content, so a nested list item or a continuation paragraph is prose."""
     kept: list[str] = []
     opener = ""
+    after_blank = True
+    in_code = False
+    item_column = 0
     for line in text.splitlines():
         found = _FENCE.findall(line)
         if found and not opener:
             run, rest = found[0]
             if run[0] == "`" and "`" in rest:
                 kept.append(line)
+                after_blank = False
                 continue
             opener = run
+            in_code = False
             continue
         if found:
             run, rest = found[0]
             if run[0] == opener[0] and len(run) >= len(opener) and not rest.strip():
                 opener = ""
+                after_blank = True
             continue
-        if not opener and not _QUOTE.match(line):
+        if opener:
+            continue
+        if not line.strip():
+            kept.append(line)
+            after_blank = True
+            continue
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        if in_code and indent >= 4:
+            continue
+        in_code = after_blank and indent >= item_column + 4
+        if in_code:
+            continue
+        marker = _MARKER_PREFIX.match(expanded)
+        if marker:
+            item_column = marker.end()
+        elif after_blank and indent < item_column:
+            item_column = 0
+        after_blank = False
+        if not _QUOTE.match(line):
             kept.append(line)
     return kept
 
@@ -89,6 +125,17 @@ def _says_none(content: str) -> bool:
         return False
     contrast = _CONTRAST.search(found["rest"])
     return not (contrast and _CUE.search(contrast["carries"]))
+
+
+def _opens_past_tense(content: str) -> bool:
+    """True when `content` opens with a past-tense verb ("shipped option A last week"): a report, not a request.
+
+    A word ending in -ed (not -eed, not a few nouns and adjectives that end that way) or a common irregular verb."""
+    found = _FIRST_WORD.match(content)
+    word = found["word"].lower() if found else ""
+    if word in _PAST_IRREGULAR:
+        return True
+    return len(word) > 4 and word.endswith("ed") and not word.endswith("eed") and word not in _NOT_PAST
 
 
 def _starts_label(line: str) -> bool:
@@ -136,7 +183,9 @@ def _is_label(lines: list[str], index: int) -> bool:
         content = after.lstrip(":\u2014\u2013- ")
         if _says_none(content):
             return False
-        return not found.group("chore") or bool(_CUE.search(content))
+        if found.group("chore"):
+            return bool(_CUE.search(content))
+        return not _opens_past_tense(content)
     block = _block_after(lines, index)
     if not block:
         return True

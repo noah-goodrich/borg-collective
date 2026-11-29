@@ -42,6 +42,13 @@ _passes() {
     _blocks
 }
 
+@test "a headless run (CLAUDE_CODE_ENTRYPOINT=sdk-cli) passes, an interactive or background session (cli) blocks" {
+    CLAUDE_CODE_ENTRYPOINT=sdk-cli _fire "$FIX/bad-needs-noah.jsonl"
+    _passes
+    CLAUDE_CODE_ENTRYPOINT=cli _fire "$FIX/bad-needs-noah.jsonl"
+    _blocks
+}
+
 @test "an inline Waits on you after a sentence is blocked" {
     _fire "$FIX/bad-waits-on-you-inline.jsonl"
     _blocks

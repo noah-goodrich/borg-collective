@@ -18,7 +18,10 @@ export PATH
 [ "${BORG_NO_SESSION_HOOKS:-}" = "1" ] && exit 0
 # BORG_DECISION_GATE=0 opts out: a `claude -p` run cannot ask AskUserQuestion, and a block replaces its final output.
 [ "${BORG_DECISION_GATE:-}" = "0" ] && exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
+# A headless run (`claude -p`, entrypoint sdk-cli, measured 2026-11-29) cannot ask either. Interactive and background-job
+# sessions are `cli` and can, so only this value opts out.
+[ "${CLAUDE_CODE_ENTRYPOINT:-}" = "sdk-cli" ] && exit 0
+command -v python3>/dev/null 2>&1 || exit 0
 
 # borg_core: script-relative (checkout, symlinked install), then $BORG_ROOT, then the source tree `borg` runs from.
 _hook_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || _hook_dir=""

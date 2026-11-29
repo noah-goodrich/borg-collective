@@ -2,6 +2,8 @@
 that tell an injected or typed entry apart are reproduced."""
 
 import json
+import os
+import time
 
 from borg_core.decisiongate import core, hook
 
@@ -139,3 +141,72 @@ def test_a_decision_list_after_the_notification_still_blocks(tmp_path):
 
 def test_an_ask_before_the_notification_still_counts_for_the_turn(tmp_path):
     assert hook.verdict(_payload(tmp_path, _asked_then(NOTE))) is None
+
+
+def _blocks(payload):
+    return hook.verdict(payload) == {"decision": "block", "reason": core.reason()}
+
+
+def test_a_borg_link_on_a_later_prompt_line_is_still_gated(tmp_path):
+    first = [_user("/borg-link --overview", uuid="u1"), _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, first)) is None
+    later = [_user("notes first\n/borg-link --overview", uuid="u1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, later, session_id="s2"))
+    tagged = [_user("see this\n<command-name>/borg-link</command-name>", uuid="u1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, tagged, session_id="s3"))
+
+
+def test_a_truncated_read_that_lost_the_prompt_passes(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "TAIL_BYTES", 1200)
+    filler = [_assistant(_text("x" * 100)) for _ in range(30)]
+    lost = [_user("/borg-link", uuid="u1"), *filler, _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, lost)) is None
+    kept = [*filler, _user("what is open?", uuid="u2"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, kept, session_id="s2"))
+
+
+def test_an_untruncated_transcript_with_no_prompt_still_blocks(tmp_path):
+    assert _blocks(_payload(tmp_path, [_assistant(_text(DECISION))]))
+
+
+def test_a_typed_prompt_that_starts_like_the_feedback_is_a_turn(tmp_path):
+    for session, text in (("s1", "Stop hook feedback is noisy, what now?"), ("s2", core.reason())):
+        entries = [
+            _user("what is open?", uuid="u1"),
+            _assistant(ASK),
+            _user([RESULT]),
+            _user(text, uuid="u2"),
+            _assistant(_text(DECISION)),
+        ]
+        assert _blocks(_payload(tmp_path, entries, session_id=session))
+
+
+def test_trailing_injected_entries_leave_the_last_text_run_as_the_final_message(tmp_path):
+    entries = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION)), NOTE]
+    assert _blocks(_payload(tmp_path, entries))
+    entries = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION)), NOTE, _assistant(_text("fine."))]
+    assert hook.verdict(_payload(tmp_path, entries, session_id="s2")) is None
+
+
+def test_a_message_that_asks_nothing_returns_before_the_transcript_is_read(tmp_path, monkeypatch):
+    def boom(_path):
+        raise AssertionError("transcript read")
+
+    monkeypatch.setattr(hook, "_transcript_lines", boom)
+    payload = {"session_id": "s1", "transcript_path": str(tmp_path / "t.jsonl"), "last_assistant_message": "All done."}
+    assert hook.verdict(payload) is None
+
+
+def test_writing_a_marker_prunes_markers_older_than_a_week(tmp_path):
+    root = hook.paths.state_root() / "decision-gate"
+    root.mkdir(parents=True, exist_ok=True)
+    old, fresh = root / "old-session", root / "fresh-session"
+    old.write_text("k")
+    fresh.write_text("k")
+    stale = time.time() - 8 * 86400
+    os.utime(old, (stale, stale))
+    entries = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, entries))
+    assert not old.exists()
+    assert fresh.exists()
+    assert (root / "s1").exists()

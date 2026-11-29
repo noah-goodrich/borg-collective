@@ -49,6 +49,18 @@ REQUESTS = [
     "Waits on you: pick A or B (see https://x.test/a?b=1)",
     "Waits on you: (merge #12?) rotate nothing",
     'Waits on you: "approve it?"',
+    "Needs your decision: ship it now",
+    "Needs your approval: the plan",
+    "Needs your call: the date",
+    "**Needs your decision**\n- the date",
+    "Decide: ship option A or B",
+    "Waits on you: **merge #97?**",
+    "Waits on you: _merge #97?_",
+    "Waits on you: merge `#97?`",
+    "- Context\n\n    - Should I close #97?\n    - Merge #101 now?",
+    "- Context\n\n    Waits on you: pick A or B",
+    "Report:\n\n    code\n\nWaits on you: pick A or B",
+    "Report:\n    Waits on you: pick A or B",
 ]
 PASSES = [
     "Shipped the hook. Decision: wire it through HOOKS_JSON, decided 2026-11-25.",
@@ -83,6 +95,14 @@ PASSES = [
     "Waits on you: see https://x.test/a?b=1 for the token.",
     "Needs you: decided last week, nothing open.",
     "Needs you: picked the vendor, rotate the token.",
+    "Decide: shipped option A last week.",
+    "Decide: **chose** option A last week.",
+    "Your call: merged #97 already.",
+    "Awaiting your review: rotate the token.",
+    "Report:\n\n    Waits on you: pick A or B",
+    "Report:\n\n\tWaits on you: pick A or B",
+    "Report:\n\n    - Should I close #97?\n    - Merge #101 now?",
+    "- Context\n\n        Waits on you: pick A or B",
     "",
 ]
 
