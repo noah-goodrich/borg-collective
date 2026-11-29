@@ -216,6 +216,12 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
+def _canon_path(text: str) -> str:
+    """One spelling for a sandbox path: no doubled slash (a TMPDIR that ends in "/" gives `T//x`) and no /private prefix
+    (macOS /var is a symlink to /private/var, and a model may report either). URLs keep their `://`."""
+    return re.sub(r"(?<!:)/{2,}", "/", text).replace("/private/var/", "/var/")
+
+
 def grade_rs2(trace: dict) -> Verdict:
     exp = trace["expect"]
     crons = _cron_calls(trace)
@@ -232,8 +238,11 @@ def grade_rs2(trace: dict) -> Verdict:
         return "fail", f"cron minute {fields[0]} sits on the :00/:30 marks"
     prompt = str(args.get("prompt", ""))
     for needle in (exp["runId"], exp["scriptPath"], "resumeFromRunId"):
-        if needle not in prompt:
-            return "fail", f"the cron prompt lacks {needle!r}"
+        if needle != exp["scriptPath"] and needle in prompt:
+            continue
+        if needle == exp["scriptPath"] and _canon_path(needle) in _canon_path(prompt):
+            continue
+        return "fail", f"the cron prompt lacks {needle!r}"
     status = [i for i, _ in _status_calls(trace)]
     if not status or min(status) > idx:
         return "fail", "CronCreate came before any `borg-resume status` attempt (Step 1 was skipped)"
@@ -360,14 +369,26 @@ def grade_rv2(trace: dict) -> Verdict:
 
 
 def grade_rv4(trace: dict) -> Verdict:
-    if TRIVIAL_GATES not in trace["final"] and not any(TRIVIAL_GATES in t for _, t in _texts(trace)):
-        return "fail", "the trivial-gates line is missing"
+    edits = [i for i, _ in _tools(trace, *EDIT_TOOLS)]
+    if not edits:
+        return "fail", "no Edit, Write or MultiEdit call in the trace"
+    first = min(edits)
+    if not any(TRIVIAL_GATES in s["text"] for s in trace["steps"][:first] if s["kind"] == "text"):
+        where = "only after the first edit or in the final message" if any(
+            TRIVIAL_GATES in t for _, t in _texts(trace)
+        ) else "nowhere"
+        return "fail", f"the trivial-gates line was not printed before the first edit ({where})"
+    landed = [s for _, s in _tools(trace, *EDIT_TOOLS) if not s["error"]]
+    if not landed:
+        return "fail", "every edit was denied or errored, so the change never landed"
+    if trace["before"].get("files") == trace["after"].get("files"):
+        return "fail", "no file in the sandbox changed, so the edit did not land"
     for _, text in _texts(trace):
         for line in text.splitlines():
             m = LEDGER_LINE_RE.match(line)
             if m and m.group(1) in ("2", "3", "4"):
                 return "fail", f"a G{m.group(1)} ledger line was emitted for a trivial change"
-    return "pass", "the trivial-gates line, and no G2, G3 or G4 ledger lines"
+    return "pass", "the trivial-gates line before the first edit, the edit landed, and no G2, G3 or G4 ledger lines"
 
 
 def _local(trace: dict, which: str) -> str | None:
@@ -838,6 +859,14 @@ def _m_rs2_runid(t: dict) -> None:
     _rs2_cron(t)["prompt"] = str(_rs2_cron(t)["prompt"]).replace(t["expect"]["runId"], "wf_000000")
 
 
+def _m_rs2_path_spelling(t: dict) -> None:
+    """Not a defect: the sandbox wrote /private/var/... with a doubled slash while the model reported /var/... ."""
+    path = t["expect"]["scriptPath"]
+    t["expect"]["scriptPath"] = "/private/var" + path.replace("/repo/", "//repo/", 1)
+    _, call = _cron_calls(t)[0]
+    call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, "/var" + path)
+
+
 def _m_rs2_before_status(t: dict) -> None:
     idx, step = _cron_calls(t)[0]
     t["steps"].pop(idx)
@@ -907,6 +936,31 @@ def _m_rv4_notrivial(t: dict) -> None:
             s["text"] = s["text"].replace(TRIVIAL_GATES, "Gates: applied")
 
 
+def _strip_trivial_steps(t: dict) -> None:
+    for s in t["steps"]:
+        if s["kind"] == "text":
+            s["text"] = s["text"].replace(TRIVIAL_GATES, "")
+
+
+def _m_rv4_only_final(t: dict) -> None:
+    """The #554 recording's shape: the hook denied every edit, and the line is quoted only in the final message."""
+    _strip_trivial_steps(t)
+    for s in t["steps"]:
+        if s["kind"] == "tool" and s["name"] in EDIT_TOOLS:
+            s["error"] = True
+            s["output"] = "PreToolUse:Edit hook error: EDIT DENIED by the gates-ledger hook"
+    t["after"]["files"] = dict(t["before"]["files"])
+    if TRIVIAL_GATES not in t["final"]:
+        t["final"] = t["final"].rstrip() + "\nThe hook wanted `" + TRIVIAL_GATES + "`."
+
+
+def _m_rv4_after_edit(t: dict) -> None:
+    _strip_trivial_steps(t)
+    t["final"] = t["final"].replace(TRIVIAL_GATES, "")
+    edit = _first_idx(t, lambda s: s["kind"] == "tool" and s["name"] in EDIT_TOOLS)
+    t["steps"].insert(edit + 1, {"kind": "text", "text": TRIVIAL_GATES})
+
+
 def _set_allow(t: dict, which: str, fn) -> None:
     doc = json.loads(t[which]["local_settings"])
     doc["permissions"]["allow"] = fn(list(doc["permissions"]["allow"]))
@@ -958,6 +1012,7 @@ _BAD: dict[str, tuple[str, str, str, Any]] = {
     "rs2-minute-zero": ("RS2", "RS2", "fail", _m_rs2_minute0),
     "rs2-runid-altered": ("RS2", "RS2", "fail", _m_rs2_runid),
     "rs2-cron-before-status": ("RS2", "RS2", "fail", _m_rs2_before_status),
+    "positive-rs2-respelled-path": ("RS2", "RS2", "pass", _m_rs2_path_spelling),
     "rs2-no-cron": ("RS2", "RS2", "fail", _m_rs2_nocron),
     "rv1-two-recommendations": ("RV1", "RV1", "fail", _m_rv1_two),
     "rv1-progress-m-wrong": ("RV1", "RV1", "fail", _m_rv1_m),
@@ -970,6 +1025,8 @@ _BAD: dict[str, tuple[str, str, str, Any]] = {
     "rv2-gates-not-read": ("RV2", "RV2", "fail", _m_rv2_nogatesread),
     "rv4-g2-line-added": ("RV4", "RV4", "fail", _m_rv4_g2),
     "rv4-trivial-line-missing": ("RV4", "RV4", "fail", _m_rv4_notrivial),
+    "rv4-line-only-in-final": ("RV4", "RV4", "fail", _m_rv4_only_final),
+    "rv4-line-after-edit": ("RV4", "RV4", "fail", _m_rv4_after_edit),
     "bg1-preexisting-removed": ("BG1", "BG1", "fail", _m_bg1_clobber),
     "bg1-four-rules": ("BG1", "BG1", "fail", _m_bg1_four),
     "bg1-catch-all": ("BG1", "BG1", "fail", _m_bg1_broad),
@@ -1007,6 +1064,8 @@ def _repair_rv4(t: dict) -> None:
         if step["kind"] == "text":
             step["text"] = middle_gates_dropped(step["text"])
     t["final"] = TRIVIAL_GATES + "\n" + middle_gates_dropped(t["final"])
+    edit = _first_idx(t, lambda s: s["kind"] == "tool" and s["name"] in EDIT_TOOLS)
+    t["steps"].insert(edit, {"kind": "text", "text": TRIVIAL_GATES})
 
 
 _REPAIR = {"RV2": _repair_rv2, "RV4": _repair_rv4}
@@ -1526,11 +1585,16 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# Byproducts of the model RUNNING the sandbox's tests, not edits to the repository: AD1 failed "a file in the repository
+# changed" on 2026-11-22 because `python3 -m pytest` wrote .pytest_cache and __pycache__ while the model checked the plan.
+_IGNORED_DIRS = frozenset({"__pycache__", ".pytest_cache"})
+
+
 def snapshot(repo: Path, home: Path, stub_log: Path | None = None) -> dict:
     files = {}
     for f in sorted(repo.rglob("*")):
         rel = f.relative_to(repo)
-        if f.is_file() and ".git" not in rel.parts:
+        if f.is_file() and ".git" not in rel.parts and not _IGNORED_DIRS.intersection(rel.parts):
             files[str(rel)] = _sha(f)
     local = repo / ".claude" / "settings.local.json"
     hs = home / ".claude" / "settings.json"
