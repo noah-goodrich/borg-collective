@@ -13,8 +13,9 @@
 
 # The physical path of the in-flight directive for the repository root that owns <dir>, or nothing. The ONE
 # resolver is lib/plan-resolve.sh (_borg_plan_inflight); this only finds it. The hook inlines plan-resolve.sh
-# (build-plugin.sh '# >>> plan-resolve.sh'); a skill sources lib/promote-next.sh alone, so fall back to the
-# installed copy. When neither is loadable there is nothing to exclude, which is the pre-#551 behaviour.
+# (build-plugin.sh inlines it); a skill must `source lib/plan-resolve.sh` first (borg-assimilate
+# Step 4c says so). Not loaded means nothing to exclude, which is the pre-#551 behaviour. No installed-copy
+# fallback here: this file is inlined into hooks, and a built hook must carry no lib-resolution lines.
 # Args: <directives_dir> [root]. The root defaults to the repository root when <dir> ends in docs/plans/directives.
 _borg_promote_inflight() {
     local dir="${1%/}" root="${2:-}"
@@ -25,11 +26,7 @@ _borg_promote_inflight() {
             *) return 0 ;;
         esac
     fi
-    if ! type _borg_plan_inflight >/dev/null 2>&1; then
-        # shellcheck source=plan-resolve.sh
-        [ -f "${HOME}/.claude/lib/plan-resolve.sh" ] && . "${HOME}/.claude/lib/plan-resolve.sh"
-        type _borg_plan_inflight >/dev/null 2>&1 || return 0
-    fi
+    type _borg_plan_inflight >/dev/null 2>&1 || return 0
     _borg_plan_inflight "$root"
 }
 

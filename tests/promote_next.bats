@@ -331,7 +331,7 @@ _mk_inflight_repo() {
     [ "$output" = "pending" ]
 }
 
-@test "step4c: without plan-resolve loaded and no installed copy, behaviour is the pre-#551 scan (no crash)" {
+@test "step4c: without plan-resolve loaded, behaviour is the pre-#551 scan (no crash)" {
     _mk_inflight_repo
     _mk_top_level pending
     run env HOME="${BATS_TEST_TMPDIR}/nohome" bash -c "source '$LIB'; _borg_promote_next_candidates '$DIR'"
