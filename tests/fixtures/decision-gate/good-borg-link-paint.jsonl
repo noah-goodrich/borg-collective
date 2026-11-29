@@ -1,4 +1,4 @@
 {"type": "user", "message": {"role": "user", "content": "<command-message>borg-link</command-message>\n<command-name>/borg-link</command-name>"}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "borg link"}}]}}
 {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "page"}]}}
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Waits on you: merge #551, #553 and #550, approve the release-gate check, clarify #97.\nNext: merge #551 after the macOS check."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "```\nQUEEN BOARD\n  repo  [C]  merge #551\n```\nWaits on you: merge #551, #553 and #550, approve the release-gate check, clarify #97.\nNext: merge #551 after the macOS check."}]}}

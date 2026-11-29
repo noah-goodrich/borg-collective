@@ -4,6 +4,11 @@ Reads the Stop payload on stdin, reads the turn out of the transcript, and print
 when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and the turn made no
 AskUserQuestion call. Otherwise it prints nothing.
 
+EXEMPT: a turn that called AskUserQuestion, and a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call)
+whose final message holds a fenced block, the painted page. A borg-link call followed by a message with no fence is
+judged like any other. /borg-link-up exempts nothing, as a prompt or a Skill call: its checkpoint's open items are
+decisions, and Noah's rule is to ask every one through AskUserQuestion.
+
 THE TURN is everything after the last real user prompt: not a harness-injected entry (`origin.kind` other than
 `human`, a `<task-notification>`), not our own block fed back, and an image-only prompt counts. Claude Code's
 transcript is JSONL of `{"type": "user" | "assistant", "message": {"content": str | [blocks]}}`;
@@ -34,13 +39,14 @@ from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
-_FEEDBACK = re.compile(r"Stop hook feedback:\s*(?P<reason>.*)", re.DOTALL)
+_FEEDBACK_OPEN = re.compile(r"\A[\s>*+-]*(?:\[[^\]\n]*\]:\s*[>*+-]*\s*)?Stop hook feedback")
 # The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
+# `/borg-link-up` is not a board paint: its open items must be asked.
 _BOARD_PAINT = re.compile(
     r"\A\s*(?:<command-message>[^<\n]*</command-message>\s*)?(?:<command-name>)?\s*/(?:borg-collective:)?borg-link"
-    r"(?:-up)?(?![-\w])"
+    r"(?![-\w])"
 )
-_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:-up)?(?:\s|$)")
+_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:\s|$)")
 
 
 def _split(text: str) -> list[str]:
@@ -85,9 +91,17 @@ def _skill_name(block: dict[str, Any]) -> str:
 
 
 def _is_board_paint(prompt: str, skills: set[str]) -> bool:
-    """True when the turn is a /borg-link paint or a /borg-link-up save: the prompt is the command or the turn
-    invoked the skill. Link-up stores cards and borg-link asks them, so neither final message is a request."""
+    """True when the turn is a /borg-link paint: the prompt is the command or the turn invoked the skill. The page's
+    plain line restates its Waits on you list, which the skill asks, so the page itself is no request. It exempts the
+    turn only with a fenced block in the final message (`_exempt`). /borg-link-up exempts nothing: a checkpoint's open
+    items are decisions only Noah can make, and they must be asked."""
     return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
+
+
+def _exempt(asked: bool, board: bool, message: str) -> bool:
+    """True when the turn needs no gate: it called AskUserQuestion, or it is a board paint whose final message holds
+    the painted page (a fenced block). A borg-link call followed by a fence-less message is judged normally."""
+    return asked or (board and core.has_fence(message))
 
 
 def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
@@ -106,7 +120,7 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
     if any(b.get("type") == "tool_result" for b in blocks):
         return "result", "", set()
     if "message" in entry:
-        text = precompact.user_prompt_text(entry, commands=True)
+        text = precompact.user_prompt_text(entry, commands=True, strict=True)
     else:
         text = precompact.user_prompt_text_cortex(entry, commands=True)
     feedback = bool(text) and _is_feedback(text)
@@ -118,10 +132,10 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
 
 
 def _is_feedback(text: str) -> bool:
-    """True when `text` is the gate's own block fed back: the harness label, then the reason exactly as emitted. A typed
-    prompt that merely starts with the label, or pastes the reason, is a prompt."""
-    found = _FEEDBACK.match(text)
-    return found is not None and found["reason"].strip() == core.reason()
+    """True when `text` is the gate's own block fed back: it opens with the harness label (after whitespace or a list
+    dash) and holds the reason, whatever tag the harness wraps it in (`[<command path>]: `, a dash). A typed prompt that
+    merely starts with the label, with no reason in it, is a prompt."""
+    return _FEEDBACK_OPEN.match(text) is not None and core.reason() in text
 
 
 def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
@@ -131,11 +145,11 @@ def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> boo
     return any(b.get("type") == "image" for b in blocks)
 
 
-def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, str]:
-    """`(final assistant message, turn needs no gate, key of the turn's prompt)`; see `read_turn` and `_turn_key`.
+def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, bool, str]:
+    """`(final assistant message, asked, board paint, key of the turn's prompt)`; see `read_turn` and `_turn_key`.
 
     `truncated` says `lines` is only the tail of the transcript. With no prompt in it the turn's start, an earlier ask
-    and the borg-link exemption may all be out of the window, so the turn needs no gate."""
+    and the borg-link exemption may all be out of the window, so the turn needs no gate (`asked` is True)."""
     events: list[tuple[str, str, set[str]]] = []
     keys: list[str] = []
     for raw in lines:
@@ -149,13 +163,13 @@ def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, str]:
             keys.append(_turn_key(entry, event[1]))
     last_prompt = max((i for i, event in enumerate(events) if event[0] == "prompt"), default=-1)
     if truncated and last_prompt < 0:
-        return "", True, ""
+        return "", True, False, ""
     turn = events[last_prompt + 1 :]
     prompt = events[last_prompt][1] if last_prompt >= 0 else ""
     skills = {name[len("skill:") :] for event in turn for name in event[2] if name.startswith("skill:")}
-    asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn) or _is_board_paint(prompt, skills)
+    asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn)
     key = keys[last_prompt] if last_prompt >= 0 else ""
-    return _final_text(turn), asked, key
+    return _final_text(turn), asked, _is_board_paint(prompt, skills), key
 
 
 def _final_text(turn: list[tuple[str, str, set[str]]]) -> str:
@@ -182,10 +196,10 @@ def _turn_key(entry: dict[str, Any], text: str) -> str:
 def read_turn(lines: list[str]) -> tuple[str, bool]:
     """`(final assistant message, whether the turn needs no gate)` from transcript lines of either format.
 
-    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint, whose plain line
-    restates the page's Waits on you list by design."""
-    message, asked, _ = _scan(lines)
-    return message, asked
+    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint whose final message
+    holds the painted page (a fenced block); the page's plain line restates its Waits on you list by design."""
+    message, asked, board, _ = _scan(lines)
+    return message, _exempt(asked, board, message)
 
 
 def _marker(payload: dict[str, Any], transcript: str) -> Path:
@@ -211,11 +225,11 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     if given and not core.asks_for_decision(given):
         return None  # the cheap text test finds nothing to gate: skip reading the transcript
     try:
-        message, asked, key = _scan(*_transcript_lines(transcript))
+        message, asked, board, key = _scan(*_transcript_lines(transcript))
     except OSError:
         return None
     message = given or message
-    if asked or not message or not core.asks_for_decision(message):
+    if _exempt(asked, board, message) or not message or not core.asks_for_decision(message):
         return None
     return {"decision": "block", "reason": core.reason()} if _first_block(_marker(payload, transcript), key) else None
 

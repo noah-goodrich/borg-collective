@@ -5,6 +5,8 @@ import json
 import os
 import time
 
+import pytest
+
 from borg_core.decisiongate import core, hook
 
 DECISION = "Done.\n\n## Needs Noah\n- #97, close or restate scope\n"
@@ -148,7 +150,7 @@ def _blocks(payload):
 
 
 def test_a_borg_link_on_a_later_prompt_line_is_still_gated(tmp_path):
-    first = [_user("/borg-link --overview", uuid="u1"), _assistant(_text(DECISION))]
+    first = [_user("/borg-link --overview", uuid="u1"), _assistant(_text("```\nthe page\n```\n" + DECISION))]
     assert hook.verdict(_payload(tmp_path, first)) is None
     later = [_user("notes first\n/borg-link --overview", uuid="u1"), _assistant(_text(DECISION))]
     assert _blocks(_payload(tmp_path, later, session_id="s2"))
@@ -167,6 +169,26 @@ def test_a_truncated_read_that_lost_the_prompt_passes(tmp_path, monkeypatch):
 
 def test_an_untruncated_transcript_with_no_prompt_still_blocks(tmp_path):
     assert _blocks(_payload(tmp_path, [_assistant(_text(DECISION))]))
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "Stop hook feedback:\n{reason}",
+        "Stop hook feedback:\n[/home/x/hooks/borg-decision-gate.sh]: {reason}",
+        "Stop hook feedback: [/home/x/hooks/borg-decision-gate.sh]: {reason}",
+        "[/home/x/hooks/borg-decision-gate.sh]: Stop hook feedback: {reason}",
+        "Stop hook feedback:\n- {reason}",
+        "- Stop hook feedback: {reason}",
+        "  Stop hook feedback:\n  {reason}\n",
+    ],
+)
+def test_a_prefixed_feedback_keeps_the_turn_key_so_the_second_stop_passes(tmp_path, wrap):
+    first = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, first))
+    feedback = _user(wrap.format(reason=core.reason()), uuid="u2")
+    again = [*first, feedback, _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, again)) is None
 
 
 def test_a_typed_prompt_that_starts_like_the_feedback_is_a_turn(tmp_path):

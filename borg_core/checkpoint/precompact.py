@@ -64,16 +64,20 @@ def is_injected(entry: dict) -> bool:
     return isinstance(content, str) and content.lstrip().startswith(_INJECTED_TAGS)
 
 
-def user_prompt_text(entry: dict, commands: bool = False) -> str:
+def user_prompt_text(entry: dict, commands: bool = False, strict: bool = False) -> str:
     """The typed text of one Claude Code transcript entry, or "" when it is not a real user prompt.
 
-    Not a prompt: anything but a `user` entry, meta entries, sidechains, compaction summaries, harness-injected entries
-    (`is_injected`), tool results (no text block) and slash-command plumbing (`<command-...>`, `<local-command-...>`,
-    `Caveat:`). With `commands` true a `<command-...>` entry (the slash command the person typed) IS a prompt; only
-    command output and caveats are not."""
+    Not a prompt: anything but a `user` entry, meta entries, sidechains, compaction summaries, tool results (no text
+    block) and slash-command plumbing (`<command-...>`, `<local-command-...>`, `Caveat:`). With `commands` true a
+    `<command-...>` entry (the slash command the person typed) IS a prompt; only command output and caveats are not.
+    With `strict` true a harness-injected entry (`is_injected`) is not a prompt either. PreCompact reads non-strict: a
+    coordinator or peer instruction is the work it must summarise. The decision gate reads strict: those open no
+    turn."""
     if entry.get("type") != "user":
         return ""
-    if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary") or is_injected(entry):
+    if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
+        return ""
+    if strict and is_injected(entry):
         return ""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None

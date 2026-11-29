@@ -1,6 +1,7 @@
 """Tier 1: the decision gate's detector and transcript reader, no model and no network."""
 
 import json
+import uuid
 
 import pytest
 
@@ -173,7 +174,34 @@ def test_verdict_prefers_the_given_message_when_the_transcript_reads(tmp_path):
     assert blocked and blocked["decision"] == "block"
 
 
+PAGE = "```\nQUEEN BOARD\n  repo  [C]  merge #551\n```\n"
 BOARD_FINAL = "Waits on you: merge #551, #553 and #550, approve the release-gate check, clarify #97."
+BOARD_PAGE_FINAL = PAGE + BOARD_FINAL
+WORK_FINAL = "Linked up. Needs Noah: merge #551 or revert?"
+
+
+def _turn(tmp_path, prompt, final, skill=None):
+    entries = [{"type": "user", "message": {"role": "user", "content": prompt}}]
+    if skill:
+        call = {"type": "tool_use", "name": "Skill", "input": {"skill": skill}}
+        entries.append({"type": "assistant", "message": {"role": "assistant", "content": [call]}})
+    entries.append({"type": "assistant", "message": {"role": "assistant", "content": final}})
+    path = tmp_path / f"{uuid.uuid4().hex}.jsonl"  # a fresh transcript name: a block marker is kept per session
+    path.write_text("\n".join(_lines(*entries)))
+    return hook.verdict({"transcript_path": str(path)})
+
+
+def _cortex_turn(tmp_path, skill, final):
+    name = uuid.uuid4().hex
+    (tmp_path / f"{name}.json").write_text("{}")
+    prompt = {"role": "user", "content": [{"type": "text", "text": "go", "is_user_prompt": True}]}
+    call = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": skill}}}],
+    }
+    text = {"role": "assistant", "content": [{"type": "text", "text": final}]}
+    (tmp_path / f"{name}.history.jsonl").write_text("\n".join(_lines(prompt, call, text)))
+    return hook.verdict({"transcript_path": str(tmp_path / f"{name}.json")})
 
 
 @pytest.mark.parametrize(
@@ -184,53 +212,36 @@ BOARD_FINAL = "Waits on you: merge #551, #553 and #550, approve the release-gate
         "/borg-collective:borg-link",
     ],
 )
-def test_a_borg_link_paint_turn_passes(tmp_path, prompt):
-    path = tmp_path / "t.jsonl"
-    entries = [
-        {"type": "user", "message": {"role": "user", "content": prompt}},
-        {"type": "assistant", "message": {"role": "assistant", "content": BOARD_FINAL}},
-    ]
-    path.write_text("\n".join(_lines(*entries)))
-    assert core.asks_for_decision(BOARD_FINAL)
-    assert hook.verdict({"transcript_path": str(path)}) is None
+def test_a_borg_link_paint_turn_with_the_page_passes(tmp_path, prompt):
+    assert core.asks_for_decision(BOARD_PAGE_FINAL)
+    assert _turn(tmp_path, prompt, BOARD_PAGE_FINAL) is None
 
 
-def test_a_turn_that_invoked_the_borg_link_or_link_up_skill_passes(tmp_path):
-    def run(skill):
-        call = {"type": "tool_use", "name": "Skill", "input": {"skill": skill}}
-        entries = [
-            {"type": "user", "message": {"role": "user", "content": "what is going on"}},
-            {"type": "assistant", "message": {"role": "assistant", "content": [call]}},
-            {"type": "assistant", "message": {"role": "assistant", "content": BOARD_FINAL}},
-        ]
-        path = tmp_path / f"{skill.replace(':', '_')}.jsonl"
-        path.write_text("\n".join(_lines(*entries)))
-        return hook.verdict({"transcript_path": str(path)})
+@pytest.mark.parametrize("prompt", ["/borg-link --overview", "/borg-collective:borg-link"])
+def test_a_borg_link_paint_turn_without_a_fenced_page_is_gated(tmp_path, prompt):
+    assert _turn(tmp_path, prompt, BOARD_FINAL)["decision"] == "block"
 
-    assert run("borg-collective:borg-link") is None
-    assert run("borg-link") is None
-    assert run("borg-collective:borg-link-up") is None
-    assert run("borg-link-up") is None
-    assert run("borg-collective:borg-plan")["decision"] == "block"
+
+@pytest.mark.parametrize("skill", ["borg-collective:borg-link", "borg-link"])
+def test_a_borg_link_skill_call_exempts_the_turn_only_with_the_page(tmp_path, skill):
+    assert _turn(tmp_path, "what is going on", BOARD_PAGE_FINAL, skill) is None
+    assert _turn(tmp_path, "what is going on", WORK_FINAL, skill)["decision"] == "block"
+    assert _turn(tmp_path, "what is going on", BOARD_FINAL, skill)["decision"] == "block"
+
+
+def test_another_skill_exempts_nothing(tmp_path):
+    assert _turn(tmp_path, "plan it", BOARD_PAGE_FINAL, "borg-collective:borg-plan")["decision"] == "block"
+
+
+@pytest.mark.parametrize("skill", ["borg-collective:borg-link-up", "borg-link-up"])
+def test_a_borg_link_up_skill_call_exempts_nothing(tmp_path, skill):
+    assert _turn(tmp_path, "save state", WORK_FINAL, skill)["decision"] == "block"
+    assert _turn(tmp_path, "save state", BOARD_PAGE_FINAL, skill)["decision"] == "block"
 
 
 def test_a_prompt_that_only_mentions_borg_link_is_still_gated(tmp_path):
-    path = tmp_path / "t.jsonl"
-    entries = [
-        {"type": "user", "message": {"role": "user", "content": "please run /borg-link-up now"}},
-        {"type": "assistant", "message": {"role": "assistant", "content": BOARD_FINAL}},
-    ]
-    path.write_text("\n".join(_lines(*entries)))
-    assert hook.verdict({"transcript_path": str(path)})["decision"] == "block"
-
-
-def test_cortex_history_is_read_beside_the_metadata_document(tmp_path):
-    (tmp_path / "c.json").write_text("{}")
-    prompt = {"role": "user", "content": [{"type": "text", "text": "hi", "is_user_prompt": True}]}
-    injected = {"role": "user", "content": [{"type": "text", "text": "context"}]}
-    final = {"role": "assistant", "content": [{"type": "text", "text": "Waits on you: pick A or B"}]}
-    (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, injected, final)))
-    assert hook.verdict({"transcript_path": str(tmp_path / "c.json")})["decision"] == "block"
+    assert _turn(tmp_path, "please run /borg-link now", BOARD_PAGE_FINAL)["decision"] == "block"
+    assert _turn(tmp_path, "please run /borg-link-up now", BOARD_FINAL)["decision"] == "block"
 
 
 LINK_UP_FINAL = "Saved. Blockers: none. Waits on you: close or restate #97."
@@ -244,40 +255,67 @@ LINK_UP_FINAL = "Saved. Blockers: none. Waits on you: close or restate #97."
         "/borg-collective:borg-link-up now",
     ],
 )
-def test_a_borg_link_up_turn_passes(tmp_path, prompt):
-    path = tmp_path / "t.jsonl"
+def test_a_borg_link_up_turn_is_gated_like_any_other(tmp_path, prompt):
+    assert core.asks_for_decision(LINK_UP_FINAL)
+    assert _turn(tmp_path, prompt, LINK_UP_FINAL)["decision"] == "block"
+    assert _turn(tmp_path, prompt, BOARD_PAGE_FINAL)["decision"] == "block"
+
+
+def test_a_borg_link_up_turn_that_asked_passes(tmp_path):
+    ask = {"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": []}}
     entries = [
-        {"type": "user", "message": {"role": "user", "content": prompt}},
+        {"type": "user", "message": {"role": "user", "content": "/borg-link-up"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [ask]}},
         {"type": "assistant", "message": {"role": "assistant", "content": LINK_UP_FINAL}},
     ]
+    path = tmp_path / "t.jsonl"
     path.write_text("\n".join(_lines(*entries)))
-    assert core.asks_for_decision(LINK_UP_FINAL)
     assert hook.verdict({"transcript_path": str(path)}) is None
 
 
-@pytest.mark.parametrize("skill", ["borg-link", "borg-collective:borg-link-up"])
-def test_a_cortex_skill_call_exempts_the_turn(tmp_path, skill):
+def test_cortex_history_is_read_beside_the_metadata_document(tmp_path):
     (tmp_path / "c.json").write_text("{}")
-    prompt = {"role": "user", "content": [{"type": "text", "text": "go", "is_user_prompt": True}]}
-    call = {
-        "role": "assistant",
-        "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": skill}}}],
-    }
-    final = {"role": "assistant", "content": [{"type": "text", "text": BOARD_FINAL}]}
-    (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, call, final)))
-    assert hook.verdict({"transcript_path": str(tmp_path / "c.json")}) is None
-
-
-def test_a_cortex_skill_call_for_another_skill_is_gated(tmp_path):
-    (tmp_path / "c.json").write_text("{}")
-    prompt = {"role": "user", "content": [{"type": "text", "text": "go", "is_user_prompt": True}]}
-    call = {
-        "role": "assistant",
-        "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": "borg-plan"}}}],
-    }
-    final = {"role": "assistant", "content": [{"type": "text", "text": BOARD_FINAL}]}
-    (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, call, final)))
+    prompt = {"role": "user", "content": [{"type": "text", "text": "hi", "is_user_prompt": True}]}
+    injected = {"role": "user", "content": [{"type": "text", "text": "context"}]}
+    final = {"role": "assistant", "content": [{"type": "text", "text": "Waits on you: pick A or B"}]}
+    (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, injected, final)))
     assert hook.verdict({"transcript_path": str(tmp_path / "c.json")})["decision"] == "block"
+
+
+@pytest.mark.parametrize("skill", ["borg-link", "borg-collective:borg-link"])
+def test_a_cortex_borg_link_call_exempts_the_turn_only_with_the_page(tmp_path, skill):
+    assert _cortex_turn(tmp_path, skill, BOARD_PAGE_FINAL) is None
+    assert _cortex_turn(tmp_path, skill, WORK_FINAL)["decision"] == "block"
+
+
+@pytest.mark.parametrize("skill", ["borg-link-up", "borg-collective:borg-link-up", "borg-plan"])
+def test_a_cortex_skill_call_for_another_skill_is_gated(tmp_path, skill):
+    assert _cortex_turn(tmp_path, skill, BOARD_PAGE_FINAL)["decision"] == "block"
+    assert _cortex_turn(tmp_path, skill, BOARD_FINAL)["decision"] == "block"
+
+
+DECIDE_NOT_PAST = [
+    "Decision needed: Merged #97 early; keep it or revert?",
+    "Your call: Shipped A last week, roll back or keep?",
+    "Awaiting your decision: ship A.",
+    "Awaiting your call: the date",
+    "Awaiting your approval: the plan",
+    "Awaiting Noah's decision: ship A.",
+    "Needs your decision: ship A.",
+]
+
+
+@pytest.mark.parametrize("text", DECIDE_NOT_PAST)
+def test_a_past_tense_opening_does_not_hide_a_choice_or_a_decision_label(text):
+    assert core.asks_for_decision(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Decide: shipped option A last week.", "Awaiting your review: rotate the token."],
+)
+def test_a_past_tense_report_without_a_cue_and_a_review_chore_pass(text):
+    assert not core.asks_for_decision(text)
 
 
 def test_a_compaction_summary_or_local_command_output_is_not_the_prompt(tmp_path):

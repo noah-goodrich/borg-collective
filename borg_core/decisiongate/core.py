@@ -36,8 +36,8 @@ _MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?\s*"
 _PHRASE = (
     r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:input|answer))"
     r"|waits?\s+on\s+(?:you|noah)|waiting\s+on\s+(?:you|noah)|blocked\s+on\s+(?:you|noah)"
-    r"|awaiting\s+(?:your|noah(?:'s)?)\s+\w+)"
-    r"|needs?\s+your\s+(?:decision|call|approval)"
+    r"|awaiting\s+(?:your|noah(?:'s)?)\s+(?!(?:decision|call|approval)\b)\w+)"
+    r"|(?:needs?\s+your|awaiting\s+(?:your|noah(?:'s)?))\s+(?:decision|call|approval)"
     r"|decisions?\s+(?:needed|required|for\s+(?:you|noah)|waiting)"
     r"|decide|your\s+call|you\s+decide|for\s+you\s+to\s+decide|to\s+decide"
     r"|(?:open\s+)?questions?\s+(?:for|to)\s+(?:you|noah)|open\s+questions?"
@@ -116,6 +116,11 @@ def _in_indented_code(state: dict[str, Any], line: str) -> bool:
     return bool(state["code"])
 
 
+def has_fence(text: str) -> bool:
+    """True when `text` holds a fenced code block opener on a line of its own."""
+    return any(_FENCE.match(line) for line in text.splitlines())
+
+
 def _says_none(content: str) -> bool:
     """True when `content` opens with a none-word and does not go on to a contrast that carries a request.
 
@@ -170,7 +175,9 @@ def _is_label(lines: list[str], index: int) -> bool:
     A bare label (nothing after it) is judged by the block under it, its list items or paragraph: none lines are
     dropped, and it is a request when a remaining line carries a choice cue, or when it is a decision label (not a
     chore label) over list items. A bare label over no block at all (`Your call.`) is a request. A label with inline
-    content is a request when it is a decision label (`Decide`, `Open questions`, ...), or, for a chore label (`Needs
+    content is a request when it is a decision label (`Decide`, `Open questions`, `Awaiting your decision`, ...) whose
+    content is not a past-tense report without a choice cue ("Decide: shipped A last week." passes, "Your call: Shipped
+    A, roll back or keep?" blocks), or, for a chore label (`Needs
     you`, `Waits on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits
     on you: rotate the demo token." is a chore, a one-line bullet that is never asked."""
     line = lines[index].rstrip()
@@ -184,7 +191,7 @@ def _is_label(lines: list[str], index: int) -> bool:
         content = after.lstrip(":\u2014\u2013- ")
         if found.group("chore"):
             return not _says_none(content) and bool(_CUE.search(content))
-        return not _says_none(content) and not _opens_past_tense(content)
+        return not _says_none(content) and (bool(_CUE.search(content)) or not _opens_past_tense(content))
     block = _block_after(lines, index)
     if not block:
         return True

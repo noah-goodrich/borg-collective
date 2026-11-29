@@ -150,6 +150,11 @@ _passes() {
     _passes
 }
 
+@test "a /borg-link turn whose final message has no painted page is blocked" {
+    _fire "$FIX/bad-borg-link-no-page.jsonl"
+    _blocks
+}
+
 @test "fail-open: no readable transcript passes even when last_assistant_message holds a request" {
     run bash -c "printf '%s' '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Needs Noah: x\"}' | '$HOOK'"
     _passes
