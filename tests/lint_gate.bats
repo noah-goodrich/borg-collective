@@ -20,19 +20,66 @@ job_names() {
     awk '/^jobs:/ {p=1; next} p && /^  [A-Za-z0-9_-]+:/ {sub(/:.*/, ""); gsub(/ /, ""); print}' "$WORKFLOW"
 }
 
-# A job's non-comment lines that mention shellcheck, minus the install step. One-line `run:` and any line of a
-# multi-line `run: |` block both show up here.
+# A job's non-comment lines that run shellcheck, directly or through `make lint` or `make lint-sh`, minus the
+# install step. One-line `run:` and any line of a multi-line `run: |` block both show up here. `make lint-py` and
+# `make lint-viz` do not match.
 shellcheck_uses() {
-    job "$1" | grep -v '^[[:space:]]*#' | grep 'shellcheck' \
+    job "$1" | grep -v '^[[:space:]]*#' | grep -E 'shellcheck|make lint([[:space:]]|$)|make lint-sh' \
         | grep -v 'name: Install shellcheck' | grep -v 'run: sudo apt-get install -y shellcheck' || true
+}
+
+# A scratch dir holding a copy of the Makefile, so `make lint` runs with no borg_core/ (lint-py then only prints
+# its "nothing to lint" line) and with whatever shellcheck the test puts on PATH.
+scratch() {
+    SCRATCH="$(mktemp -d)"
+    cp "$MAKEFILE" "$SCRATCH/Makefile"
+    mkdir -p "$SCRATCH/hooks" "$SCRATCH/lib" "$SCRATCH/evals/x" "$SCRATCH/bin"
+    touch "$SCRATCH/hooks/a.sh" "$SCRATCH/lib/a.sh" "$SCRATCH/evals/x/run.sh"
+    MAKE_BIN="$(command -v make)"
 }
 
 @test "lint-sh: the Makefile defines the shellcheck command over hooks, lib and evals" {
     grep -q '^	shellcheck hooks/\*\.sh lib/\*\.sh evals/\*/run\.sh$' "$MAKEFILE"
 }
 
-@test "lint-sh: make lint is lint-sh then lint-py, in that order" {
-    grep -q '^lint: lint-sh lint-py$' "$MAKEFILE"
+@test "lint-sh: make lint runs lint-sh then lint-py and exits non-zero if either failed" {
+    run awk '/^lint:/ {p=1; next} /^[A-Za-z0-9_.-]+:/ {p=0} p' "$MAKEFILE"
+    [ -n "$output" ]
+    local a b
+    a="$(printf '%s\n' "$output" | grep -n 'lint-sh || rc=1' | head -1 | cut -d: -f1)"
+    b="$(printf '%s\n' "$output" | grep -n 'lint-py || rc=1' | head -1 | cut -d: -f1)"
+    [ -n "$a" ]
+    [ -n "$b" ]
+    [ "$a" -lt "$b" ]
+    echo "$output" | grep -q 'exit \$\$rc'
+    ! grep -q '^lint:.*lint-sh' "$MAKEFILE"
+}
+
+@test "lint-sh: a failing shellcheck does not hide the lint-py half, and make lint still fails" {
+    scratch
+    printf '#!/bin/sh\nexit 1\n' > "$SCRATCH/bin/shellcheck"
+    chmod +x "$SCRATCH/bin/shellcheck"
+    run env PATH="$SCRATCH/bin:$PATH" "$MAKE_BIN" -C "$SCRATCH" lint
+    rm -rf "$SCRATCH"
+    [ "$status" -ne 0 ]
+    echo "$output" | grep -q 'nothing to lint'
+}
+
+@test "lint-sh: make lint passes when both halves pass" {
+    scratch
+    printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/bin/shellcheck"
+    chmod +x "$SCRATCH/bin/shellcheck"
+    run env PATH="$SCRATCH/bin:$PATH" "$MAKE_BIN" -C "$SCRATCH" lint
+    rm -rf "$SCRATCH"
+    [ "$status" -eq 0 ]
+}
+
+@test "lint-sh: no shellcheck on PATH fails closed with the install command, not a bare 127" {
+    scratch
+    run env PATH="$SCRATCH/bin" "$MAKE_BIN" -C "$SCRATCH" lint-sh
+    rm -rf "$SCRATCH"
+    [ "$status" -ne 0 ]
+    echo "$output" | grep -q 'brew install shellcheck'
 }
 
 @test "lint-sh: lint-py is a real target that runs ruff, mypy and pylint, and no shellcheck" {
@@ -56,7 +103,7 @@ shellcheck_uses() {
     [ -z "$(shellcheck_uses lint | grep -v 'make lint-sh')" ]
 }
 
-@test "lint-sh: no other CI job runs shellcheck" {
+@test "lint-sh: no other CI job runs shellcheck, directly or through make lint or make lint-sh" {
     local j n=0
     for j in $(job_names); do
         [ "$j" = lint ] && continue

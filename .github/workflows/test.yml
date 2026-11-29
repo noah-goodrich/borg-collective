@@ -94,7 +94,8 @@ jobs:
           python-version: '3.14'
       - name: Install dev toolchain
         run: pip install --group dev
-      # `make lint-py`, not `make lint`: shellcheck is the lint job's, so a shellcheck failure never hides these results.
+      # `make lint-py`, not `make lint`: shellcheck is the lint job's,
+      # so a shellcheck failure never hides these results.
       - name: Lint (ruff + mypy + pylint w/ clean-architecture plugin)
         run: make lint-py
       - name: Test + coverage baseline
