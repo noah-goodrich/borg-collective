@@ -33,6 +33,25 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     [ "$status" -ne 0 ]
 }
 
+@test "borg-verify: /code-review is a blocking gate with a 3-round ceiling" {
+    grep -q 'Skill `code-review`' "$VERIFY"
+    grep -q 'high <PR-number>' "$VERIFY"
+    grep -q 'blocked by review' "$VERIFY"
+    grep -q 'Ceiling: 3 review rounds per PR' "$VERIFY"
+    grep -q 'pr-<number>-review' "$VERIFY"
+    grep -qi 'never filed as a PR follow-up' "$VERIFY"
+}
+
+@test "borg-verify: CI gate reads buckets at the verified head, never the exit code" {
+    grep -q 'gh pr checks <PR-number> --json name,bucket' "$VERIFY"
+    grep -q 'bucket `pass`' "$VERIFY"
+    grep -qi 'Never use the exit code' "$VERIFY"
+}
+
+@test "borg-verify: PASS no longer opens the gate before Step 4" {
+    ! grep -q 'Proceed to `gh pr merge`' "$VERIFY"
+}
+
 @test "borg-resume: status --json runs first, before any CronCreate" {
     grep -q 'borg-resume status --all --json' "$RESUME"
     local s c

@@ -109,11 +109,11 @@ Read the reviewer's JSON output. Apply the gate:
 
 **PASS**
 - Log: "borg-verify: PASS — <summary>"
-- Proceed to `gh pr merge`.
+- Proceed to Step 4. The gate is not open until Step 4 passes.
 
 **PASS_WITH_NITS**
 - Log nits (advisory only): list each `nit`-severity finding.
-- Proceed to `gh pr merge`. Nits are not blockers.
+- Proceed to Step 4. Nits are not blockers.
 
 **FAIL**
 - Block merge. Do NOT call `gh pr merge`.
@@ -127,6 +127,20 @@ Read the reviewer's JSON output. Apply the gate:
      Last findings: <findings list>. Branch is NOT merged."
   - Never debate the verdict with the reviewer. Never ask for a softer verdict.
 
+## Step 4: Code review and CI gate (BLOCKING)
+
+The reviewer's PASS or PASS_WITH_NITS is necessary, not sufficient. Decided 2026-11-29: `/code-review` is a blocking gate, and bugs are never PR follow-ups.
+
+1. **Run `/code-review`.** On Claude Code, call Skill `code-review` with args `high <PR-number>`. Cortex Code has no `/code-review`: there, write "code-review: unavailable on Cortex Code, skipped" in the output and continue to item 4. If `/code-review` leaves a local `pr-<number>-review` branch behind, delete it (`git branch -D pr-<number>-review`, after confirming it is not checked out).
+2. **Triage every finding against the code.** Open the cited file and line at the PR head and confirm the finding is real. Finding URLs can name the wrong repository owner, so confirm the file and line, not the link.
+   - **A bug** (blocks): a correctness error or regression; fail-open or fail-closed behaviour the spec does not intend; code that disagrees with its own docs or PR body; a test that proves nothing.
+   - **Not a bug** (does not block): efficiency, style, duplication, readability, or a spec gap or feature outside what the PR claims.
+3. **Decide.** Any confirmed bug makes the gate verdict **FAIL (blocked by review)** until it is fixed. Do NOT call `gh pr merge`. Fix it (same path as Step 3 FAIL), then re-run the reviewer and `/code-review` on the new head. Put each non-bug in the PR body's "Known follow-ups", one line with its reason.
+4. **CI must be green at the verified head.** Run `gh pr checks <PR-number> --json name,bucket`. Every check must have bucket `pass` at the head you verified. While any check is pending, wait and re-read. Never use the exit code of `gh pr checks`: it is 0 even when checks failed. A `fail` or `cancel` bucket is a FAIL.
+5. **Ceiling: 3 review rounds per PR.** A round is one `/code-review` run on one head. At the ceiling, STOP and bring the remaining confirmed bugs to the user. Do not merge and do not run a fourth round.
+
+Only when the reviewer verdict is PASS or PASS_WITH_NITS, no confirmed bug remains, and every check is `pass` at the verified head may you proceed to `gh pr merge`.
+
 ## Output to Orchestrator
 
 After the gate resolves (merge or escalation), report:
@@ -137,8 +151,11 @@ borg-verify: <PASS|PASS_WITH_NITS|FAIL|ESCALATED>
   Tests: <ran/green or skipped>
   ACs: <N met, M partial, K unmet> (or "no ACs — scope+tests only")
   Findings: <count> (<error/warning/nit breakdown>)
+  Code review: <round n of 3: N bugs, M non-bugs | unavailable>
+  CI: <all pass at <sha> | pending | N failing>
   Iterations: <n of 2>
-  Action: <merged | blocked — fix iteration N | escalated to human>
+  Action: <merged | blocked — fix iteration N |
+           blocked by review | escalated to human>
 ```
 
 ## Rules
@@ -146,5 +163,6 @@ borg-verify: <PASS|PASS_WITH_NITS|FAIL|ESCALATED>
 - The reviewer is NEVER the worker. Always a fresh spawn. Single-agent self-critique degenerates.
 - The reviewer NEVER edits files. Read-only + run tests only.
 - The existing SubagentStop citation hook remains the always-on floor; this gate is additive.
-- Bounded termination: 2-iteration ceiling is hard. No exceptions, no judgment calls.
+- Bounded termination: the 2-iteration verifier ceiling and the 3-round `/code-review` ceiling are hard. No exceptions, no judgment calls.
+- A confirmed bug is never filed as a PR follow-up. It is fixed before merge or escalated at the ceiling.
 - Nits are advisory. Do not block on nits. Log them so the next session can clean them up.

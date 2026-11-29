@@ -1,4 +1,4 @@
-.PHONY: clean test test-bats lint format test-viz lint-viz format-viz eval eval-live eval-changed eval-live-changed
+.PHONY: clean test test-bats lint lint-sh format test-viz lint-viz format-viz eval eval-live eval-changed eval-live-changed
 
 # TWO Python surfaces, deliberately separate — do not merge them.
 #
@@ -44,7 +44,12 @@ test:
 test-bats:
 	bats tests/*.bats < /dev/null
 
-lint:
+# CI's lint job runs exactly this target, so `make lint` and CI lint cannot drift (PR 551 was red for 9 heads
+# while every local run said clean). shellcheck cannot read .zsh, so only the portable sh is checked.
+lint-sh:
+	shellcheck hooks/*.sh lib/*.sh evals/*/run.sh
+
+lint: lint-sh
 	@if [ -d borg_core ]; then \
 		set -e; \
 		ruff check borg_core/; \

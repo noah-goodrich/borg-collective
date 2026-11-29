@@ -31,7 +31,7 @@ jobs:
       # /Users/noah prefix, and no `set -e`, so the failing prologue was invisible and every case
       # reported FAIL for never having run. Verified rc=0 over hooks + lib + evals before landing.
       - name: Lint portable sh (hooks + lib + evals)
-        run: shellcheck hooks/*.sh lib/*.sh evals/*/run.sh
+        run: make lint-sh
 
   test:
     runs-on: ubuntu-latest
@@ -94,7 +94,10 @@ jobs:
           python-version: '3.14'
       - name: Install dev toolchain
         run: pip install --group dev
-      - name: Lint (ruff + mypy + pylint w/ clean-architecture plugin)
+      # `make lint` now runs lint-sh first, so this job needs shellcheck too (the lint job installs it the same way).
+      - name: Install shellcheck
+        run: sudo apt-get install -y shellcheck
+      - name: Lint (shellcheck + ruff + mypy + pylint w/ clean-architecture plugin)
         run: make lint
       - name: Test + coverage baseline
         run: make test
