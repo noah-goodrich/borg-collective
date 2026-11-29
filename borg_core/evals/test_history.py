@@ -166,7 +166,9 @@ def test_record_with_plugin_eval_result_stores_its_cost_and_a_bad_file_stores_nu
 
 
 def _record_args(store, verdict, *extra):
-    return ["--record", "--harness", "h", "--case", "P1", "--verdict", verdict, "--sha", "abc", "--path", str(store), *extra]
+    return [
+        "--record", "--harness", "h", "--case", "P1", "--verdict", verdict, "--sha", "abc", "--path", str(store), *extra
+    ]
 
 
 def test_record_falls_back_to_the_cli_version_when_the_stream_has_no_init(tmp_path, monkeypatch):
@@ -193,3 +195,28 @@ def test_a_skip_never_asks_the_cli_for_its_version(tmp_path, monkeypatch):
     store = tmp_path / "h.jsonl"
     history.main(_record_args(store, "skip", "--reason", "cap"))
     assert json.loads(store.read_text())["cli_version"] is None
+
+
+def test_a_preflight_error_gets_no_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "_cli_version", lambda: "2.1.326")
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, "error", "--reason", "claude CLI not found on PATH"))
+    assert json.loads(store.read_text())["cli_version"] is None
+
+
+def test_a_cortex_run_is_not_labeled_with_the_claude_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(history, "_cli_version", lambda: "2.1.326")
+    store = tmp_path / "h.jsonl"
+    args = _record_args(store, "pass")
+    args[args.index("h")] = "cortex-agents"
+    history.main(args)
+    assert json.loads(store.read_text())["cli_version"] is None
+
+
+def test_cli_version_asks_the_harness_binary_not_path(tmp_path, monkeypatch):
+    stub = tmp_path / "claude-stub"
+    stub.write_text("#!/bin/sh\necho '7.7.7 (Claude Code)'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("BORG_CLAUDE_BIN", str(stub))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert history._cli_version() == "7.7.7"  # pylint: disable=protected-access

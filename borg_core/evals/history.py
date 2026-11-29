@@ -87,9 +87,10 @@ def read_records(path: Path | str | None = None) -> tuple[list[dict[str, Any]], 
 
 
 def _cli_version() -> str | None:
-    """`claude --version` first token (e.g. "2.1.300"), or None when the CLI is absent or answers oddly."""
+    """`--version` first token (e.g. "2.1.300") of the harness's claude (`$BORG_CLAUDE_BIN`, else PATH), or None."""
+    binary = os.environ.get("BORG_CLAUDE_BIN") or "claude"
     try:
-        proc = subprocess.run(["claude", "--version"], capture_output=True, text=True, check=False, timeout=20)
+        proc = subprocess.run([binary, "--version"], capture_output=True, text=True, check=False, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     words = proc.stdout.split() if proc.returncode == 0 else []
@@ -97,8 +98,11 @@ def _cli_version() -> str | None:
 
 
 def _stamp_cli_version(record: dict[str, Any]) -> None:
-    """Fill a missing `cli_version` from the installed CLI, except for a skip: its run never started."""
-    if record.get("cli_version") is None and record["verdict"] != "skip":
+    """Fill a missing `cli_version` from the installed CLI, only for a pass or fail of a Claude Code harness.
+
+    A skip or an error (a preflight abort) never ran the CLI, and a cortex-agents run is Cortex, not Claude Code.
+    """
+    if record.get("cli_version") is None and record["verdict"] in ("pass", "fail") and record["harness"] != "cortex-agents":
         record["cli_version"] = _cli_version()
 
 
