@@ -945,7 +945,8 @@ _dirty_repo() {
 @test "start hook leaves the in-flight directive out of the active directives list" {
     git -C "$TEST_CWD" init -q
     mkdir -p "$TEST_CWD/docs/plans/directives"
-    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' \
+        > "$TEST_CWD/docs/plans/directives/flying.md"
     printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
         > "$TEST_CWD/docs/plans/directives/waiting.md"
     ln -s docs/plans/directives/flying.md "$TEST_CWD/PROJECT_PLAN.md"
@@ -961,7 +962,8 @@ _dirty_repo() {
 @test "start hook leaves the in-flight directive out when the link is absolute or ./docs" {
     git -C "$TEST_CWD" init -q
     mkdir -p "$TEST_CWD/docs/plans/directives"
-    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' \
+        > "$TEST_CWD/docs/plans/directives/flying.md"
     printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
         > "$TEST_CWD/docs/plans/directives/waiting.md"
     ln -s "$TEST_CWD/docs/plans/directives/flying.md" "$TEST_CWD/PROJECT_PLAN.md"
