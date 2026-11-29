@@ -34,6 +34,15 @@ commit_file() { # <path> <content>
     git -C "$R" commit -q -m change
 }
 
+# Moves main to VERSION $1 (tagged v$1 when $2 is "tag") and restarts the pr branch from it.
+set_base() { # <version> [tag]
+    git -C "$R" checkout -q main
+    echo "$1" > "$R/VERSION"
+    git -C "$R" commit -q -am "base $1"
+    [[ "${2:-}" == tag ]] && git -C "$R" tag "v$1"
+    git -C "$R" checkout -q -B pr main
+}
+
 @test "paths: every hook and lib file build-plugin.sh names is listed, and the trees" {
     run "$GATE" paths
     [ "$status" -eq 0 ]
@@ -78,6 +87,7 @@ commit_file() { # <path> <content>
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
+    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]] || false
     [[ "$output" == *"Bump VERSION"* ]] || false
     [[ "$output" == *"'unreleased'"* ]] || false
     [[ "$output" == *"Main after 0.9.14 (unreleased)"* ]]
@@ -120,16 +130,40 @@ commit_file() { # <path> <content>
     [ "$status" -eq 0 ]
 }
 
-@test "VERSION already tagged fails, naming the released version" {
+@test "head VERSION equal to base and tagged fails, naming both versions" {
     git -C "$R" tag v0.9.9
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED"* ]] || false
-    [[ "$output" == *"v0.9.14 is already released"* ]]
+    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
 }
 
-@test "VERSION not yet tagged passes even with newer and older tags around" {
+@test "head VERSION equal to base and untagged fails (no pass on tag timing)" {
+    git -C "$R" tag -d v0.9.14
+    git -C "$R" tag v0.9.9
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
+}
+
+@test "a lower head VERSION fails" {
+    commit_file VERSION 0.9.13
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"head VERSION 0.9.13 is not greater than base VERSION 0.9.14"* ]]
+}
+
+@test "a suffixed typo of the base VERSION (0.9.14-fix) fails" {
+    commit_file VERSION 0.9.14-fix
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+}
+
+@test "a greater head VERSION that is untagged passes" {
     git -C "$R" tag v0.9.9
     git -C "$R" tag v1.0.0
     commit_file VERSION 0.9.15
@@ -139,13 +173,75 @@ commit_file() { # <path> <content>
     [[ "$output" == *"not tagged yet"* ]]
 }
 
-@test "an rc VERSION that is already tagged fails" {
+@test "a greater head VERSION that is already tagged fails" {
+    commit_file VERSION 0.9.15
+    git -C "$R" tag v0.9.15
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"v0.9.15 is already tagged"* ]] || false
+    [[ "$output" == *"base VERSION 0.9.14"* ]]
+}
+
+@test "an rc head VERSION that is already tagged fails" {
     commit_file VERSION 0.9.15-rc1
     git -C "$R" tag v0.9.15-rc1
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"v0.9.15-rc1 is already released"* ]]
+    [[ "$output" == *"v0.9.15-rc1 is already tagged"* ]]
+}
+
+@test "an rc lower than its release fails (0.9.14-rc1 under base 0.9.14)" {
+    commit_file VERSION 0.9.14-rc1
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"head VERSION 0.9.14-rc1 is not greater than base VERSION 0.9.14"* ]]
+}
+
+@test "the release is greater than its rc (base 0.9.15-rc1, head 0.9.15) and passes" {
+    set_base 0.9.15-rc1
+    commit_file VERSION 0.9.15
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+}
+
+@test "versions compare numerically per field, not as text (0.9.10 over 0.9.9)" {
+    set_base 0.9.9 tag
+    commit_file VERSION 0.9.10
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+}
+
+@test "rc identifiers compare per semver (rc.10 over rc.2, alpha under rc1)" {
+    set_base 0.9.15-rc.2
+    commit_file VERSION 0.9.15-rc.10
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+    set_base 0.9.15-rc1
+    commit_file VERSION 0.9.15-alpha
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+}
+
+@test "the unreleased label passes whatever the versions and tags say" {
+    commit_file VERSION 0.9.13
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr "unreleased"
+    [ "$status" -eq 0 ]
+}
+
+@test "a VERSION that is not semver fails closed, naming it" {
+    commit_file VERSION 0.9.x
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not a semver"* ]]
 }
 
 @test "a clone with no tags at all fails closed, naming the step" {
@@ -258,4 +354,10 @@ commit_file() { # <path> <content>
     run "$GATE" check main
     [ "$status" -eq 2 ]
     [[ "$output" == *"usage:"* ]]
+}
+
+@test "release-gate.sh and its test keep every line within 120 columns" {
+    run awk 'length($0) > 120 { print FILENAME ":" FNR ": " length($0) }' "$GATE" "${BATS_TEST_FILENAME}"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
 }
