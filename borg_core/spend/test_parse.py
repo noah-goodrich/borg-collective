@@ -44,6 +44,33 @@ def test_bash_kind(command, kind):
         ("gh api -X GET repos/o/r/pulls -f state=open", False),
         ("gh api --method GET repos/o/r/pulls -F state=open", False),
         ("gh api --method post repos/o/r/pulls -f title=x", True),
+        ('grep -rnE "gh pr view|gh pr create" docs', False),
+        ('grep "(gh pr create)" x', False),
+        ('echo "a; gh pr create"', False),
+        ("echo 'a && gh pr create' | cat", False),
+        ("env GH_TOKEN=x gh pr create", True),
+        ("timeout 60 gh pr create", True),
+        ("sudo gh pr create", True),
+        ("/opt/homebrew/bin/gh pr create", True),
+        ("bash -c 'gh pr create -t x'", True),
+        ('sh -c "gh pr create -t x"', True),
+        ("zsh -c 'cd /x; gh pr create'", True),
+        ("bash -lc 'echo hi'", False),
+        ('FOO="a b" gh pr create', True),
+        ("FOO='a b' BAR=1 gh pr create", True),
+        ("nohup gh pr create &", True),
+        ("gh pr create 2>&1 | tail -3", True),
+        ("make test && gh pr create --fill", True),
+        ("x=$(gh pr create --fill)", True),
+        ("gh pr view 5 && gh pr checks 5", False),
+        ("gh api -X PATCH repos/o/r/pulls/5 -f state=closed; gh api repos/o/r/pulls -f title=x", True),
+        ("gh api -X POST repos/o/r/issues -f title=x; gh api repos/o/r/pulls", False),
+        ("gh api -X GET repos/o/r/pulls -f a=b; gh api repos/o/r/pulls -f title=x", True),
+        ("gh api repos/o/r/pulls -f title=x -X GET", False),
+        ("bash <<'EOF'\ngh pr create --title x\nEOF", True),
+        ("ssh host <<EOF\ngh pr create --title x\nEOF", True),
+        ("cat > f.sh <<EOF\ngh pr create\nEOF", False),
+        ("echo done # gh pr create", False),
     ],
 )
 def test_makes_pr(command, expected):
@@ -93,3 +120,30 @@ def test_parse_transcript_reads_only_what_it_needs():
     assert [a.msg_id for a in tr.assists] == ["u1"]
     assert len(tr.boundaries) == 1 and tr.results["t"][1] == "" and "t2" not in tr.results
     assert tr.pr_links == []
+
+
+def _result_entry(*blocks):
+    return {"type": "user", "timestamp": "2026-11-27T10:00:05Z", "message": {"content": list(blocks)}}
+
+
+def test_failed_result_loses_only_the_already_exists_url():
+    made, old = "https://github.com/o/r/pull/7", "https://github.com/o/r/pull/9"
+    text = f"{made}\nfailed checks\na pull request for branch \"b\" into branch \"main\" already exists:\n{old}\n"
+    block = {"type": "tool_result", "tool_use_id": "t", "content": text, "is_error": True}
+    tr = parse.parse_transcript([_result_entry(block)], "k")
+    assert made in tr.results["t"][1] and old not in tr.results["t"][1]
+    red_ci = {**block, "tool_use_id": "u", "content": f"{made}\nX build failed"}
+    assert made in parse.parse_transcript([_result_entry(red_ci)], "k").results["u"][1]
+
+
+def test_malformed_entries_raise_a_named_error_and_other_lines_are_skipped():
+    ok = {"type": "assistant", "timestamp": "2026-11-27T10:00:00Z", "message": {"id": "a", "model": "m", "usage": {}}}
+    assert len(parse.parse_transcript([[], "x", 5, None, {"type": ["a"]}, ok], "k").assists) == 1
+    for bad in (
+        {**ok, "timestamp": 12345},
+        {**ok, "message": {**ok["message"], "usage": []}},
+        {**ok, "message": {**ok["message"], "usage": {"cache_creation": [1]}}},
+        {"type": "pr-link", "timestamp": {"a": 1}, "prUrl": "https://github.com/o/r/pull/1"},
+    ):
+        with pytest.raises(parse.TranscriptError):
+            parse.parse_transcript([bad], "k")

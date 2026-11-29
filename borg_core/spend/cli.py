@@ -57,8 +57,7 @@ def _run(args: argparse.Namespace) -> int:
     check = None
     if args.cross_check:
         win = report["window"]
-        end = core.search_end(transcripts, since, until, win["end"])
-        listed, repos, truncated = shell.listed_prs(report["prs"], _iso(win["start"]), _iso(end))
+        listed, repos, truncated = shell.listed_prs(report["prs"], _iso(win["start"]), _iso(win["last_return"]))
         check = {**core.cross_check(report["prs"], listed), "repositories": repos, "truncated": truncated}
     if args.json:
         print(json.dumps({**_jsonable(report), "cross_check": check}, indent=2))

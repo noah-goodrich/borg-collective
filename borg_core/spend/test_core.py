@@ -242,14 +242,6 @@ def test_failed_pr_create_and_lookalike_commands_open_no_pr():
     assert core.build_report([made])["prs"] == [url]
 
 
-def test_search_end_reaches_a_pr_tool_that_returns_after_the_last_request():
-    tr = _pr_session("gh pr create --title x", "https://github.com/o/r/pull/9", result_at="10:07:00")
-    rep = core.build_report([tr])
-    assert rep["window"]["end"] == _at("10:00:00")
-    assert core.search_end([tr], None, None, rep["window"]["end"]) == _at("10:07:00")
-    assert core.search_end([tr], _at("11:00:00"), None, None) is None
-
-
 def test_agent_types_rows_carry_no_dead_tokens_key(report):
     assert all(set(row) == {"type", "count", "cost"} for row in report["agents"]["by_type"])
 
@@ -284,3 +276,28 @@ def test_one_pr_create_result_with_several_urls_counts_each():
     expected = tuple(f"https://github.com/o/r/pull/{n}" for n in (556, 557, 558, 556))
     assert reqs[0].prs == expected
     assert core.build_report([tr])["prs"] == list(dict.fromkeys(expected))
+
+
+def test_classify_cold_leaves_out_tools_that_wait_on_a_person():
+    ask = _req("02:00:00", "02:00:10", [("AskUserQuestion", 30000.0)])  # asked at 20:00, answered next morning
+    assert core.classify_cold(ask, _req("10:20:10", "10:20:11"), []) == core.HOURS
+    plan = _req("20:00:00", "20:00:10", [("ExitPlanMode", 600.0), ("Bash:read", 1.0)])
+    assert core.classify_cold(plan, _req("20:10:30", "20:10:31"), []) == core.IDLE
+    sleeper = _req("02:00:00", "02:00:10", [("Bash:test", 30000.0)])  # a permission prompt looks like this
+    assert core.classify_cold(sleeper, _req("10:20:10", "10:20:11"), []) == "long tool call (Bash:test)"
+
+
+def test_window_last_return_is_the_latest_tool_return_of_any_tool():
+    tr = _pr_session("make test", "ok", result_at="10:07:00")
+    window = core.build_report([tr])["window"]
+    assert window["end"] == _at("10:00:00") and window["last_return"] == _at("10:07:00")
+    assert core.build_report([tr], since=_at("11:00:00"))["window"]["last_return"] is None
+
+
+def test_failed_chain_keeps_the_pr_it_opened_and_drops_the_one_that_exists():
+    made, old = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+    red = _pr_session("gh pr create --fill && gh pr checks --watch", f"{made}\nSome checks failed", is_error=True)
+    assert core.build_report([red])["prs"] == [made]
+    loop = "for b in a b; do gh pr create --head $b; done"
+    twice = _pr_session(loop, f'{made}\na pull request for branch "b" already exists:\n{old}', is_error=True)
+    assert core.build_report([twice])["prs"] == [made]

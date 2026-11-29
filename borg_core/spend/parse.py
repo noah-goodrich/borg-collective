@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from borg_core.spend.command import makes_pr
+
 SYNTHETIC = "<synthetic>"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _WORKTREE = re.compile(r"/[^ ;\"]*/borg/worktrees/[^ ;\"]*")
@@ -17,17 +19,10 @@ _GIT = re.compile(
     r"|stash|reset|cherry-pick|show)"
 )
 _READ = re.compile(r"^(grep|rg|find|sed -n|cat|head|tail|ls|wc|jq) |\| *(grep|head|tail|jq)")
-# `gh` must start a command: line start, after ; & | ( ) { or a keyword, past env assignments and common wrappers.
-# That keeps `grep 'gh pr create'`, `echo gh pr create` and heredoc text from counting as a PR-creating command.
-_AT_COMMAND = (
-    r"(?:^|[;&|(){\n]|\b(?:then|do|else)\b)[ \t]*(?:(?:\w+=\S*|time|command|nohup|run-in[ \t]+\S+)[ \t]+)*gh[ \t]+"
-)
-_PR_CREATE = re.compile(_AT_COMMAND + r"pr[ \t]+create\b")
-_GH_API = re.compile(_AT_COMMAND + r"api\b")
-_HEREDOC = re.compile(r"(<<-?[ \t]*['\"]?(\w+)['\"]?[^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.DOTALL)
-_METHOD = re.compile(r"(?:-X|--method)[ \t=]*(\w+)")
-_API_FIELD = re.compile(r"\s(-f|-F|--field|--raw-field|--input)\b")
-_PULLS = re.compile(r"/pulls(?![\w/])")
+# A failed create prints `... already exists:` and then the URL of the PR that was opened earlier.
+_EXISTS = re.compile(r"already exists[^\n]*?(?:\n\s*)?" + PR_URL.pattern)
+# Tools that wait on a person, not on work: their duration is not a reason the cache went cold.
+HUMAN_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 CI_WAIT_KIND = "Bash:wait-ci"
 
 
@@ -51,22 +46,6 @@ def bash_kind(command: str) -> str:
         if pattern.search(cmd):
             return kind
     return "Bash:other"
-
-
-def makes_pr(command: str) -> bool:
-    """True when a Bash command creates a pull request: `gh pr create` or a `gh api` POST to .../pulls."""
-    command = _HEREDOC.sub(r"\1", command)
-    if _PR_CREATE.search(command):
-        return True
-    return bool(_GH_API.search(command) and _PULLS.search(command) and _is_post(command))
-
-
-def _is_post(command: str) -> bool:
-    """An explicit method decides; with none, any field or input flag makes `gh api` a POST."""
-    methods: list[str] = _METHOD.findall(command)
-    if methods:
-        return methods[0].upper() == "POST"
-    return bool(_API_FIELD.search(command))
 
 
 @dataclass(frozen=True)
@@ -108,33 +87,68 @@ class Transcript:
     pr_links: list[tuple[datetime, str]] = field(default_factory=list)
 
 
+class TranscriptError(ValueError):
+    """A transcript entry that cannot be read: the CLI reports it by name and exits 2."""
+
+
+def _ts(entry: dict, key: str) -> datetime | None:
+    """The entry's timestamp, None when absent; a present but unreadable one is a malformed entry."""
+    raw = entry.get("timestamp")
+    if not raw:
+        return None
+    if not isinstance(raw, str):
+        raise TranscriptError(f"{key}: a timestamp is not a string: {raw!r}")
+    try:
+        return parse_ts(raw)
+    except ValueError as exc:
+        raise TranscriptError(f"{key}: a timestamp is not ISO-8601: {raw!r}") from exc
+
+
+def _count(usage: dict, name: str, key: str) -> int:
+    value = usage.get(name) or 0
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TranscriptError(f"{key}: usage.{name} is not a count: {value!r}")
+    return value
+
+
 def _tool(block: dict) -> ToolUse:
     name = block.get("name") or "?"
+    raw_id = block.get("id")
+    ident = raw_id if isinstance(raw_id, str) else ""
     if name != "Bash":
-        return ToolUse(block.get("id") or "", name)
-    command = (block.get("input") or {}).get("command") or ""
-    return ToolUse(block.get("id") or "", bash_kind(command), makes_pr(command))
+        return ToolUse(ident, name)
+    args = block.get("input")
+    command = args.get("command") if isinstance(args, dict) else ""
+    command = command if isinstance(command, str) else ""
+    return ToolUse(ident, bash_kind(command), makes_pr(command))
 
 
-def _assist(entry: dict) -> Assist | None:
-    msg = entry.get("message") or {}
+def _assist(entry: dict, key: str) -> Assist | None:
+    msg = entry.get("message")
+    msg = msg if isinstance(msg, dict) else {}
     usage = msg.get("usage")
     model = msg.get("model") or ""
-    if usage is None or model == SYNTHETIC or not entry.get("timestamp"):
+    ts = _ts(entry, key)
+    if usage is None or model == SYNTHETIC or ts is None:
         return None
+    if not isinstance(usage, dict):
+        raise TranscriptError(f"{key}: usage is not an object: {usage!r}")
     split = usage.get("cache_creation") or {}
+    if not isinstance(split, dict):
+        raise TranscriptError(f"{key}: usage.cache_creation is not an object: {split!r}")
     content = msg.get("content")
     blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    write_5m = split.get("ephemeral_5m_input_tokens")
     return Assist(
-        msg_id=msg.get("id") or entry.get("uuid") or "",
-        model=model,
-        ts=parse_ts(entry["timestamp"]),
-        fresh=usage.get("input_tokens") or 0,
-        out=usage.get("output_tokens") or 0,
-        write_total=usage.get("cache_creation_input_tokens") or 0,
-        write_5m=split.get("ephemeral_5m_input_tokens"),
-        write_1h=split.get("ephemeral_1h_input_tokens") or 0,
-        read=usage.get("cache_read_input_tokens") or 0,
+        msg_id=str(msg.get("id") or entry.get("uuid") or ""),
+        model=str(model),
+        ts=ts,
+        fresh=_count(usage, "input_tokens", key),
+        out=_count(usage, "output_tokens", key),
+        write_total=_count(usage, "cache_creation_input_tokens", key),
+        write_5m=None if write_5m is None else _count(split, "ephemeral_5m_input_tokens", key),
+        write_1h=_count(split, "ephemeral_1h_input_tokens", key),
+        read=_count(usage, "cache_read_input_tokens", key),
         tools=tuple(_tool(b) for b in blocks if b.get("type") == "tool_use"),
     )
 
@@ -148,48 +162,62 @@ def _result_text(block: dict) -> str:
     return ""
 
 
-def _results(entry: dict, out: dict[str, tuple[datetime, str]]) -> None:
-    content = (entry.get("message") or {}).get("content")
-    if not isinstance(content, list) or not entry.get("timestamp"):
+def _pr_text(block: dict) -> str:
+    """The result text PR URLs are read from. A failed result loses only the URL after `already exists`, an old PR."""
+    text = _result_text(block)
+    if block.get("is_error"):
+        text = _EXISTS.sub("", text)
+    return text if "/pull/" in text else ""
+
+
+def _results(entry: dict, out: dict[str, tuple[datetime, str]], key: str) -> None:
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    ts = _ts(entry, key)
+    if not isinstance(content, list) or ts is None:
         return
-    ts = parse_ts(entry["timestamp"])
     for block in content:
-        if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id"):
-            text = _result_text(block)
-            # A failed tool ("already exists: <url>") opened nothing: keep the time, drop the text.
-            out[block["tool_use_id"]] = (ts, text if "/pull/" in text and not block.get("is_error") else "")
+        if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
+            out[block["tool_use_id"]] = (ts, _pr_text(block))
 
 
 def _on_assistant(entry: dict, out: Transcript) -> None:
-    assist = _assist(entry)
+    assist = _assist(entry, out.key)
     if assist:
         out.assists.append(assist)
 
 
 def _on_user(entry: dict, out: Transcript) -> None:
-    if entry.get("isCompactSummary") and entry.get("timestamp"):
-        out.boundaries.append(parse_ts(entry["timestamp"]))
-    _results(entry, out.results)
+    ts = _ts(entry, out.key)
+    if entry.get("isCompactSummary") and ts:
+        out.boundaries.append(ts)
+    _results(entry, out.results, out.key)
 
 
 def _on_pr_link(entry: dict, out: Transcript) -> None:
-    if entry.get("timestamp") and PR_URL.match(entry.get("prUrl") or ""):
-        out.pr_links.append((parse_ts(entry["timestamp"]), entry["prUrl"]))
+    ts, url = _ts(entry, out.key), entry.get("prUrl")
+    if ts and isinstance(url, str) and PR_URL.match(url):
+        out.pr_links.append((ts, url))
 
 
 def _on_system(entry: dict, out: Transcript) -> None:
-    if entry.get("subtype") == "compact_boundary" and entry.get("timestamp"):
-        out.boundaries.append(parse_ts(entry["timestamp"]))
+    ts = _ts(entry, out.key)
+    if entry.get("subtype") == "compact_boundary" and ts:
+        out.boundaries.append(ts)
 
 
 _HANDLERS = {"assistant": _on_assistant, "user": _on_user, "pr-link": _on_pr_link, "system": _on_system}
 
 
 def parse_transcript(entries, key: str, agent: bool = False, agent_type: str = "") -> Transcript:
-    """Reduce an iterable of parsed JSONL dicts to a Transcript; entries the report does not read are dropped."""
+    """Reduce an iterable of parsed JSONL values to a Transcript; lines the report does not read are dropped.
+
+    A line that is not an object is skipped. A timestamp or usage of the wrong shape raises TranscriptError.
+    """
     out = Transcript(key=key, agent=agent, agent_type=agent_type)
     for entry in entries:
-        handler = _HANDLERS.get(entry.get("type"))
+        kind = entry.get("type") if isinstance(entry, dict) else None
+        handler = _HANDLERS.get(kind) if isinstance(kind, str) else None
         if handler:
             handler(entry, out)
     return out

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from borg_core.spend.parse import CI_WAIT_KIND, PR_URL, Assist, Transcript
+from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
 
 LONG_TOOL_S = 300
@@ -41,7 +41,11 @@ class Request:  # pylint: disable=too-many-instance-attributes
     read: int
     calls: tuple[tuple[str, float | None], ...]
     prs: tuple[str, ...]
-    pr_done: datetime | None = None  # when the last PR-creating tool call returned
+
+    @property
+    def last_return(self) -> datetime:
+        """When the last tool call of this request returned (the request's end when none was measured)."""
+        return max([self.end, *(self.end + timedelta(seconds=dur) for _, dur in self.calls if dur is not None)])
 
     @property
     def write(self) -> int:
@@ -113,17 +117,14 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     write_5m = merged.write_5m if merged.write_5m is not None else max(merged.write_total - write_1h, 0)
     calls: list[tuple[str, float | None]] = []
     prs: list[str] = []
-    pr_done: datetime | None = None
     for tool in merged.tools:
         done = tr.results.get(tool.id)
         calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        found = [match.group(0) for match in PR_URL.finditer(done[1])] if done and tool.pr else []
-        if found and done:
-            prs.extend(found)
-            pr_done = max(pr_done or done[0], done[0])
+        if done and tool.pr:
+            prs.extend(match.group(0) for match in PR_URL.finditer(done[1]))
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
-        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs), pr_done,
+        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
     )  # fmt: skip
 
 
@@ -136,13 +137,17 @@ def build_requests(tr: Transcript) -> list[Request]:
 
 
 def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]) -> str:
-    """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls."""
+    """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls.
+
+    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. A Bash call held
+    at a permission prompt cannot be told apart from a long command, so it still counts as a long tool call.
+    """
     if prev is None:
         return FIRST
     if any(prev.end <= b <= req.start for b in boundaries):
         return COMPACTION
     gap = (req.start - prev.end).total_seconds()
-    timed = [(dur, kind) for kind, dur in prev.calls if dur is not None]
+    timed = [(dur, kind) for kind, dur in prev.calls if dur is not None and kind not in HUMAN_TOOLS]
     dur, kind = max(timed, default=(0.0, ""))
     # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
     if gap - max(dur, 0.0) >= HOURS_S:
@@ -223,6 +228,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
         "window": {
             "start": min((r.start for r in reqs), default=None),
             "end": max((r.end for r in reqs), default=None),
+            "last_return": max((r.last_return for r in reqs), default=None),
         },
         "total_usd": total,
         "main": {**_side(main), "share": main_cost / total if total else 0.0},
@@ -249,19 +255,6 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
         },
         "unpriced": {"requests": len(unpriced), "models": sorted({r.model for r in unpriced})},
     }
-
-
-def search_end(transcripts: list[Transcript], since: datetime | None, until: datetime | None, end: datetime | None):
-    """The `gh pr list` window end: the report window's end, or later when a PR-creating tool returned after it."""
-
-    def inside(ts: datetime) -> bool:
-        return (since is None or ts >= since) and (until is None or ts <= until)
-
-    times = [end] if end else []
-    for tr in transcripts:
-        times += [r.pr_done for r in build_requests(tr) if r.pr_done and inside(r.start)]
-        times += [ts for ts, _ in tr.pr_links if inside(ts)]
-    return max(times, default=None)
 
 
 def pr_repositories(prs: list[str]) -> list[str]:

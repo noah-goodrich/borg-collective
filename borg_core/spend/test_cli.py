@@ -30,7 +30,11 @@ def test_json_has_window_strings_and_session(capsys):
     code, out, _ = _run(capsys, "--session", "11111111", "--json", "--until", "2026-11-27T10:03:00Z")
     doc = json.loads(out)
     assert code == 0 and doc["requests"]["total"] == 4 and doc["cross_check"] is None
-    assert doc["window"] == {"start": "2026-11-27T10:00:00Z", "end": "2026-11-27T10:03:00Z"}
+    assert doc["window"] == {
+        "start": "2026-11-27T10:00:00Z",
+        "end": "2026-11-27T10:03:00Z",
+        "last_return": "2026-11-27T10:03:00Z",
+    }
     assert doc["session"].startswith("11111111-aaaa")
 
 
@@ -142,3 +146,41 @@ def test_unexpected_failures_exit_2_with_a_name_not_a_traceback(capsys, monkeypa
     projects = _session_dir(tmp_path, [json.dumps(bad_ts)])
     assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 2
     assert "borg spend: " in capsys.readouterr().err
+
+
+def test_cross_check_window_ends_at_the_last_tool_return_of_any_tool(capsys, monkeypatch, tmp_path):
+    """A PR whose create form the parser missed is still inside the window: any tool's return extends it."""
+    seen = {}
+    monkeypatch.setattr(shell, "listed_prs", lambda prs, start, end: seen.update(end=end) or ([], [], []))
+    lines = _create_pr_lines("2026-11-27T10:07:00Z")
+    lines[0] = lines[0].replace("gh pr create", "make test")
+    projects = _session_dir(tmp_path, lines)
+    assert cli.main(["--projects-dir", projects, "--session", "22222222", "--cross-check"]) == 0
+    capsys.readouterr()
+    assert seen == {"end": "2026-11-27T10:07:00Z"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"type": "assistant", "timestamp": 12345, "message": {"id": "a", "model": "m", "usage": {}}},
+        {"type": "assistant", "timestamp": "2026-11-27T10:00:00Z", "message": {"id": "a", "model": "m", "usage": []}},
+        {"type": "user", "timestamp": ["x"], "message": {"content": []}},
+        {
+            "type": "assistant",
+            "timestamp": "2026-11-27T10:00:00Z",
+            "message": {"model": "m", "usage": {"output_tokens": "9"}},
+        },
+    ],
+)
+def test_malformed_entries_exit_2_with_a_message_not_a_traceback(capsys, tmp_path, bad):
+    projects = _session_dir(tmp_path, ["[]", '"x"', json.dumps(bad)])
+    assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("borg spend: ") and "Traceback" not in err
+
+
+def test_lines_that_are_not_objects_are_skipped(capsys, tmp_path):
+    projects = _session_dir(tmp_path, ["[]", '"x"', "5", "null", *_create_pr_lines("2026-11-27T10:00:05Z")])
+    assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 0
+    assert "PRs opened     1" in capsys.readouterr().out

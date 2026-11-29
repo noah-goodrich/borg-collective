@@ -72,7 +72,16 @@ borg spend --session <id>  Live cost report for one session read from
                          opened; --since/--until (request start, UTC
                          ISO), --json, --projects-dir, --cross-check
                          (vs gh pr list, only in the repositories the
-                         transcripts opened PRs in, newest 200 each)
+                         transcripts opened PRs in, newest 200 each,
+                         window ends at the last tool return of any
+                         tool). A PR opens from a `gh pr create` or a
+                         `gh api` POST to .../pulls that starts a
+                         command (past env/timeout/sudo/run-in, by
+                         path, in `bash -c`, in a shell heredoc).
+                         Cold-cause timing leaves out tools that wait
+                         on a person (AskUserQuestion, ExitPlanMode);
+                         a Bash call held at a permission prompt looks
+                         like a long command and still counts as one
 borg doctor              Environment/dependency health check
 borg setup               Install/refresh hooks, skills, agents, tmux keybinding
                          Adds BASH_MAX_OUTPUT_LENGTH=12000 and CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 to

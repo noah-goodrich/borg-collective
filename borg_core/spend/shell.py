@@ -45,9 +45,11 @@ def _entries(path: Path):
 
 def _agent_type(path: Path) -> str:
     try:
-        return json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8")).get("agentType") or "unknown"
+        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "unknown"
+    kind = meta.get("agentType") if isinstance(meta, dict) else None
+    return kind if isinstance(kind, str) and kind else "unknown"
 
 
 def load_session(main: Path, agents: list[Path]) -> list[Transcript]:
