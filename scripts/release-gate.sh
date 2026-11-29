@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Release gate (#536). A change that touches plugin content passes only when the PR carries the `unreleased` label,
-# or head VERSION is strictly greater than base VERSION (semver order) and v<head VERSION> is not tagged. The verdict
-# never rests on "VERSION unchanged and not yet tagged": a tag landing later does not re-run a PR check.
+# or head VERSION is strictly greater than base VERSION (semver order, build metadata ignored) and v<head VERSION> is
+# not tagged. The verdict never rests on "VERSION unchanged and not yet tagged". It does read tag state when it runs
+# (the v<head VERSION> check), so two PRs that bump to the same VERSION can both pass. A stale pass cannot merge: main
+# requires up-to-date branches, and updating a branch from main fires `synchronize`, which re-runs this gate against
+# main's new VERSION. An `--admin` merge bypasses that, as it bypasses every check.
 # Thin caller: .github/workflows/release-gate.yml.
 #
 #   release-gate.sh paths                      print the plugin-content pathspecs, one per line
@@ -9,7 +12,9 @@
 #
 # "Tagged" means the tag v<VERSION> exists: the same test .github/workflows/release.yml uses before it tags.
 # "Plugin content" is derived from scripts/build-plugin.sh itself: every $HOOKS_SRC/<file> and $LIB_SRC/<file> it
-# names (comment lines ignored), plus the skills/ and agents/ trees and build-plugin.sh (it writes hooks.json).
+# names (comment lines ignored), plus build-plugin.sh (it writes hooks.json) and what it globs for the other two:
+# agents/*.md (top level only) and every non-dotfile under skills/<name>/ where skills/<name>/SKILL.md exists.
+# The skills rule needs a tree lookup, so it is applied by is_shipped_skill_file, not by the pathspec alone.
 # tests/release_gate.bats pins this list against the script. Do NOT use `build-plugin.sh --dry-run` as the signal:
 # it always flags the 5 lib-inlining hooks.
 set -u
@@ -49,13 +54,28 @@ plugin_paths() {
     fi
     printf '%s\n' "$hooks"
     [[ -n "$libs" ]] && printf '%s\n' "$libs"
-    echo "skills/"
-    echo "agents/"
+    echo ":(glob)skills/*/**"
+    echo ":(glob)agents/*.md"
     echo "scripts/build-plugin.sh"
     return 0
 }
 
-SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+
+# is_shipped_skill_file BASE HEAD FILE: a path under skills/ is plugin content only as build-plugin.sh ships it: inside
+# skills/<name>/ (never a top-level file), where <name>/SKILL.md exists (at either side, so a deleted skill counts),
+# and no path component starts with a dot. Anything outside skills/ is not this function's business: returns 0.
+is_shipped_skill_file() {
+    local base="$1" head="$2" f="$3" rest name
+    [[ "$f" == skills/* ]] || return 0
+    rest="${f#skills/}"
+    [[ "$rest" == */* ]] || return 1
+    [[ "/$rest" == *"/."* ]] && return 1
+    name="${rest%%/*}"
+    git -C "$ROOT" cat-file -e "$head:skills/$name/SKILL.md" 2>/dev/null && return 0
+    git -C "$ROOT" cat-file -e "$base:skills/$name/SKILL.md" 2>/dev/null && return 0
+    return 1
+}
 
 # cmp_ident A B: semver identifier order: numeric < alphanumeric, numerics by value, text by byte (LC_ALL=C).
 # Prints -1, 0 or 1.
@@ -78,9 +98,9 @@ cmp_ident() {
 }
 
 # cmp_semver A B: prints -1, 0 or 1 by semver precedence. Pure bash, so BSD and GNU agree (no sort -V). A and B
-# must already match SEMVER_RE.
+# must already match SEMVER_RE. Build metadata (+...) is ignored (semver 2.0 section 10).
 cmp_semver() {
-    local a="$1" b="$2" ca cb pa="" pb="" i c
+    local a="${1%%+*}" b="${2%%+*}" ca cb pa="" pb="" i c
     ca="${a%%-*}"; cb="${b%%-*}"
     [[ "$a" == *-* ]] && pa="${a#*-}"
     [[ "$b" == *-* ]] && pb="${b#*-}"
@@ -116,26 +136,30 @@ read_version() {
         return 1
     fi
     if [[ ! "$v" =~ $SEMVER_RE ]]; then
-        echo "release-gate FAILED: VERSION '$v' at $ref is not a semver (X.Y.Z or X.Y.Z-pre); refusing to pass." >&2
+        echo "release-gate FAILED: VERSION '$v' at $ref is not a semver (X.Y.Z, X.Y.Z-pre or X.Y.Z+build);" \
+            "refusing to pass." >&2
         return 1
     fi
     printf '%s\n' "$v"
 }
 
 check() {
-    local base="$1" head="$2" labels="${3:-}" version base_version changed paths p
+    local base="$1" head="$2" labels="${3:-}" version base_version raw changed="" paths p
     local -a pathspecs=()
-    version="$(read_version "$head")" || return 1
     if ! paths="$(plugin_paths "$head")"; then
         return 1
     fi
     while IFS= read -r p; do
         pathspecs+=("$p")
     done < <(printf '%s\n' "$paths" | sort -u)
-    if ! changed="$(git -C "$ROOT" diff --name-only "$base...$head" -- "${pathspecs[@]}")"; then
+    if ! raw="$(git -C "$ROOT" diff --name-only "$base...$head" -- "${pathspecs[@]}")"; then
         echo "release-gate FAILED: could not diff $base...$head (git diff failed); refusing to pass unchecked." >&2
         return 1
     fi
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        is_shipped_skill_file "$base" "$head" "$p" && changed="${changed:+$changed$'\n'}$p"
+    done <<< "$raw"
     if [[ -z "$changed" ]]; then
         echo "release-gate: no plugin content changed. OK."
         return 0
@@ -144,6 +168,7 @@ check() {
         echo "release-gate: plugin content changed, accepted by the 'unreleased' label. OK."
         return 0
     fi
+    version="$(read_version "$head")" || return 1
     base_version="$(read_version "$base")" || return 1
     local tags reason=""
     if ! tags="$(git -C "$ROOT" tag -l 'v*')"; then

@@ -43,14 +43,14 @@ set_base() { # <version> [tag]
     git -C "$R" checkout -q -B pr main
 }
 
-@test "paths: every hook and lib file build-plugin.sh names is listed, and the trees" {
+@test "paths: every hook and lib file build-plugin.sh names is listed, and the skills and agents globs" {
     run "$GATE" paths
     [ "$status" -eq 0 ]
     [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]] || false
     [[ "$output" == *"lib/borg-hooks.sh"* ]] || false
     [[ "$output" == *"lib/reaper.sh"* ]] || false
-    [[ "$output" == *"skills/"* ]] || false
-    [[ "$output" == *"agents/"* ]]
+    [[ "$output" == *"skills/*/**"* ]] || false
+    [[ "$output" == *"agents/*.md"* ]]
 }
 
 @test "paths: pinned against the real hooks directory (drift fails here)" {
@@ -130,13 +130,16 @@ set_base() { # <version> [tag]
     [ "$status" -eq 0 ]
 }
 
-@test "head VERSION equal to base and tagged fails, naming both versions" {
+@test "a tag on an unrelated older version does not change the verdict" {
     git -C "$R" tag v0.9.9
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED"* ]] || false
     [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
+    commit_file VERSION 0.9.15
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
 }
 
 @test "head VERSION equal to base and untagged fails (no pass on tag timing)" {
@@ -301,9 +304,70 @@ set_base() { # <version> [tag]
 }
 
 @test "an unreadable VERSION at HEAD fails closed, naming the step" {
-    run "$GATE" check main nosuchref ""
+    git -C "$R" rm -q VERSION
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
     [ "$status" -ne 0 ]
     [[ "$output" == *"could not read VERSION"* ]]
+}
+
+@test "a VERSION that is not semver does not fail a PR that touches no plugin content" {
+    commit_file VERSION 0.9.x
+    commit_file docs/note.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no plugin content changed"* ]]
+}
+
+@test "the unreleased label passes without reading VERSION" {
+    commit_file VERSION 0.9.x
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr "unreleased"
+    [ "$status" -eq 0 ]
+}
+
+@test "semver build metadata is accepted and ignored for precedence" {
+    set_base 0.10.0+build.1
+    commit_file VERSION 0.10.0+build.2
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"not greater than base VERSION 0.10.0+build.1"* ]] || false
+    commit_file VERSION 0.10.1+build.1
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+}
+
+@test "a top-level skills/README.md is not plugin content" {
+    commit_file skills/README.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no plugin content changed"* ]]
+}
+
+@test "a skills/<name>/ dir without SKILL.md, or a dotfile inside a skill, is not plugin content" {
+    commit_file skills/draft/notes.md b
+    commit_file skills/x/.hidden b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+}
+
+@test "a file inside skills/<name>/ and a deeper reference file trip the gate" {
+    commit_file skills/x/references/deep.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"skills/x/references/deep.md"* ]]
+}
+
+@test "an agents/ file build-plugin.sh does not ship passes; a shipped agents/<x>.md trips" {
+    commit_file agents/notes.txt b
+    commit_file agents/sub/deep.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 0 ]
+    commit_file agents/borg-nanoprobe.md b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"agents/borg-nanoprobe.md"* ]]
 }
 
 @test "the packaged-source list is read from HEAD, not the working tree" {
