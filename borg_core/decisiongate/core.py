@@ -11,8 +11,10 @@ are structural, never a keyword anywhere in prose:
 1. a LABEL line: a line that begins with a request phrase (`Needs Noah`, `Needs you`, `Waits on you`, `Decision
    needed`, `Decide`, `Your call`, `Open questions`, ...) and then ends, or continues after a `:` or dash. "Decided:",
    "Decision: shipped" and "I decided" are not labels. A label may also open a sentence after a full stop
-   ("Done. Waits on you: #97"). A label whose content is `none` (or `nothing`, `n/a`) is not a
-   request;
+   ("Done. Waits on you: #97"). A label whose content opens with `none` (or `nothing`, `n/a`) is not a request, unless
+   a `but`/`except`/`however` clause carries a choice. An inline `Needs you` / `Waits on you` chore ("Waits on you:
+   rotate the demo token.") is a one-line bullet, not a decision: it counts only with a choice cue (`?`, ` or `, or
+   decide, choose, pick, approve, go/no-go, say go, whether, confirm);
 2. a QUESTION LIST: two or more list items that each end in `?`, outside code fences. One closing "Want me to proceed?"
    is conversation, not a decision list.
 
@@ -30,9 +32,9 @@ _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _QUOTE = re.compile(r"^\s*>")
 _MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?\s*"
 _PHRASE = (
-    r"(?:needs?\s+(?:noah|you|your\s+(?:call|decision|input|approval|answer))"
+    r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:call|decision|input|approval|answer))"
     r"|waits?\s+on\s+(?:you|noah)|waiting\s+on\s+(?:you|noah)|blocked\s+on\s+(?:you|noah)"
-    r"|awaiting\s+(?:your|noah(?:'s)?)\s+\w+"
+    r"|awaiting\s+(?:your|noah(?:'s)?)\s+\w+)"
     r"|decisions?\s+(?:needed|required|for\s+(?:you|noah)|waiting)"
     r"|decide|your\s+call|you\s+decide|for\s+you\s+to\s+decide|to\s+decide"
     r"|(?:open\s+)?questions?\s+(?:for|to)\s+(?:you|noah)|open\s+questions?"
@@ -41,8 +43,10 @@ _PHRASE = (
 _LABEL = re.compile(_MARKUP + _PHRASE + r"(?:\*\*|__|\*|_)?\s*(?P<after>[:—–-].*|\.|\?)?\s*$", re.IGNORECASE)
 _INLINE_LABEL = re.compile(r"[.!?]\s+(?:\*\*|__)?" + _PHRASE + r"(?:\*\*|__)?\s*(?P<after>:.*)$", re.IGNORECASE)
 _NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input))"
-_END = r"\s*(?:\*\*|__)?(?:\s*[.!]|\s*\([^)]*\))*\s*$"
-_NONE = re.compile(r"^[:—–-]\s*(?:\*\*)?\s*" + _NOTHING + _END, re.IGNORECASE)
+_NONE = re.compile(r"^(?:\*\*|__)?\s*" + _NOTHING + r"\b(?!\s+of\b)(?P<rest>.*)$", re.IGNORECASE)
+_CONTRAST = re.compile(r"\b(?:but|except|however)\b(?P<carries>.*)$", re.IGNORECASE)
+_CUE = re.compile(r"\?|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)", re.IGNORECASE)
+_MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
 
 
@@ -53,7 +57,11 @@ def _prose_lines(text: str) -> list[str]:
     for line in text.splitlines():
         found = _FENCE.findall(line)
         if found and not opener:
-            opener = found[0][0]
+            run, rest = found[0]
+            if run[0] == "`" and "`" in rest:
+                kept.append(line)
+                continue
+            opener = run
             continue
         if found:
             run, rest = found[0]
@@ -65,28 +73,46 @@ def _prose_lines(text: str) -> list[str]:
     return kept
 
 
-_NONE_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?\s*" + _NOTHING + _END, re.IGNORECASE)
+def _says_none(content: str) -> bool:
+    """True when `content` opens with a none-word and does not go on to a contrast that carries a request.
+
+    "none yet", "nothing right now" and "none, all merged" mean none. "None of these block it, but pick A or B" does
+    not: `none of` is not a none-word, and a `but`/`except`/`however` clause with a choice cue is a request."""
+    found = _NONE.match(_MARKER_PREFIX.sub("", content.strip()))
+    if not found:
+        return False
+    contrast = _CONTRAST.search(found["rest"])
+    return not (contrast and _CUE.search(contrast["carries"]))
 
 
-def _is_label(line: str, following: str) -> bool:
-    """True for a request label. `following` is the next non-blank line: a bare label over `None.` is not a request."""
-    found = _LABEL.match(line.rstrip()) or _INLINE_LABEL.search(line.rstrip())
+def _is_label(lines: list[str], index: int) -> bool:
+    """True for a request label at `lines[index]`.
+
+    A label over nothing or over a none line (`None.`, `1. None.`) is not a request. A label with inline content is a
+    request when it is a decision label (`Decide`, `Open questions`, ...), or, for a chore label (`Needs you`, `Waits
+    on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits on you: rotate
+    the demo token." is a chore, a one-line bullet that is never asked."""
+    line = lines[index].rstrip()
+    found = _LABEL.match(line) or _INLINE_LABEL.search(line)
     if not found:
         return False
     after = found.group("after") or ""
     if after and not after.strip(":.?-\u2014\u2013 "):
         after = ""
     if after:
-        return not _NONE.match(after)
-    return not _NONE_LINE.match(following)
+        content = after.lstrip(":\u2014\u2013- ")
+        if _says_none(content):
+            return False
+        return not found.group("chore") or bool(_CUE.search(content))
+    following = next((rest for rest in lines[index + 1 :] if rest.strip()), "")
+    return not _says_none(following)
 
 
 def asks_for_decision(text: str) -> bool:
     """True when `text` holds a decision request addressed to the person (a label line, or a question list)."""
     lines = _prose_lines(text)
-    for index, line in enumerate(lines):
-        following = next((rest for rest in lines[index + 1 :] if rest.strip()), "")
-        if _is_label(line, following):
+    for index in range(len(lines)):
+        if _is_label(lines, index):
             return True
     return sum(1 for line in lines if _QUESTION_ITEM.match(line)) >= 2
 

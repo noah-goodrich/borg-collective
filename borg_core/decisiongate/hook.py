@@ -21,11 +21,12 @@ import os
 import re
 from typing import Any
 
+from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
-_BOARD_PAINT = re.compile(r"(?:^|<command-name>)\s*/(?:borg-collective:)?borg-link(?![-\w])", re.MULTILINE)
-_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link$")
+_BOARD_PAINT = re.compile(r"(?:^|<command-name>)\s*/(?:borg-collective:)?borg-link(?:-up)?(?![-\w])", re.MULTILINE)
+_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:-up)?(?:\s|$)")
 
 
 def _split(text: str) -> list[str]:
@@ -57,17 +58,21 @@ def _tool_name(block: dict[str, Any]) -> str:
 
 
 def _skill_name(block: dict[str, Any]) -> str:
-    """The skill a `Skill` tool call invokes, else ''."""
-    if _tool_name(block) != "Skill":
+    """The skill a skill tool call invokes, else ''. Claude Code sends `Skill` with `input.skill`; Cortex sends `skill`
+    with `input.command`."""
+    if _tool_name(block) not in ("Skill", "skill"):
         return ""
     inner = block.get("tool_use")
     args = (inner.get("input") if isinstance(inner, dict) else None) or block.get("input")
-    skill = args.get("skill") if isinstance(args, dict) else None
-    return skill if isinstance(skill, str) else ""
+    if not isinstance(args, dict):
+        return ""
+    skill = args.get("skill") or args.get("command")
+    return skill.strip() if isinstance(skill, str) else ""
 
 
 def _is_board_paint(prompt: str, skills: set[str]) -> bool:
-    """True when the turn is a /borg-link paint: the prompt is the command or the turn invoked the borg-link Skill."""
+    """True when the turn is a /borg-link paint or a /borg-link-up save: the prompt is the command or the turn
+    invoked the skill. Link-up stores cards and borg-link asks them, so neither final message is a request."""
     return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
 
 
@@ -85,15 +90,11 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
         return None
     if any(b.get("type") == "tool_result" for b in blocks):
         return "result", "", set()
-    cortex = "message" not in entry
-    texts = [
-        b["text"]
-        for b in blocks
-        if b.get("type") == "text"
-        and isinstance(b.get("text"), str)
-        and (not cortex or b.get("is_user_prompt") is True)
-    ]
-    return ("prompt", "\n".join(texts), set()) if texts else None
+    if "message" in entry:
+        text = precompact.user_prompt_text(entry, commands=True)
+    else:
+        text = precompact.user_prompt_text_cortex(entry, commands=True)
+    return ("prompt", text, set()) if text else None
 
 
 def read_turn(lines: list[str]) -> tuple[str, bool]:
