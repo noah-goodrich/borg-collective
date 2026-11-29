@@ -22,6 +22,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from borg_core.planstate import cli, core, derive as derive_mod, shell
 
 # AC8's "a pattern-matching suffix", written once as a pattern so no case here can pass by asserting
@@ -276,3 +278,46 @@ def test_write_atomic_through_a_symlink_writes_the_target(tmp_path):
     shell.write_atomic(link, "new\n")
     assert link.is_symlink()
     assert target.read_text(encoding="utf-8") == "new\n"
+
+
+def test_write_atomic_refuses_a_dangling_link_and_writes_nothing(tmp_path):
+    """#538: a dangling link is no plan. Writing through it would recreate the target, or fail on a missing
+    directory; it must be refused by name instead, with the target and the `borg start` remedy."""
+    (tmp_path / "docs/plans/directives").mkdir(parents=True)
+    link = tmp_path / "PROJECT_PLAN.md"
+    link.symlink_to("docs/plans/directives/gone.md")
+    with pytest.raises(shell.DanglingPlanLink) as caught:
+        shell.write_atomic(link, "new\n")
+    assert "dangling" in str(caught.value)
+    assert "docs/plans/directives/gone.md" in str(caught.value)
+    assert "borg start <date>-<slug>" in str(caught.value)
+    assert not (tmp_path / "docs/plans/directives/gone.md").exists()
+    assert sorted(path.name for path in (tmp_path / "docs/plans/directives").iterdir()) == []
+    gone_dir = tmp_path / "PLAN2.md"
+    gone_dir.symlink_to("no-such-dir/gone.md")
+    with pytest.raises(shell.DanglingPlanLink):
+        shell.write_atomic(gone_dir, "new\n")
+
+
+def test_apply_against_a_dangling_link_exits_non_zero_naming_the_link_and_writes_nothing(tmp_path, capsys):
+    (tmp_path / "docs/plans/directives").mkdir(parents=True)
+    link = tmp_path / "PROJECT_PLAN.md"
+    link.symlink_to("docs/plans/directives/gone.md")
+    code = _exit_code(cli.main, [str(link), "--json", "--apply", "--root", str(tmp_path)])
+    assert code != 0
+    captured = capsys.readouterr()
+    err = captured.err + captured.out
+    assert "dangling link to docs/plans/directives/gone.md" in err
+    assert "borg start <date>-<slug>" in err
+    assert not (tmp_path / "docs/plans/directives/gone.md").exists()
+    assert link.is_symlink()
+
+
+def test_apply_refuses_a_link_that_went_dangling_after_the_derive(tmp_path):
+    (tmp_path / "docs/plans/directives").mkdir(parents=True)
+    link = tmp_path / "PROJECT_PLAN.md"
+    link.symlink_to("docs/plans/directives/gone.md")
+    report = {"flips": [{"line": 1, "text": "x", "evidence": "e"}]}
+    with pytest.raises(shell.DanglingPlanLink):
+        derive_mod.apply(link, report)
+    assert not (tmp_path / "docs/plans/directives/gone.md").exists()

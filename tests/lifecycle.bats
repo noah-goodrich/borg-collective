@@ -931,6 +931,35 @@ _dirty_repo() {
     [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
 }
 
+@test "start hook finds a tracked legacy plan behind a dangling root link and names the real path and stem" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans"
+    : > "$TEST_CWD/docs/plans/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add docs/plans/PROJECT_PLAN.md
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"docs/plans/PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git rm --cached docs/plans/PROJECT_PLAN.md"* ]] || false
+    [[ "$output" == *"move it to docs/plans/directives/<date>-<slug>.md, then borg start <date>-<slug>"* ]] || false
+}
+
+@test "start hook names the full borg start stem of a tracked root link to a directive" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    : > "$TEST_CWD/docs/plans/directives/2026-11-29-my-slug.md"
+    ln -s docs/plans/directives/2026-11-29-my-slug.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" == *"then borg start 2026-11-29-my-slug)"* ]] || false
+}
+
 @test "start hook names a dangling PROJECT_PLAN.md link and its target" {
     git -C "$TEST_CWD" init -q
     ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"

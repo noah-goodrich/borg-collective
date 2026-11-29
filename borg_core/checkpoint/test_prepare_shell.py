@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from borg_core import proc
-from borg_core.checkpoint import prepare, prepare_cli, prepare_shell
+from borg_core.checkpoint import prepare, prepare_cli, prepare_shell, tracked_hint
 
 
 @pytest.fixture(autouse=True)
@@ -124,11 +124,40 @@ def test_a_tracked_dangling_link_is_reported_and_is_no_plan(tmp_path):
     repo = _git_repo(tmp_path)
     (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/gone.md")
     subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
-    assert prepare_shell.plan_candidate(str(repo)) == str(repo / "PROJECT_PLAN.md")
+    assert prepare_shell.tracked_plan(str(repo), prepare_shell.Budget(20.0)) == str(repo / "PROJECT_PLAN.md")
     facts = prepare_shell.gather(str(repo))
     assert facts.plan == ""
     assert facts.plan_tracked.endswith("PROJECT_PLAN.md")
     assert facts.plan_stem == ""
+
+
+def test_a_dangling_root_link_does_not_hide_a_tracked_legacy_plan(tmp_path):
+    """#538: each candidate is asked of git's index on its own, whatever state the root link is in."""
+    repo = _git_repo(tmp_path)
+    (repo / "docs" / "plans").mkdir(parents=True)
+    (repo / "docs" / "plans" / "PROJECT_PLAN.md").write_text("x")
+    subprocess.run(["git", "-C", str(repo), "add", "docs/plans/PROJECT_PLAN.md"], check=True)
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/gone.md")
+    legacy = str(repo / "docs" / "plans" / "PROJECT_PLAN.md")
+    assert prepare_shell.tracked_plan(str(repo), prepare_shell.Budget(20.0)) == legacy
+    facts = prepare_shell.gather(str(repo))
+    assert facts.plan_tracked == legacy
+    line = [x for x in prepare.render(facts).splitlines() if x.startswith("PLAN_TRACKED")][0]
+    assert "git rm --cached docs/plans/PROJECT_PLAN.md" in line
+
+
+def test_tracked_hint_is_the_one_source_of_the_hook_text(tmp_path):
+    repo = _git_repo(tmp_path)
+    directives = repo / "docs" / "plans" / "directives"
+    directives.mkdir(parents=True)
+    (directives / "2026-11-29-my-slug.md").write_text("x")
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/2026-11-29-my-slug.md")
+    hint = tracked_hint.hint_for(str(repo), "PROJECT_PLAN.md")
+    assert hint == prepare.plan_tracked_hint(str(repo / "PROJECT_PLAN.md"), "2026-11-29-my-slug")
+    assert "git rm --cached PROJECT_PLAN.md" in hint and "borg start 2026-11-29-my-slug" in hint
+    legacy = tracked_hint.hint_for(str(repo), "docs/plans/PROJECT_PLAN.md")
+    assert "git rm --cached docs/plans/PROJECT_PLAN.md" in legacy
+    assert "move it to docs/plans/directives/<date>-<slug>.md" in legacy
 
 
 def test_directive_stem_is_the_full_stem_of_a_linked_directive_else_empty(tmp_path):

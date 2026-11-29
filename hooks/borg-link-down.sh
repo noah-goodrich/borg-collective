@@ -301,15 +301,37 @@ fi
 
 # Tracked-plan guard (#538): PROJECT_PLAN.md is meant to be an untracked link to the in-flight directive. A repository
 # that has not migrated still tracks it; it is still read as the plan (expand before contract), so this only warns.
-# -L as well as -e: a tracked link whose target is missing is the likeliest leak shape.
-_tracked_plan="PROJECT_PLAN.md"
-if [[ -n "$CWD" && ( -e "$CWD/$_tracked_plan" || -L "$CWD/$_tracked_plan" ) ]] \
-    && git -C "$CWD" ls-files --error-unmatch "$_tracked_plan" >/dev/null 2>&1; then
-    _pm="PROJECT_PLAN.md IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps it as an untracked link to "
+# Both candidate paths are asked of git's index, whatever state the root link is in: a dangling or missing root link
+# must not hide a tracked docs/plans/PROJECT_PLAN.md. The hint text has ONE source, borg_core.checkpoint.tracked_hint
+# (the same words as the PLAN_TRACKED: line of borg checkpoint-prepare); the fallback below only keeps the warning.
+_tracked_plan=""
+if [[ -n "$CWD" ]]; then
+    for _cand in PROJECT_PLAN.md docs/plans/PROJECT_PLAN.md; do
+        if git -C "$CWD" ls-files --error-unmatch "$_cand" >/dev/null 2>&1; then
+            _tracked_plan="$_cand"
+            break
+        fi
+    done
+fi
+if [[ -n "$_tracked_plan" ]]; then
+    _core_root=""
+    if [[ -d "${BASH_SOURCE[0]%/*}/../borg_core" ]]; then
+        _core_root="${BASH_SOURCE[0]%/*}/.."
+    elif [[ -n "${BORG_ROOT:-}" && -d "$BORG_ROOT/borg_core" ]]; then
+        _core_root="$BORG_ROOT"
+    fi
+    _hint=""
+    if [[ -n "$_core_root" ]] && command -v python3 >/dev/null 2>&1; then
+        _hint=$(PYTHONSAFEPATH=1 PYTHONPATH="$_core_root${PYTHONPATH:+:$PYTHONPATH}" \
+            python3 -m borg_core.checkpoint.tracked_hint "$CWD" "$_tracked_plan" 2>/dev/null) || _hint=""
+    fi
+    if [[ -z "$_hint" ]]; then
+        _hint="(tracked by git; still read as the plan. Migrate: git rm --cached ${_tracked_plan}, "
+        _hint+="then borg start <date>-<slug>)"
+    fi
+    _pm="${_tracked_plan} IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps PROJECT_PLAN.md as an untracked link to "
     _pm+="the in-flight directive in docs/plans/directives/; this one has not been migrated yet. "
-    _pm+="It is still your plan, so keep using it. Migration step when convenient: git rm --cached ${_tracked_plan}, "
-    _pm+="move its content to docs/plans/directives/<date>-<slug>.md (or archive it under docs/plans/assimilated/ "
-    _pm+="if it shipped), then borg start <date>-<slug> to link the plan you are working on."
+    _pm+="It is still your plan, so keep using it. ${_hint}"
     CONTEXT_PARTS+=("$_pm")
 fi
 

@@ -77,6 +77,7 @@ def derive(path: Path, root: Path | None = None) -> dict:
     """
     text = shell.read_text(path)
     if text is None:
+        shell.refuse_dangling(path)
         raise FileNotFoundError(f"cannot read plan file: {path}")
     base = root if root is not None else repo_root(path)
     criteria = core.parse_criteria(text)
@@ -142,6 +143,7 @@ def apply(path: Path, report: dict) -> int:
         return 0
     text = shell.read_text(path)
     if text is None:
+        shell.refuse_dangling(path)
         raise FileNotFoundError(f"cannot read plan file: {path}")
     updated, moved = core.apply_flips(text, pending)
     if not moved:

@@ -150,6 +150,28 @@ def pr_state(fetch: dict, value: str) -> tuple[bool, str | None]:
     return True, str(state) if state else None
 
 
+class DanglingPlanLink(OSError):
+    """The plan path is a link whose target is gone. A dangling link means no plan, so nothing may be written."""
+
+
+def dangling_target(path: Path) -> str | None:
+    """The link target when `path` is a symlink whose target does not exist, else None."""
+    if os.path.islink(path) and not os.path.exists(path):
+        return os.readlink(path)
+    return None
+
+
+def refuse_dangling(path: Path) -> None:
+    """Raise `DanglingPlanLink`, naming the target and the remedy, when `path` is a dangling link; else return."""
+    target = dangling_target(path)
+    if target is not None:
+        raise DanglingPlanLink(
+            f"{path} is a dangling link to {target}: the directive it points at is gone, so there is no plan "
+            "and nothing was written. Remove the link and run borg start <date>-<slug> for the directive "
+            "you are working on."
+        )
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Replace `path`'s contents with `text` atomically: write a sibling tmp file, then `os.replace`.
 
@@ -162,7 +184,11 @@ def write_atomic(path: Path, text: str) -> None:
     onto a link swaps the LINK for a regular file, leaving the directive stale and the plan an untracked copy. The
     sibling tmp file and the replace therefore act on the link's target, so the link survives and the directive
     is what gets the flip.
+
+    A DANGLING LINK IS NO PLAN. Resolving it would recreate the missing target (or fail on a missing directory), so it
+    is refused by name before anything is written.
     """
+    refuse_dangling(path)
     path = Path(os.path.realpath(path))
     directory = path.parent
     handle, tmp = tempfile.mkstemp(dir=str(directory), prefix=".planstate-", suffix=".tmp")
