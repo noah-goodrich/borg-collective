@@ -866,6 +866,19 @@ cmd_cortex() {
 
 # ── drone feature ──────────────────────────────────────────────────────────────
 
+# PROJECT_PLAN.md is an untracked relative link to the in-flight directive (#538), so a fresh worktree does not
+# have it. When the main checkout has one whose target exists on the new branch, make the same link here.
+# .git/info/exclude is in the common git dir, so it already covers linked worktrees.
+_drone_link_plan() {
+    local repository_dir="$1" work_dir="$2" target
+    [[ -L "$repository_dir/PROJECT_PLAN.md" ]] || return 0
+    [[ -e "$work_dir/PROJECT_PLAN.md" || -L "$work_dir/PROJECT_PLAN.md" ]] && return 0
+    target=$(readlink "$repository_dir/PROJECT_PLAN.md" 2>/dev/null || true)
+    [[ -n "$target" && "$target" != /* && -e "$work_dir/$target" ]] || return 0
+    ln -s "$target" "$work_dir/PROJECT_PLAN.md" || return 0
+    info "Plan linked: PROJECT_PLAN.md -> $target"
+}
+
 cmd_feature() {
     local feature="${2:-}"
     [[ -z "$feature" ]] && die "Usage: drone feature <repository> <branch>"
@@ -888,6 +901,7 @@ cmd_feature() {
             git -C "$repository_dir" worktree add -b "$feature" "$work_dir"
         fi
         info "Worktree created: $work_dir (branch: $feature)"
+        _drone_link_plan "$repository_dir" "$work_dir"
     else
         info "Worktree exists: $work_dir"
     fi

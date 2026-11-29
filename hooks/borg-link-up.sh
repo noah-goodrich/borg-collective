@@ -43,6 +43,17 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # Fail open: every write below goes through the lib's state helpers, so without it there is nothing to do.
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# A path with its directory resolved physically (cd -P), so an absolute link, ./docs/..., and /var vs /private/var
+# spellings of the same file compare equal. A missing directory leaves the path as given. Same helper as link-down.
+_phys_path() {
+    local p="$1" d
+    if d=$(cd -P "${p%/*}" 2>/dev/null && pwd -P) && [[ -n "$d" ]]; then
+        printf '%s/%s' "$d" "${p##*/}"
+    else
+        printf '%s' "$p"
+    fi
+}
+
 # Orchestrator-mode sessions touch no per-repository state: no registry writes,
 # uncommitted-changes scans, or checkpoint nudges. Checkpoints written via
 # /borg-link-up during the session already live at $CWD/.borg/checkpoints/<ts>.md —
@@ -181,7 +192,16 @@ if [[ -d "$DIRECTIVES_DIR" ]] && command -v git >/dev/null 2>&1; then
         _changed_files=$(git -C "$CWD" diff --name-only HEAD~1 HEAD 2>/dev/null || true)
         if [[ -n "$_changed_files" ]]; then
             _matched_directives=""
+            # The in-flight directive (PROJECT_PLAN.md link target, #538) is the plan, not an open directive.
+            # Compared by physical path so absolute, ./docs and /var vs /private/var spellings all match.
+            _inflight=""
+            if [[ -L "$CWD/PROJECT_PLAN.md" ]]; then
+                _inflight=$(readlink "$CWD/PROJECT_PLAN.md" 2>/dev/null || true)
+                [[ -z "$_inflight" || "$_inflight" == /* ]] || _inflight="$CWD/$_inflight"
+                _inflight=$(_phys_path "$_inflight")
+            fi
             while IFS= read -r -d '' _dfile; do
+                [[ -n "$_inflight" && "$(_phys_path "$_dfile")" == "$_inflight" ]] && continue
                 _dname="${_dfile##*/}"
                 # Extract only the ## Key Files section lines
                 _key_files=$(awk '

@@ -49,11 +49,12 @@ Rules owned by this directory, moved verbatim from the top-level CLAUDE.md. Clau
 - **Auto-plan promotion (`borg-plan-promote.sh`)**: a `PreToolUse` hook that fires on `Edit`,
   `Write`, and `NotebookEdit`. When Claude exits plan mode (`ExitPlanMode`) and the user
   proceeds to the first file edit, the hook scans the session JSONL for the most recent
-  `ExitPlanMode` call since the current user turn, extracts the plan, and writes it as a directive,
-  `<repo-root>/docs/plans/directives/<date>-<slug>.md`, then links `PROJECT_PLAN.md` to it (relative symlink,
-  excluded via `info/exclude`; #538). Gates: repository-mode
-  only, edit target inside repo, no existing `PROJECT_PLAN.md` (file, link or dangling link) nor the legacy
-  `docs/plans/PROJECT_PLAN.md`, cwd is a git repo. No-op when a plan exists; `borg-link-down.sh` flags a TRACKED one.
+  `ExitPlanMode` call since the current user turn, extracts the plan, and writes it as a
+  directive, `<repo-root>/docs/plans/directives/<date>-<slug>.md`, then links `PROJECT_PLAN.md`
+  to it (relative symlink, excluded via `info/exclude`; #538). Gates: repository-mode only,
+  edit target inside repo, no existing `PROJECT_PLAN.md` (file, link or dangling link) nor the
+  legacy `docs/plans/PROJECT_PLAN.md`, cwd is a git repo. No-op when a plan exists;
+  `borg-link-down.sh` flags a TRACKED one.
 - **`cmd >> file 2>/dev/null` does NOT silence a redirect-open error**: bash opens redirection
   targets left-to-right BEFORE the command runs, so it opens `>> file` while fd2 is still the
   terminal — a missing directory prints `<script>: line N: <path>: No such file or directory` to

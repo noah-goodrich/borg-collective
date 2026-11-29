@@ -751,6 +751,47 @@ _fresh_checkpoint() {
     _lacks "$msg" "uncommitted"
 }
 
+_inflight_nudge_repo() {  # link target as written
+    _git_repo_clean
+    _fresh_checkpoint
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf "# D\n\n## Key Files\n\n- widget.sh\n\n## Other\n" > "$TEST_CWD/docs/plans/directives/2026-01-01-flying.md"
+    printf "# W\n\n## Key Files\n\n- widget.sh\n\n## Other\n" > "$TEST_CWD/docs/plans/directives/2026-01-02-waiting.md"
+    git -C "$TEST_CWD" add -A
+    git -C "$TEST_CWD" commit -q -m "directives"
+    echo "x" > "$TEST_CWD/widget.sh"
+    git -C "$TEST_CWD" add widget.sh
+    git -C "$TEST_CWD" commit -q -m "touch widget"
+    ln -s "$1" "$TEST_CWD/PROJECT_PLAN.md"
+}
+
+@test "stop warnings: the reconciliation nudge leaves the in-flight directive out (#538)" {
+    _inflight_nudge_repo docs/plans/directives/2026-01-01-flying.md
+
+    _run_stop_split
+    [ "$STOP_RC" -eq 0 ]
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "Directive reconciliation?"
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
+@test "stop warnings: the in-flight filter holds for an absolute link" {
+    _inflight_nudge_repo "$TEST_CWD/docs/plans/directives/2026-01-01-flying.md"
+    _run_stop_split
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
+@test "stop warnings: the in-flight filter holds for a ./docs link" {
+    _inflight_nudge_repo ./docs/plans/directives/2026-01-01-flying.md
+    _run_stop_split
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
 @test "stop warnings: all three conditions yield ONE object carrying all three, with no ANSI" {
     _git_repo_clean
     mkdir -p "${TEST_CWD}/.borg/checkpoints"
@@ -915,6 +956,39 @@ _dirty_repo() {
     ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
     [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
     [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+}
+
+@test "start hook leaves the in-flight directive out when the link is absolute or ./docs" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
+        > "$TEST_CWD/docs/plans/directives/waiting.md"
+    ln -s "$TEST_CWD/docs/plans/directives/flying.md" "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+
+    rm "$TEST_CWD/PROJECT_PLAN.md"
+    ln -s ./docs/plans/directives/flying.md "$TEST_CWD/PROJECT_PLAN.md"
+    run bash "$BORG_START" <<< "$(_start_input)"
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+}
+
+@test "start hook tracked-plan hint names the found path and the dated stem" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$ctx" == *"borg start <date>-<slug>"* ]] || false
 }
 
 @test "start hook stays quiet about a PROJECT_PLAN.md link that git does not track" {
