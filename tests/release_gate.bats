@@ -209,3 +209,53 @@ commit_file() { # <path> <content>
     [ "$status" -ne 0 ]
     [[ "$output" == *"could not read VERSION"* ]]
 }
+
+@test "the packaged-source list is read from HEAD, not the working tree" {
+    git -C "$R" checkout -q -b head2
+    commit_file hooks/bash-guard.sh b
+    printf '#!/usr/bin/env bash\n_b "$HOOKS_SRC/other.sh"\n' > "$R/scripts/build-plugin.sh"
+    run "$GATE" check main head2 ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"hooks/bash-guard.sh"* ]]
+}
+
+@test "braced HOOKS_SRC and LIB_SRC references are listed" {
+    {
+        echo '_b "${HOOKS_SRC}/bash-guard.sh" "${HOOKS_DST}/bash-guard.sh" 0'
+        echo 'x="${LIB_SRC}/newlib.sh"'
+        echo 'y="$LIB_SRC/plain.sh"'
+    } > "$R/scripts/build-plugin.sh"
+    run "$GATE" paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
+    [[ "$output" == *"lib/newlib.sh"* ]] || false
+    [[ "$output" == *"lib/plain.sh"* ]]
+}
+
+@test "paths: every lib file inlined into a real build is listed" {
+    export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
+    out="${BATS_TEST_TMPDIR}/built-lib"
+    PLUGIN_DIR_OVERRIDE="$out" run "$BUILD"
+    [ "$status" -eq 0 ]
+    run "$GATE" paths
+    listed="$output"
+    n=0
+    for src in "${BATS_TEST_DIRNAME}"/../lib/*.sh; do
+        fn="$(grep -m1 -E "^[a-z_]+\(\) \{" "$src" || true)"
+        [ -n "$fn" ] || continue
+        if grep -qF -- "$fn" "$out"/hooks/*.sh; then
+            [[ "$listed" == *"lib/${src##*/}"* ]] || false
+            n=$((n + 1))
+        fi
+    done
+    [ "$n" -ge 2 ]
+}
+
+@test "check with missing arguments prints usage and exits 2" {
+    run "$GATE" check
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"usage:"* ]] || false
+    run "$GATE" check main
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"usage:"* ]]
+}
