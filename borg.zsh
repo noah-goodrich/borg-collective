@@ -2930,6 +2930,10 @@ cmd_start() {
         # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
         info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
         ln -sfn "$rel" "$plan"
+    elif [[ -L "$plan" && "$(readlink "$plan")" == docs/plans/assimilated/* ]]; then
+        # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion may replace it.
+        info "replacing finished plan link -> $(readlink "$plan")"
+        ln -sfn "$rel" "$plan"
     elif [[ -e "$plan" ]]; then
         die "already in-flight: $plan — assimilate or sever first"
     else

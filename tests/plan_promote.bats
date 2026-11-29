@@ -124,6 +124,11 @@ setup() {
     mkdir -p "${BORG_TEST_HOME}/.claude/lib"
     cp "$LIB" "${BORG_TEST_HOME}/.claude/lib/borg-hooks.sh"
 
+    # The hook links through `borg start` (one link creator): put a borg on the PATH the hook searches first.
+    mkdir -p "${BORG_TEST_HOME}/.local/bin"
+    printf '#!/bin/sh\nexec zsh "%s" "$@"\n' "${BATS_TEST_DIRNAME}/../borg.zsh" > "${BORG_TEST_HOME}/.local/bin/borg"
+    chmod +x "${BORG_TEST_HOME}/.local/bin/borg"
+
     # #538: a promotion writes a directive and links PROJECT_PLAN.md to it. PLAN_PRIMARY is the link (the file the
     # session and the planstate engine open); PLAN_LEGACY is the pre-#538 spot, still honoured as "a plan exists".
     PLAN_PRIMARY="${FAKE_REPO}/PROJECT_PLAN.md"
@@ -501,6 +506,19 @@ _cortex_accepted() {
     ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
 }
 
+@test "plan_promote cortex: a declared directive that already exists is linked and the team plan is still refreshed" {
+    mkdir -p "${FAKE_REPO}/.cortex/plans" "${FAKE_REPO}/docs/plans/directives"
+    printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md"
+    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-10-22-widgets-discount.md" ]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md")" = "agent wrote this" ]
+    grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+}
+
 @test "plan_promote cortex: the underscore plan_<timestamp>.md Cortex writes itself is never touched" {
     mkdir -p "${FAKE_REPO}/.cortex/plans"
     printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan_2026-10-22_0900.md"
@@ -618,7 +636,7 @@ _cortex_accepted() {
     [ ! -e "${FAKE_REPO}/escape.md" ]
 }
 
-@test "plan_promote: a declared slug whose directive already exists is left alone, not varianted or linked" {
+@test "plan_promote: a declared slug whose directive already exists is not rewritten or varianted, but is linked" {
     _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
     mkdir -p "${FAKE_REPO}/docs/plans/directives"
     printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
@@ -628,5 +646,31 @@ _cortex_accepted() {
     [ "$status" -eq 0 ]
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md")" = "agent wrote this" ]
     [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-widgets.md" ]
+    git -C "$FAKE_REPO" check-ignore -q PROJECT_PLAN.md
+}
+
+@test "plan_promote: without borg on PATH the directive is written, nothing is linked, rc 0" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    rm "${BORG_TEST_HOME}/.local/bin/borg"
+    local jq_dir="${BATS_TEST_TMPDIR}/jqbin"
+    mkdir -p "$jq_dir"
+    ln -s "$(command -v jq)" "$jq_dir/jq"
+    ln -s "$(command -v python3)" "$jq_dir/python3"
+    ln -s "$(command -v git)" "$jq_dir/git"
+
+    local input
+    input="$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    HOME="$BORG_TEST_HOME" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" PATH="$jq_dir:/usr/bin:/bin" \
+        run /bin/bash "$HOOK" <<< "$input"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
     [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: the hook keeps no link or exclude code of its own, it calls borg start" {
+    run grep -nE 'ln -s|info/exclude|PROJECT_PLAN.md"? *>>' "$HOOK"
+    [[ "$output" != *"ln -s"* ]] || false
+    grep -q 'borg start' "$HOOK"
 }

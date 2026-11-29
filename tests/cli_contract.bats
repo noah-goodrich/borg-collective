@@ -1968,6 +1968,21 @@ EOF
     [ -e "$repo/PROJECT_PLAN.md" ]
 }
 
+@test "contract: start replaces a link into docs/plans/assimilated as a finished plan (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_assimilated"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    ln -s docs/plans/assimilated/done.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link -> docs/plans/assimilated/done.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
 @test "contract: _borg_read_directives leaves the in-flight directive out of the pending list (#538)" {
     local repo="${BATS_TEST_TMPDIR}/read_dirs_repo"
     mkdir -p "$repo/docs/plans/directives"

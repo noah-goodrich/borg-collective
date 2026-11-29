@@ -245,8 +245,7 @@ When archiving the plan:
 - Add `*Shipped: <today's date> — PR #<number> merged to main*` below the established date
 - Mark all acceptance criteria checkboxes as `[x]`
 - Append an "Additional Work Shipped" section if significant work happened beyond the criteria
-- Remove the local link last: `rm PROJECT_PLAN.md`. It is untracked, so this commits nothing; do it after the
-  merge and after Step 4c, since the plan stays readable through the re-pointed link until then
+- Remove the local link last, and only if it still points at the archived plan: `case "$(readlink PROJECT_PLAN.md)" in docs/plans/assimilated/*) rm PROJECT_PLAN.md ;; esac`. It is untracked, so this commits nothing; do it after the merge and after Step 4c, since the plan stays readable through the re-pointed link until then. Step 4c's `borg start <next>` replaces a link into `docs/plans/assimilated/` with the next plan's link, so a link that points anywhere else is the next plan's and must never be removed.
 
 ### Step 4c: Chained Auto-Promotion
 

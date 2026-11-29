@@ -53,6 +53,10 @@ _replay() {
 # Run hook $1 on payload file $2 the way Cortex does (CORTEX_PROJECT_DIR set), cwd the sandbox repository.
 _run_hook() {
     RC=0
+    # The promote hook links through `borg start`: run it against this checkout's borg, not an installed one.
+    mkdir -p "$BORG_TEST_HOME/.local/bin"
+    printf '#!/bin/sh\nexec zsh "%s" "$@"\n' "${BATS_TEST_DIRNAME}/../borg.zsh" > "$BORG_TEST_HOME/.local/bin/borg"
+    chmod +x "$BORG_TEST_HOME/.local/bin/borg"
     OUT=$(HOME="$BORG_TEST_HOME" XDG_CACHE_HOME="$BORG_TEST_HOME/.cache" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" CORTEX_PROJECT_DIR="$REPO" \
         bash "${BATS_TEST_DIRNAME}/../hooks/$1" < "$2" 2>"${BATS_TEST_TMPDIR}/err") || RC=$?
 }

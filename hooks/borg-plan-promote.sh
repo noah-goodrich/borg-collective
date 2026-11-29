@@ -44,11 +44,11 @@ _debug() {
 }
 
 # Promote PLAN_TEXT (argument 2) for the repository at argument 1: write the directive docs/plans/directives/<slug>.md,
-# link PROJECT_PLAN.md to it with a relative symlink, and exclude the link through the shared info/exclude (#538).
+# then `borg start <slug>` links PROJECT_PLAN.md to it and excludes the link through the shared info/exclude (#538).
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
 # Sets PLAN_DIRECTIVE to the directive's repository-relative path; returns 1 after a debug line on any failure.
 _promote_plan() {
-    local root="$1" text="$2" slug rel exclude tmp declared=0
+    local root="$1" text="$2" slug rel tmp declared=0
     # The declared `- Plan-slug:` is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and
     # the manifest use, so it names the directive file exactly. Only a plan that declares none gets the dated fallback.
     tmp=$(mktemp 2>/dev/null) || tmp=""
@@ -64,29 +64,29 @@ _promote_plan() {
         slug="$(date -u +%Y-%m-%d)-session-plan"
     fi
     rel="docs/plans/directives/${slug}.md"
-    if [[ -e "${root}/${rel}" ]]; then
-        # A declared slug is one directive: its file already exists (the agent's own write won), so there is nothing
-        # to create and nothing to link. An undeclared one keeps both: a second promotion in a day is a variant.
-        [[ "$declared" -eq 1 ]] && { _debug "directive ${rel} already exists; not promoting"; return 1; }
-        rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
+    if [[ -e "${root}/${rel}" && "$declared" -eq 1 ]]; then
+        # A declared slug is one directive: its file already exists (the agent's own write won), so nothing is written
+        # and it is linked as it stands. An undeclared slug varies the name instead: a second promotion in a day.
+        _debug "directive ${rel} already exists; linking it"
+    else
+        [[ -e "${root}/${rel}" ]] && rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
+        mkdir -p "${root}/docs/plans/directives" 2>/dev/null \
+            || { _debug "failed to create ${root}/docs/plans/directives"; return 1; }
+        {
+            printf '<!-- auto-promoted from session plan by borg-plan-promote.sh at %s -->\n\n' \
+                "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            printf '%s\n' "$text"
+        } > "${root}/${rel}" 2>/dev/null || { _debug "failed to write ${root}/${rel}"; return 1; }
     fi
-    mkdir -p "${root}/docs/plans/directives" 2>/dev/null \
-        || { _debug "failed to create ${root}/docs/plans/directives"; return 1; }
-    {
-        printf '<!-- auto-promoted from session plan by borg-plan-promote.sh at %s -->\n\n' \
-            "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-        printf '%s\n' "$text"
-    } > "${root}/${rel}" 2>/dev/null || { _debug "failed to write ${root}/${rel}"; return 1; }
-    # -n replaces a dangling link from an earlier plan (the gates treat it as no plan).
-    ln -sfn "$rel" "${root}/PROJECT_PLAN.md" 2>/dev/null \
-        || { _debug "failed to link ${root}/PROJECT_PLAN.md"; return 1; }
-    exclude=$(git -C "$root" rev-parse --git-path info/exclude 2>/dev/null || true)
-    if [[ -n "$exclude" ]]; then
-        [[ "$exclude" == /* ]] || exclude="${root}/${exclude}"
-        mkdir -p "${exclude%/*}" 2>/dev/null || true
-        grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null \
-            || { printf '%s\n' '/PROJECT_PLAN.md' >> "$exclude"; } 2>/dev/null || true
+    # The one link creator is `borg start` (the relative link and the info/exclude line): this hook keeps no copy.
+    # Without borg on PATH the directive stays, the plan is not linked, and the hook fails open.
+    if ! command -v borg >/dev/null 2>&1; then
+        _debug "borg not on PATH; ${rel} written but PROJECT_PLAN.md not linked"
+        return 1
     fi
+    local stem="${rel##*/}"
+    (cd "$root" && borg start "${stem%.md}") >/dev/null 2>&1 \
+        || { _debug "borg start ${stem%.md} failed in ${root}"; return 1; }
     PLAN_DIRECTIVE="$rel"
 }
 
