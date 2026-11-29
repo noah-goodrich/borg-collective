@@ -63,6 +63,17 @@ def test_last_user_text_skips_tool_results_meta_and_compact_summaries():
     assert precompact.last_user_text(lines) == "the real last one"
 
 
+def test_last_user_text_skips_harness_injected_entries():
+    lines = [
+        _user("the real last one", origin={"kind": "human"}),
+        _user("<task-notification>x</task-notification>", origin={"kind": "task-notification"}),
+        _user("from another session", origin={"kind": "peer"}),
+        _user("<task-notification>no origin</task-notification>"),
+        _user([{"type": "text", "text": "<system-reminder>x</system-reminder>"}]),
+    ]
+    assert precompact.last_user_text(lines) == "the real last one"
+
+
 def test_last_user_text_joins_text_blocks_and_is_empty_without_any():
     assert precompact.last_user_text([_user([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])]) == "a\nb"
     assert precompact.last_user_text([]) == ""

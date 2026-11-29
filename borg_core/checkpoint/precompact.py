@@ -47,15 +47,33 @@ _PLUMBING = ("<command-", "<local-command", "Caveat:")
 _OUTPUT_ONLY = ("<local-command", "Caveat:")
 
 
+_INJECTED_TAGS = ("<task-notification", "<system-reminder")
+
+
+def is_injected(entry: dict) -> bool:
+    """True when a `user` entry was put there by the harness, not typed: its `origin.kind` names another producer
+    (`task-notification`, `peer`, ...; a typed prompt is `human` or carries no origin), or its text opens with a
+    `<task-notification>` / `<system-reminder>` tag."""
+    origin = entry.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+        return True
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return isinstance(content, str) and content.lstrip().startswith(_INJECTED_TAGS)
+
+
 def user_prompt_text(entry: dict, commands: bool = False) -> str:
     """The typed text of one Claude Code transcript entry, or "" when it is not a real user prompt.
 
-    Not a prompt: anything but a `user` entry, meta entries, sidechains, compaction summaries, tool results (no text
-    block) and slash-command plumbing (`<command-...>`, `<local-command-...>`, `Caveat:`). With `commands` true a
-    `<command-...>` entry (the slash command the person typed) IS a prompt; only command output and caveats are not."""
+    Not a prompt: anything but a `user` entry, meta entries, sidechains, compaction summaries, harness-injected entries
+    (`is_injected`), tool results (no text block) and slash-command plumbing (`<command-...>`, `<local-command-...>`,
+    `Caveat:`). With `commands` true a `<command-...>` entry (the slash command the person typed) IS a prompt; only
+    command output and caveats are not."""
     if entry.get("type") != "user":
         return ""
-    if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
+    if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary") or is_injected(entry):
         return ""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None

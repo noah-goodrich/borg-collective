@@ -4,27 +4,35 @@ Reads the Stop payload on stdin, reads the turn out of the transcript, and print
 when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and the turn made no
 AskUserQuestion call. Otherwise it prints nothing.
 
-THE TURN is everything after the last real user prompt. Claude Code's transcript is JSONL of `{"type": "user" |
-"assistant", "message": {"content": str | [blocks]}}`; Cortex's `transcript_path` is `<id>.json`, a metadata document
-with no messages, so its messages are read from `<id>.history.jsonl` beside it (`{"role", "content": [blocks]}`, a
-prompt flagged `is_user_prompt`, tool calls as `{"type": "tool_use", "tool_use": {"name": ...}}`).
+THE TURN is everything after the last real user prompt: not a harness-injected entry (`origin.kind` other than
+`human`, a `<task-notification>`), not our own block fed back, and an image-only prompt counts. Claude Code's
+transcript is JSONL of `{"type": "user" | "assistant", "message": {"content": str | [blocks]}}`;
+Cortex's `transcript_path` is `<id>.json`, a metadata document with no messages, so its messages are
+read from `<id>.history.jsonl` beside it (`{"role", "content": [blocks]}`, a prompt flagged `is_user_prompt`, tool calls
+as `{"type": "tool_use", "tool_use": {"name": ...}}`).
 
-NEVER BLOCKS TWICE: a payload with `stop_hook_active` true is the model's answer to our own block, so it passes.
+NEVER BLOCKS TWICE: a payload with `stop_hook_active` true is the model's answer to our own block, so it passes. Cortex
+may never send that flag, so a marker file per session (`<state root>/decision-gate/<session id>`) records the turn
+blocked last, and the same turn passes. No local transcript holds a Stop-hook block, so its on-disk shape is unknown.
 FAILS OPEN: no transcript, a transcript that cannot be read, a crash, all print nothing and exit 0. A plugin hook fires
 in every session on the machine, so the scope is every session, Queen and repository alike.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
+from borg_core import paths
 from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
+_FEEDBACK_PREFIX = "Stop hook feedback"
 _BOARD_PAINT = re.compile(r"(?:^|<command-name>)\s*/(?:borg-collective:)?borg-link(?:-up)?(?![-\w])", re.MULTILINE)
 _BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:-up)?(?:\s|$)")
 
@@ -94,15 +102,24 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
         text = precompact.user_prompt_text(entry, commands=True)
     else:
         text = precompact.user_prompt_text_cortex(entry, commands=True)
+    if text and (text.startswith(_FEEDBACK_PREFIX) or core.reason() in text):
+        return None  # our own block fed back as a user entry: the retry is the same turn, not a new prompt
+    if not text and "message" in entry and _is_image_prompt(entry, blocks):
+        return "prompt", "", set()
     return ("prompt", text, set()) if text else None
 
 
-def read_turn(lines: list[str]) -> tuple[str, bool]:
-    """`(final assistant message, whether the turn needs no gate)` from transcript lines of either format.
+def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
+    """True for a typed prompt that is an image with no text: it starts a turn though it has no text to read."""
+    if entry.get("isSidechain") or entry.get("isCompactSummary") or precompact.is_injected(entry):
+        return False
+    return any(b.get("type") == "image" for b in blocks)
 
-    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint, whose plain line
-    restates the page's Waits on you list by design."""
+
+def _scan(lines: list[str]) -> tuple[str, bool, str]:
+    """`(final assistant message, turn needs no gate, key of the turn's prompt)`; see `read_turn` and `_turn_key`."""
     events: list[tuple[str, str, set[str]]] = []
+    keys: list[str] = []
     for raw in lines:
         try:
             entry = json.loads(raw)
@@ -111,6 +128,7 @@ def read_turn(lines: list[str]) -> tuple[str, bool]:
         event = _event(entry) if isinstance(entry, dict) else None
         if event:
             events.append(event)
+            keys.append(_turn_key(entry, event[1]))
     last_prompt = max((i for i, event in enumerate(events) if event[0] == "prompt"), default=-1)
     turn = events[last_prompt + 1 :]
     prompt = events[last_prompt][1] if last_prompt >= 0 else ""
@@ -121,7 +139,30 @@ def read_turn(lines: list[str]) -> tuple[str, bool]:
         if kind != "assistant":
             break
         tail.append(text)
-    return "\n".join(reversed([t for t in tail if t])), asked
+    key = keys[last_prompt] if last_prompt >= 0 else ""
+    return "\n".join(reversed([t for t in tail if t])), asked, key
+
+
+def _turn_key(entry: dict[str, Any], text: str) -> str:
+    """A stable name for the prompt that opens a turn: its uuid (else timestamp) plus a hash of its text."""
+    stamp = entry.get("uuid") or entry.get("timestamp") or ""
+    return f"{stamp}:{hashlib.sha1(text.encode('utf-8', errors='replace')).hexdigest()[:12]}"
+
+
+def read_turn(lines: list[str]) -> tuple[str, bool]:
+    """`(final assistant message, whether the turn needs no gate)` from transcript lines of either format.
+
+    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint, whose plain line
+    restates the page's Waits on you list by design."""
+    message, asked, _ = _scan(lines)
+    return message, asked
+
+
+def _marker(payload: dict[str, Any], transcript: str) -> Path:
+    """The per-session file holding the key of the turn this gate last blocked, under borg's state root."""
+    session = payload.get("session_id")
+    name = session if isinstance(session, str) and session else os.path.basename(transcript)
+    return paths.state_root() / "decision-gate" / re.sub(r"[^\w.-]", "_", name)
 
 
 def _transcript_lines(path: str) -> list[str]:
@@ -138,7 +179,7 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     if not isinstance(transcript, str) or not transcript:
         return None
     try:
-        message, asked = read_turn(_transcript_lines(transcript))
+        message, asked, key = _scan(_transcript_lines(transcript))
     except OSError:
         return None
     given = payload.get("last_assistant_message")
@@ -146,6 +187,17 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
         message = given
     if asked or not message or not core.asks_for_decision(message):
         return None
+    marker = _marker(payload, transcript)
+    try:
+        if marker.read_text(encoding="utf-8") == key:
+            return None  # this turn was already blocked once: Cortex may not send stop_hook_active
+    except OSError:
+        pass
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(key, encoding="utf-8")
+    except OSError:
+        pass
     return {"decision": "block", "reason": core.reason()}
 
 

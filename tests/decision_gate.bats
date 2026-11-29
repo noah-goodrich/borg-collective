@@ -75,6 +75,18 @@ _passes() {
     _passes
 }
 
+@test "a second Stop for the same turn passes when no stop_hook_active is sent (Cortex)" {
+    _fire "$FIX/bad-needs-noah.jsonl"
+    _blocks
+    _fire "$FIX/bad-needs-noah.jsonl"
+    _passes
+}
+
+@test "an injected task-notification after an AskUserQuestion does not cut the ask out of the turn" {
+    _fire "$FIX/good-asked-then-task-notification.jsonl"
+    _passes
+}
+
 @test "a turn that called AskUserQuestion passes even with a Needs Noah recap" {
     _fire "$FIX/good-asked-this-turn.jsonl"
     _passes
