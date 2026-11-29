@@ -179,7 +179,9 @@ def test_core_imports_nothing_impure():
             if node.module == "borg_core.link":
                 pure_link.update(a.name for a in node.names)
     assert roots == {"__future__", "re", "typing", "borg_core"}, f"core.py grew an impure import: {sorted(roots)}"
-    assert pure_link == {"core", "grid", "picture", "render", "slots"}, f"only borg_core.link's pure Domain modules: {pure_link}"
+    assert pure_link == {"core", "grid", "picture", "render", "slots"}, (
+        f"only borg_core.link's pure Domain modules: {pure_link}"
+    )
 
 
 BLANK = {"item": "", "next_step": "", "owner": "", "ready": ""}
@@ -894,7 +896,8 @@ def test_checkpoint_row_of_a_decision_card_keeps_the_title_as_detail_and_adds_th
     row = core._checkpoint_row(item)  # pylint: disable=protected-access
     assert row["detail"] == "Close #97?"
     assert row["decision_card"] == item["decision_card"]
-    assert "decision_card" not in core._checkpoint_row({"text": "plain", "owner": "YOU"})  # pylint: disable=protected-access
+    plain = core._checkpoint_row({"text": "plain", "owner": "YOU"})  # pylint: disable=protected-access
+    assert "decision_card" not in plain
 
 
 def test_numbered_rows_carry_the_card_only_when_the_row_has_one():

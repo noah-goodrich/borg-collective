@@ -43,6 +43,12 @@ REQUESTS = [
     "Decision needed:\n- pick A or B for #101",
     "## Open questions\n\n- Should #97 close?",
     "## Open questions\n\n- None.\n- Should #97 close?",
+    "Waits on you: approve #12?",
+    "Waits on you: merge #551 or hold it",
+    "Needs Noah: decide whether #97 closes",
+    "Waits on you: pick A or B (see https://x.test/a?b=1)",
+    "Waits on you: (merge #12?) rotate nothing",
+    'Waits on you: "approve it?"',
 ]
 PASSES = [
     "Shipped the hook. Decision: wire it through HOOKS_JSON, decided 2026-11-25.",
@@ -73,6 +79,10 @@ PASSES = [
     "## Open questions\n\n1. None.",
     "Blockers: CI red. Waits on you: rotate the demo token.",
     "Needs Noah: rotate the demo token",
+    "Waits on you: PR #12 is approved, merge when green.",
+    "Waits on you: see https://x.test/a?b=1 for the token.",
+    "Needs you: decided last week, nothing open.",
+    "Needs you: picked the vendor, rotate the token.",
     "",
 ]
 
@@ -130,7 +140,10 @@ def test_verdict_fails_open_on_a_missing_transcript_and_prefers_the_given_messag
     assert hook.verdict({"transcript_path": "/nonexistent/t.jsonl"}) is None
     assert hook.verdict({}) is None
     assert hook.verdict({"last_assistant_message": "Needs Noah: pick A or B"}) is None
-    assert hook.verdict({"transcript_path": "/nonexistent/t.jsonl", "last_assistant_message": "Needs Noah: pick A or B"}) is None
+    assert (
+        hook.verdict({"transcript_path": "/nonexistent/t.jsonl", "last_assistant_message": "Needs Noah: pick A or B"})
+        is None
+    )
 
 
 def test_verdict_prefers_the_given_message_when_the_transcript_reads(tmp_path):
@@ -226,7 +239,10 @@ def test_a_borg_link_up_turn_passes(tmp_path, prompt):
 def test_a_cortex_skill_call_exempts_the_turn(tmp_path, skill):
     (tmp_path / "c.json").write_text("{}")
     prompt = {"role": "user", "content": [{"type": "text", "text": "go", "is_user_prompt": True}]}
-    call = {"role": "assistant", "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": skill}}}]}
+    call = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": skill}}}],
+    }
     final = {"role": "assistant", "content": [{"type": "text", "text": BOARD_FINAL}]}
     (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, call, final)))
     assert hook.verdict({"transcript_path": str(tmp_path / "c.json")}) is None
@@ -235,7 +251,10 @@ def test_a_cortex_skill_call_exempts_the_turn(tmp_path, skill):
 def test_a_cortex_skill_call_for_another_skill_is_gated(tmp_path):
     (tmp_path / "c.json").write_text("{}")
     prompt = {"role": "user", "content": [{"type": "text", "text": "go", "is_user_prompt": True}]}
-    call = {"role": "assistant", "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": "borg-plan"}}}]}
+    call = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "tool_use": {"name": "skill", "input": {"command": "borg-plan"}}}],
+    }
     final = {"role": "assistant", "content": [{"type": "text", "text": BOARD_FINAL}]}
     (tmp_path / "c.history.jsonl").write_text("\n".join(_lines(prompt, call, final)))
     assert hook.verdict({"transcript_path": str(tmp_path / "c.json")})["decision"] == "block"

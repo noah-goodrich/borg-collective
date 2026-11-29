@@ -13,8 +13,9 @@ are structural, never a keyword anywhere in prose:
    "Decision: shipped" and "I decided" are not labels. A label may also open a sentence after a full stop
    ("Done. Waits on you: #97"). A label whose content opens with `none` (or `nothing`, `n/a`) is not a request, unless
    a `but`/`except`/`however` clause carries a choice. An inline `Needs you` / `Waits on you` chore ("Waits on you:
-   rotate the demo token.") is a one-line bullet, not a decision: it counts only with a choice cue (`?`, ` or `, or
-   decide, choose, pick, approve, go/no-go, say go, whether, confirm);
+   rotate the demo token.") is a one-line bullet, not a decision: it counts only with a choice cue (a `?` that ends
+   the line or a clause, so not one inside a URL query, ` or `, or the whole word decide, choose, pick, approve,
+   go/no-go, say go, whether, confirm: "approved" and "decided" are not cues);
 2. a QUESTION LIST: two or more list items that each end in `?`, outside code fences. One closing "Want me to proceed?"
    is conversation, not a decision list.
 
@@ -46,7 +47,10 @@ _INLINE_LABEL = re.compile(r"[.!?]\s+(?:\*\*|__)?" + _PHRASE + r"(?:\*\*|__)?\s*
 _NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input))"
 _NONE = re.compile(r"^(?:\*\*|__)?\s*" + _NOTHING + r"\b(?!\s+of\b)(?P<rest>.*)$", re.IGNORECASE)
 _CONTRAST = re.compile(r"\b(?:but|except|however)\b(?P<carries>.*)$", re.IGNORECASE)
-_CUE = re.compile(r"\?|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)", re.IGNORECASE)
+_CUE = re.compile(
+    r"\?(?=[\s)\]}\"'”’]|$)|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)\b",
+    re.IGNORECASE,
+)
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
