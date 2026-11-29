@@ -76,7 +76,12 @@ After the blockers, write the line `Waits on you:` ON ITS OWN LINE, then one ite
 ```markdown
 Waits on you:
 - Close or restate owner/repo#97? https://github.com/owner/repo/issues/97
-  - Context: ... Why open: ... Options: ... Recommend: ...
+  - Context: #97 asks for a retry wrapper, but #101 shipped one.
+  - Why open: it blocks the release board until closed or rewritten.
+  - Options:
+    - Close it. Pro: clean. Con: loses ask. Runs: gh issue close 97.
+    - Restate it. Pro: keeps ask. Con: open. Runs: gh issue edit 97.
+  - Recommend: close it, file the ask on its own.
 - Rotate the demo token in the vault.
 ```
 

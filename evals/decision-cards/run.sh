@@ -36,10 +36,6 @@ else
     PYTHON="python3"
 fi
 
-OUT="$REPO/evals/decision-cards/out"
-rm -rf "$OUT"
-mkdir -p "$OUT"
-
 PASS=0; FAIL=0; SKIPPED=0
 ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
@@ -64,10 +60,14 @@ for trace in "$HERE"/traces/good*.trace.json; do
 done
 for trace in "$HERE"/traces/bad-*.trace.json; do
     bads=$((bads+1))
-    if "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null; then
+    "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null 2>&1
+    code=$?
+    if [ "$code" -eq 0 ]; then
         bad "decision-cards: ${trace##*/} PASSED; the grader no longer discriminates"
-    else
+    elif [ "$code" -eq 1 ]; then
         ok "decision-cards: ${trace##*/} is graded FAIL"
+    else
+        bad "decision-cards: ${trace##*/} crashed the grader (exit $code); a crash is not a rejection"
     fi
 done
 [ "$goods" -ge 2 ] || bad "decision-cards: needs a known-good trace that asks and one that has nothing to ask"

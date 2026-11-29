@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from borg_core.link import core as link_core
+from borg_core.link import core as link_core, render
 from borg_core.nextpick import core
 
 W = "w"
@@ -910,12 +910,26 @@ def test_numbered_rows_carry_the_card_only_when_the_row_has_one():
     assert "decision_card" not in wire[1]
 
 
-def test_decision_card_row_detail_is_the_whole_card_not_the_title():
+def test_decision_card_row_detail_stays_the_one_line_title_and_the_card_is_kept_apart():
     card = "Close #97?\n  - Context: stale since May.\n  - Recommend: close it."
     item = {"text": "Close #97?", "owner": "YOU", "decision_card": card}
     row = core._checkpoint_row(item)  # pylint: disable=protected-access
     assert row["next_step"] == "Close #97?"
-    assert row["detail"] == card
+    assert row["detail"] == "Close #97?"
+    assert row["decision_card"] == card
+
+
+def test_a_full_card_reaches_the_repository_page_and_the_brief_as_its_one_line_title():
+    title = "Close #97? https://github.com/o/r/issues/97"
+    card = f"{title}\n  - Context: stale since May.\n  - Why open: blocks the board.\n  - Recommend: close it."
+    checkpoints = {"p": {"items": [{"text": title, "owner": "YOU", "decision_card": card}]}}
+    work, _ = core.work_items([_rank("p")], {}, {}, checkpoints)
+    wire = core.numbered_rows(work, [_rank("p")])
+    page = render._checkpoint_waits({"waiting": {"rows": wire}})  # pylint: disable=protected-access
+    assert page == [title]
+    brief = render._next_fallback({"waiting": {"next": core.first_next(work)}})  # pylint: disable=protected-access
+    assert brief is not None and brief[0] == title
+    assert all(len(text) <= 120 for text in (*page, brief[0]))
 
 
 def test_chooser_card_of_a_decision_card_row_previews_the_card_body():
@@ -924,6 +938,16 @@ def test_chooser_card_of_a_decision_card_row_previews_the_card_body():
     lines = core.chooser_card(row)
     _assert_fits(lines)
     assert any("Recommend: close it." in line for line in lines), lines
+
+
+def test_chooser_card_strips_every_marker_recon_accepts_from_a_star_card():
+    card = "Close #97?\n  * Why open: blocks it.\n  + Recommend: close it."
+    row = _card_row(next_step="Close #97?", item="", ref=None, decision_card=card)
+    text = core._card_text(row)  # pylint: disable=protected-access
+    assert text == "Close #97? Why open: blocks it. Recommend: close it."
+    lines = core.chooser_card(row)
+    _assert_fits(lines)
+    assert not any(line.lstrip().startswith(("*", "+")) or " * " in line or " + " in line for line in lines), lines
 
 
 def test_same_title_cards_in_sibling_worktrees_with_different_bodies_both_survive():

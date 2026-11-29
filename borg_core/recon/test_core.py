@@ -612,3 +612,32 @@ def test_owned_items_wrapped_one_liner_with_numbered_continuation_keeps_all_its_
     assert core.checkpoint_owned_items(text) == [
         {"text": "Choose between the plans, 1) Option A or 2) Recommend B", "owner": "YOU"}
     ]
+
+
+def test_the_skill_files_own_inline_example_parses_into_a_card_and_a_one_liner():
+    found = re.search(r"```markdown\n(Waits on you:\n(?:(?:- |  ).*\n)+)```", _SKILL.read_text(encoding="utf-8"))
+    assert found, "borg-link-up/SKILL.md no longer carries a fenced `Waits on you:` example"
+    body = f"## 4. Blockers\n\n{found[1]}\n## 5. Next Session\n\n1. go\n"
+    items = core.checkpoint_owned_items(body)
+    assert [item["owner"] for item in items] == ["YOU", "YOU", "AGENT"]
+    card = items[0]
+    assert "\n" not in card["text"] and card["text"].endswith("/issues/97")
+    assert all(label in card["decision_card"] for label in ("Context:", "Why open:", "Options:", "Recommend:"))
+    assert items[1] == {"text": "Rotate the demo token in the vault.", "owner": "YOU"}
+
+
+def test_owned_items_old_one_line_card_shape_still_parses():
+    text = (
+        "## 4. Blockers\nWaits on you:\n- Close #97?\n"
+        "  - Context: stale. Why open: blocks the board. Options: close or restate. Recommend: close.\n"
+    )
+    item = core.checkpoint_owned_items(text)[0]
+    assert item["text"] == "Close #97?"
+    assert item["decision_card"].splitlines()[0] == "Close #97?"
+    assert "Recommend: close." in item["decision_card"]
+
+
+def test_owned_items_lone_context_chore_stays_plain_detail_with_no_field_words():
+    text = "## 4. Blockers\nWaits on you:\n- Rotate the token\n  - Context: the vault entry, expires Friday.\n"
+    item = core.checkpoint_owned_items(text)[0]
+    assert "decision_card" not in item

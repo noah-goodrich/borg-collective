@@ -357,6 +357,12 @@ _SUB_BULLET = re.compile(r"^\s+[-*+]\s+")
 _DECISION_FIELD = re.compile(
     r"^\s+[-*+]\s+(?:\*\*|__|\*|_)?(?:why\s+open|options?|recommend(?:ation)?)\b", re.IGNORECASE
 )
+_INLINE_FIELD = re.compile(r"\b(?:why\s+open|options?|recommend(?:ation)?)\b[*_]*\s*:", re.IGNORECASE)
+
+
+def _is_decision_field(line: str) -> bool:
+    """True for a sub-bullet that carries a decision field: at its start, or inline after `Context:` on one line."""
+    return bool(_DECISION_FIELD.match(line) or (_SUB_BULLET.match(line) and _INLINE_FIELD.search(line)))
 
 
 def _wait_entry(parts: list[str]) -> dict[str, str] | None:
@@ -365,12 +371,12 @@ def _wait_entry(parts: list[str]) -> dict[str, str] | None:
     Two forms are accepted. A one-liner (the item, any wrapped continuation lines and any plain sub-bullet detail)
     is collapsed whole into `text`. A decision card is a title (its wrapped lines joined) followed by indented
     `-`/`*`/`+` sub-bullets, one of which is a decision field (Why open, Options, Recommend; a Context sub-bullet
-    alone is plain detail, and a numbered `1)` line is a wrapped continuation, never a field): `text` is the title
+    alone is plain detail, a field may also sit inline after Context on one sub-bullet, and a numbered `1)` line is a wrapped continuation, never a field): `text` is the title
     ALONE so the pages and the brief stay one line per item, and `decision_card` is the whole item, one line per row
     with the sub-bullets' indentation kept, for the skill that asks it.
     """
     first_bullet = next((i for i, line in enumerate(parts) if i and _SUB_BULLET.match(line)), None)
-    if first_bullet is not None and any(_DECISION_FIELD.match(line) for line in parts[first_bullet:]):
+    if first_bullet is not None and any(_is_decision_field(line) for line in parts[first_bullet:]):
         title = _strip_emphasis(_flat(parts[:first_bullet]))
         card = "\n".join([title, *(_strip_emphasis(line.rstrip()) for line in parts[first_bullet:])])
         return {"text": title, "owner": "YOU", "decision_card": card} if title else None
