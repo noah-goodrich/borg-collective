@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     """Print the hint for `<root> <tracked-path>`; print nothing when called wrongly."""
     args = sys.argv[1:] if argv is None else argv
     if len(args) == 2 and args[0] and args[1]:
-        sys.stdout.write(hint_for(args[0], args[1]) + "\n")
+        print(hint_for(args[0], args[1]))
     return 0
 
 
