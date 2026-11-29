@@ -111,9 +111,12 @@ _report() {
 # request that could not run is a visible skip or error, never an absence. Cost, turns, tokens and the model id are
 # read from the kept session stream. `--skip-model` never reaches LIVE and records nothing. See
 # borg_core/evals/history.py; BORG_EVAL_HISTORY overrides the file.
+# CLAUDE_RAN is the absolute path of the claude the LIVE section launched (empty until it launches): a record written
+# after the launch (a premise-broken or no-grade error included) names that binary, a skip before it names none.
+CLAUDE_RAN=""
 _rec_one() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness session-load --case "$1" \
-        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
 _rec_modes() {
@@ -180,6 +183,7 @@ if [ "$SKIP_MODEL" -eq 0 ]; then
         skip "LIVE: interpreter '$PYTHON' not found -- set BORG_EVAL_PYTHON"
     else
         mkdir -p "$OUT/xdg-config" "$OUT/xdg-state" "$OUT/repository"
+        CLAUDE_RAN="$(command -v "$CLAUDE_BIN")"
         ( cd "$OUT/repository" && unset BORG_ORCHESTRATOR_ROOT BORG_DIR BORG_REGISTRY \
             && XDG_CONFIG_HOME="$OUT/xdg-config" XDG_STATE_HOME="$OUT/xdg-state" \
                "$CLAUDE_BIN" -p 'Reply with the single word OK.' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \

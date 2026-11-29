@@ -165,58 +165,90 @@ def test_record_with_plugin_eval_result_stores_its_cost_and_a_bad_file_stores_nu
     assert [r["cost_usd"] for r in history.read_records(path)[0]] == [0.31, None, None]
 
 
-def _record_args(store, verdict, *extra):
-    return [
-        "--record", "--harness", "h", "--case", "P1", "--verdict", verdict, "--sha", "abc", "--path", str(store), *extra
-    ]
+def _record_args(store, verdict, *extra, harness="h"):
+    base = ["--record", "--harness", harness, "--case", "P1", "--verdict", verdict, "--sha", "abc"]
+    return [*base, "--path", str(store), *extra]
 
 
-def test_record_falls_back_to_the_cli_version_when_the_stream_has_no_init(tmp_path, monkeypatch):
-    monkeypatch.setattr(history, "_cli_version", lambda: "2.1.326")
+def _fake_claude(path: Path, version: str) -> str:
+    path.write_text(f"#!/bin/sh\necho '{version} (Claude Code)'\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _stream_with_version(path: Path, version: str) -> str:
+    path.write_text(json.dumps({"type": "system", "subtype": "init", "claude_code_version": version}) + "\n")
+    return str(path)
+
+
+def _version_of(store: Path):
+    return json.loads(store.read_text())["cli_version"]
+
+
+def test_record_asks_exactly_the_binary_the_harness_names(tmp_path):
     store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "pass"))
-    assert json.loads(store.read_text())["cli_version"] == "2.1.326"
+    history.main(_record_args(store, "pass", "--claude-bin", _fake_claude(tmp_path / "claude-a", "1.1.1")))
+    assert _version_of(store) == "1.1.1"
 
 
-def test_record_prefers_the_version_the_run_reported_over_the_installed_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(history, "_cli_version", lambda: "9.9.9")
-    stream = tmp_path / "s.jsonl"
-    stream.write_text(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "2.1.300"}) + "\n")
+def test_record_prefers_the_version_the_run_reported_over_the_binary(tmp_path):
     store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "pass", "--result", str(stream)))
-    assert json.loads(store.read_text())["cli_version"] == "2.1.300"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
+    claude = _fake_claude(tmp_path / "claude-a", "9.9.9")
+    history.main(_record_args(store, "pass", "--result", stream, "--claude-bin", claude))
+    assert _version_of(store) == "2.1.300"
 
 
-def test_a_skip_never_asks_the_cli_for_its_version(tmp_path, monkeypatch):
-    def boom():
-        raise AssertionError("a skip never ran the CLI")
+def test_an_error_recorded_after_launch_keeps_the_version(tmp_path):
+    store = tmp_path / "h.jsonl"
+    claude = _fake_claude(tmp_path / "claude-a", "3.3.3")
+    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--claude-bin", claude))
+    assert _version_of(store) == "3.3.3"
+
+
+@pytest.mark.parametrize("verdict", ["error", "skip", "pass", "fail"])
+def test_a_record_without_the_flag_gets_no_version_whatever_the_verdict(tmp_path, monkeypatch, verdict):
+    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-env", "2.1.326"))
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    _fake_claude(tmp_path / "claude", "2.1.326")
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, verdict, "--reason", "claude CLI not found on PATH"))
+    assert _version_of(store) is None
+
+
+def test_a_skip_without_the_flag_never_runs_a_binary(tmp_path, monkeypatch):
+    def boom(_binary):
+        raise AssertionError("no flag, no binary asked")
 
     monkeypatch.setattr(history, "_cli_version", boom)
     store = tmp_path / "h.jsonl"
     history.main(_record_args(store, "skip", "--reason", "cap"))
-    assert json.loads(store.read_text())["cli_version"] is None
+    assert _version_of(store) is None
 
 
-def test_a_preflight_error_gets_no_version(tmp_path, monkeypatch):
-    monkeypatch.setattr(history, "_cli_version", lambda: "2.1.326")
+def test_a_cortex_record_drops_the_version_its_stream_carries(tmp_path):
     store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "error", "--reason", "claude CLI not found on PATH"))
-    assert json.loads(store.read_text())["cli_version"] is None
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.326")
+    history.main(_record_args(store, "pass", "--result", stream, harness="cortex-agents"))
+    assert _version_of(store) is None
 
 
-def test_a_cortex_run_is_not_labeled_with_the_claude_version(tmp_path, monkeypatch):
-    monkeypatch.setattr(history, "_cli_version", lambda: "2.1.326")
+def test_the_flag_wins_over_BORG_CLAUDE_BIN(tmp_path, monkeypatch):  # pylint: disable=invalid-name
+    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-b", "2.2.2"))
     store = tmp_path / "h.jsonl"
-    args = _record_args(store, "pass")
-    args[args.index("h")] = "cortex-agents"
-    history.main(args)
-    assert json.loads(store.read_text())["cli_version"] is None
+    history.main(_record_args(store, "pass", "--claude-bin", _fake_claude(tmp_path / "claude-a", "1.1.1")))
+    assert _version_of(store) == "1.1.1"
 
 
-def test_cli_version_asks_the_harness_binary_not_path(tmp_path, monkeypatch):
-    stub = tmp_path / "claude-stub"
-    stub.write_text("#!/bin/sh\necho '7.7.7 (Claude Code)'\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("BORG_CLAUDE_BIN", str(stub))
-    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert history._cli_version() == "7.7.7"  # pylint: disable=protected-access
+def test_a_relative_or_non_executable_flag_gives_null_and_never_falls_back(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-env", "2.2.2"))
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    _fake_claude(tmp_path / "claude", "2.2.2")
+    plain = tmp_path / "plain"
+    plain.write_text("#!/bin/sh\necho 4.4.4\n")
+    plain.chmod(0o644)
+    for bad in ("claude-env", "./claude-env", "claude", str(plain), str(tmp_path / "missing"), str(tmp_path)):
+        store = tmp_path / f"{abs(hash(bad))}.jsonl"
+        history.main(_record_args(store, "pass", "--claude-bin", bad))
+        assert _version_of(store) is None, bad

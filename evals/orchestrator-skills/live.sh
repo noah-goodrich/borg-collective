@@ -336,9 +336,12 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 # ── preflight ────────────────────────────────────────────────────────────────────────────────────────────────────
+# CLAUDE_RAN is the absolute path of the claude _run_case launched (empty until it launches): a record written after the
+# launch names that binary, one written before it names none. The core never resolves a binary itself.
+CLAUDE_RAN=""
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness orchestrator-skills --case "$1" \
-        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
 _abort() { echo "$1" >&2; exit 2; }
@@ -387,6 +390,7 @@ _run_case() {
     local c="$1" sb="$OUT/$1" prompt pct cost verdict line envargs=() unsets=() bin stublog
     rm -rf "$sb"
     mkdir -p "$sb"
+    CLAUDE_RAN=""
     pct="$(_session_pct)"
     if [ "${pct%.*}" -ge 85 ]; then
         echo "STOP: the usage guardian reads session_pct=$pct, not starting $c" >&2
@@ -413,6 +417,7 @@ _run_case() {
 
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/before.json"
     # BORG_PATH_PREFIX keeps the sandbox bin in front if a skill reaches borg.zsh, which rebuilds PATH at startup.
+    CLAUDE_RAN="$(command -v claude)"
     ( cd "$sb/repo" && env ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin" \
         claude "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt" )
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/after.json"

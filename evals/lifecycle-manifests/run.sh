@@ -117,8 +117,13 @@ _rec() {
     if [ "$verdict" = fail ] && [ -n "$result" ] && [ ! -s "$result" ]; then
         verdict=error; reason="no result captured"
     fi
+    # model_off is empty only on the path that launches `claude -p` for the cases, so every record written with it
+    # empty follows a launch and names the claude PATH resolves; a record with it set (skip, unavailable) names none.
+    local ran=""
+    [ -z "$model_off" ] && ran="$(command -v claude)"
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness lifecycle-manifests \
         --case "$case_id" --verdict "$verdict" --reason "$reason" --repo "$REPO" ${result:+--result "$result"} \
+        ${ran:+--claude-bin "$ran"} \
         || echo "warning: could not append to the eval history" >&2
 }
 

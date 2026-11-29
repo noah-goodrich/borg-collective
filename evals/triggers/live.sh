@@ -52,7 +52,8 @@ if [ "${1:-}" = "--worker" ]; then
     echo "$mode $id $verdict $reason"
     if [ "$RECORD" = 1 ] && { [ "$cached" = 0 ] || [ -n "${RERECORD:-}" ]; }; then
         PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness triggers --case "$id:$mode" \
-            --verdict "$verdict" --reason "$reason" --result "$stream" --repo "$REPO"
+            --verdict "$verdict" --reason "$reason" --result "$stream" --repo "$REPO" \
+            --claude-bin "$(command -v claude)"
     fi
     rm -rf "$sandbox"
     exit 0

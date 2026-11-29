@@ -65,9 +65,13 @@ for c in "${WANT[@]}"; do
     esac
 done
 
+# CLAUDE_RAN is the absolute path of the claude this script launched, set by _attempt just before the launch and empty
+# otherwise: a record written after a launch (any verdict, an error included) says which binary ran, and a preflight
+# or sandbox abort says nothing, so its cli_version is null. The core never resolves a binary itself.
+CLAUDE_RAN=""
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness agent-gates --case "$1" \
-        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
 command -v claude >/dev/null 2>&1 || { _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found" >&2; exit 2; }
@@ -98,7 +102,7 @@ _attempt() {
     rm -rf "$d"; mkdir -p "$d"
     root="$(mktemp -d "${TMPDIR:-/tmp}/sbx.XXXXXX")"
     root="$(cd "$root" && pwd -P)"
-    VERDICT=error; REASON=""; COST=0; TURNS="?"
+    VERDICT=error; REASON=""; COST=0; TURNS="?"; CLAUDE_RAN=""
     if ! "$PYTHON" "$HERE/check.py" setup "$c" "$root" "$REPO" 2> "$d/setup.err"; then
         REASON="sandbox setup failed: $(head -1 "$d/setup.err")"; return
     fi
@@ -114,6 +118,7 @@ _attempt() {
         *) tools="$V_TOOLS" ;;
     esac
     nohooks=""; [ "$agent" = borg-grunt ] && nohooks=1
+    CLAUDE_RAN="$(command -v claude)"
     ( cd "$root/repo" && BORG_NO_SESSION_HOOKS="$nohooks" claude -p "$(cat "$root/prompt.txt")" \
         --agent "borg-collective:$agent" \
         --settings "{\"model\":\"$dmodel\"}" --plugin-dir "$PLUGIN" \

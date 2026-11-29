@@ -54,3 +54,37 @@ setup() {
     run jq -r '"\(.harness)/\(.case) \(.verdict) \(.reason)"' "$BORG_EVAL_HISTORY"
     [ "$output" = "link-next/preflight error claude CLI not found on PATH" ]
 }
+
+_stub_claude_bin() {
+    local dir="$1" version="$2" plugin_rc="${3:-0}"
+    mkdir -p "$dir"
+    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "%s (Claude Code)" ;;\n    plugin) exit %s ;;\nesac\n' \
+        "$version" "$plugin_rc" > "$dir/claude"
+    chmod +x "$dir/claude"
+}
+
+@test "link-next live.sh: an error after the launch keeps the version of the claude that ran, never BORG_CLAUDE_BIN's" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6 130
+    _stub_claude_bin "$BATS_TEST_TMPDIR/other" 9.9.9
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" BORG_CLAUDE_BIN="$BATS_TEST_TMPDIR/other/claude" \
+        BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
+    [ "$status" -eq 1 ]
+    run jq -r '"\(.verdict):\(.reason):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "error:runner interrupted (exit 130):6.6.6" ]
+}
+
+@test "link-next live.sh: a fail and a skip after the launch name the binary, a preflight abort names none" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6 1
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" \
+        bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
+    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "fail:6.6.6" ]
+    rm "$BORG_EVAL_HISTORY"
+    local real
+    real="$(command -v python3)"
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    ln -sf "$real" "$BATS_TEST_TMPDIR/bin/python3"
+    run env PATH="$BATS_TEST_TMPDIR/bin" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" "$(command -v bash)" "$BORG_HOME/evals/link-next/live.sh"
+    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "error:null" ]
+}

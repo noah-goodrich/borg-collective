@@ -37,10 +37,15 @@ done
 # Cost is the runner's aggregate-result.json `costUsd` (one number for the whole invocation, judge calls included),
 # read by the core's parser from the file named in $4; a missing, unreadable or unrecognized file records null,
 # which the sweep then charges at the per-case ceiling.
+# CLAUDE_RAN is the absolute path of the claude this script launched for the case (empty until it launches): a record
+# written after the launch (an interrupt or an auth failure included) names that binary, and one written before it (the
+# preflight abort, a failed sandbox) names none, so its cli_version is null. The core never resolves a binary itself.
+CLAUDE_RAN=""
 _rec() {
     command -v python3 >/dev/null 2>&1 || return 0
     PYTHONPATH="$REPO" python3 -m borg_core.evals.history --record --harness link-next --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--plugin-eval-result "$4"} \
+        ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
 command -v claude >/dev/null 2>&1 || { _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found on PATH; the live run cannot start" >&2; exit 2; }
@@ -60,11 +65,12 @@ echo "live run: model=$MODEL runs=$RUNS ceiling=\$$CEILING per case, $(date -u +
 
 rc=0
 for casedir in "$HERE"/cases/*/; do
-    c="${casedir%/}"; c="${c##*/}"
+    c="${casedir%/}"; c="${c##*/}"; CLAUDE_RAN=""
     [ -z "$ONLY" ] || [ "$ONLY" = "$c" ] || continue
     bash "$HERE/sandbox.sh" "$c" "$OUT/$c/plugin" || { _rec "$c" error "sandbox build failed"; echo "sandbox failed: $c" >&2; rc=1; continue; }
     allow="$(sed -n 's/^allow_tools=//p' "$casedir/sandbox.conf")"
     allow="${allow//@STUB@/$OUT/$c/plugin/bin/borg}"
+    CLAUDE_RAN="$(command -v claude)"
     ANTHROPIC_API_KEY= claude plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
         --model "$MODEL" --runs "$RUNS" --ablation none \
         --max-cost-usd "$CEILING" --trust-plugin --no-publish --output-dir "$OUT/$c/result" \
