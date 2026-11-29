@@ -2,10 +2,13 @@
 # scripts/release-gate.sh (#536): plugin content may not change under an already-released VERSION unless the PR
 # carries the `unreleased` label. Each case builds a throwaway git repo with a copy of build-plugin.sh.
 
+load test_helper/setup
+
 GATE="${BATS_TEST_DIRNAME}/../scripts/release-gate.sh"
 BUILD="${BATS_TEST_DIRNAME}/../scripts/build-plugin.sh"
 
 setup() {
+    setup_temp_dirs
     R="${BATS_TEST_TMPDIR}/repo"
     mkdir -p "$R/scripts" "$R/hooks" "$R/skills/x" "$R/docs"
     cp "$BUILD" "$R/scripts/build-plugin.sh"
@@ -43,7 +46,9 @@ commit_file() { # <path> <content>
 
 @test "paths: pinned against the real hooks directory (drift fails here)" {
     export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
-    for f in $("$GATE" paths | grep -E '^(hooks|lib)/'); do
+    files="$("$GATE" paths | grep -E '^(hooks|lib)/')"
+    [ -n "$files" ]
+    for f in $files; do
         [ -f "${BATS_TEST_DIRNAME}/../$f" ]
     done
     run "$GATE" paths
@@ -110,4 +115,26 @@ commit_file() { # <path> <content>
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"no vX.Y.Z tag"* ]]
+}
+
+@test "an rc or four-part tag is not the newest release" {
+    git -C "$R" tag v0.9.15-rc1
+    git -C "$R" tag v1.2.3.4
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"(v0.9.14)"* ]]
+}
+
+@test "an unreachable BASE_SHA fails closed, naming the step" {
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check deadbeefdeadbeefdeadbeefdeadbeefdeadbeef pr ""
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"could not diff"* ]]
+}
+
+@test "an unreadable VERSION at HEAD fails closed, naming the step" {
+    run "$GATE" check main nosuchref ""
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"could not read VERSION"* ]]
 }

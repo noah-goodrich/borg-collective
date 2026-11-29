@@ -1,0 +1,24 @@
+name: release-gate
+
+# Its own workflow so a label change re-runs only this gate, not the whole Test workflow (the macOS contract job
+# bills ~10x). The job id and name stay `release-gate` so the check context is `release-gate`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+jobs:
+  release-gate:
+    # #536: plugin content may not change under an already-released VERSION unless the PR carries the
+    # `unreleased` label. Logic and message live in scripts/release-gate.sh (tests/release_gate.bats).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Plugin content needs a VERSION bump or the unreleased label
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: scripts/release-gate.sh check "$BASE_SHA" "$HEAD_SHA" "$LABELS"
