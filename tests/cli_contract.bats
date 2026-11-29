@@ -2001,6 +2001,45 @@ EOF
     [[ "$output" != *"flying"* ]] || false
 }
 
+@test "contract: start keeps a user's last exclude line intact when the file has no trailing newline (#551)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_nonl"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    mkdir -p "$repo/.git/info"
+    printf '*.swp' > "$repo/.git/info/exclude"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF '*.swp' "$repo/.git/info/exclude")" -eq 1 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+    git -C "$repo" check-ignore -q PROJECT_PLAN.md
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+}
+
+@test "contract: start fails and prints no in-flight line when the link cannot be made (#551)" {
+    [ "$(id -u)" -ne 0 ] || skip "root ignores directory permissions"
+    local repo="${BATS_TEST_TMPDIR}/start_repo_ro"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    chmod a-w "$repo"
+
+    # Called under `||`, where errexit is suspended: the failure must come from cmd_start's own status check,
+    # not from the top-level `set -e` that happens to kill the CLI process.
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; cd '$repo' && { cmd_start a && echo RC=0 || echo RC=\$?; }"
+    chmod u+w "$repo"
+
+    [[ "$output" == *"RC=1"* ]] || false
+    [[ "$output" == *"$repo/PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"in-flight: PROJECT_PLAN.md"* ]] || false
+    [ ! -e "$repo/PROJECT_PLAN.md" ]
+}
+
 @test "contract: start errors cleanly on a directive slug that does not exist" {
     local repo="${BATS_TEST_TMPDIR}/start_repo_missing"
     mkdir -p "$repo/docs/plans/directives"

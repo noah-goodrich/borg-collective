@@ -2924,20 +2924,27 @@ cmd_start() {
     # PROJECT_PLAN.md is never tracked (#538): it is a relative link to the in-flight directive, so editing the plan
     # edits the directive, and the directive is what gets tracked, merged and later archived.
     local plan="$root/PROJECT_PLAN.md"
+    local lnflags=""
     if [[ -L "$plan" && "$(readlink "$plan")" == "$rel" && -e "$plan" ]]; then
         :
     elif [[ -L "$plan" && ! -e "$plan" ]]; then
         # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
         info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
-        ln -sfn "$rel" "$plan"
+        lnflags="-sfn"
     elif [[ -L "$plan" && "$(readlink "$plan")" == docs/plans/assimilated/* ]]; then
         # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion may replace it.
         info "replacing finished plan link -> $(readlink "$plan")"
-        ln -sfn "$rel" "$plan"
+        lnflags="-sfn"
     elif [[ -e "$plan" ]]; then
         die "already in-flight: $plan — assimilate or sever first"
     else
-        ln -s "$rel" "$plan"
+        lnflags="-s"
+    fi
+    # A failed ln (unwritable directory, say) must not fall through to the in-flight line: no link, no claim. An
+    # explicit return, not errexit, so the failure holds when a caller suspends `set -e`.
+    if [[ -n "$lnflags" ]] && ! ln "$lnflags" "$rel" "$plan"; then
+        echo -e "${RED}▸ ERROR:${NC} could not create the plan link $plan -> $rel" >&2
+        return 1
     fi
 
     # info/exclude lives in the shared git dir, so one line covers every worktree of the clone with no .gitignore edit.
@@ -2946,7 +2953,11 @@ cmd_start() {
     if [[ -n "$exclude" ]]; then
         [[ "$exclude" == /* ]] || exclude="$root/$exclude"
         mkdir -p "${exclude:h}"
-        grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null || print -r -- '/PROJECT_PLAN.md' >> "$exclude"
+        if ! grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null; then
+            # A file with no trailing newline would swallow the entry into its last line (`*.swp/PROJECT_PLAN.md`).
+            [[ -s "$exclude" && -n "$(tail -c1 "$exclude")" ]] && print -r -- '' >> "$exclude"
+            print -r -- '/PROJECT_PLAN.md' >> "$exclude"
+        fi
     fi
     info "in-flight: PROJECT_PLAN.md -> $rel"
 }
