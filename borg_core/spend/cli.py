@@ -16,6 +16,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from borg_core.gh.shell import GhError
 from borg_core.spend import core, render, shell
 from borg_core.spend.parse import parse_ts
 
@@ -50,13 +51,15 @@ def _run(args: argparse.Namespace) -> int:
     since, until = _bound(args.since, "--since"), _bound(args.until, "--until")
     projects = Path(args.projects_dir) if args.projects_dir else shell.default_projects_dir()
     found, agents = shell.find_session(projects, args.session)
-    report = core.build_report(shell.load_session(found, agents), since, until)
+    transcripts = shell.load_session(found, agents)
+    report = core.build_report(transcripts, since, until)
     report["session"] = found.stem
     check = None
     if args.cross_check:
-        win = _jsonable(report)["window"]
-        listed = shell.listed_prs(report["prs"], win["start"], win["end"])
-        check = core.cross_check(report["prs"], listed)
+        win = report["window"]
+        end = core.search_end(transcripts, since, until, win["end"])
+        listed, repos, truncated = shell.listed_prs(report["prs"], _iso(win["start"]), _iso(end))
+        check = {**core.cross_check(report["prs"], listed), "repositories": repos, "truncated": truncated}
     if args.json:
         print(json.dumps({**_jsonable(report), "cross_check": check}, indent=2))
         return 0
@@ -74,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if exc.code in (0, None) else 2
     try:
         return _run(args)
-    except shell.SpendError as exc:
+    except (shell.SpendError, GhError, OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and parse_ts
         print(f"borg spend: {exc}", file=sys.stderr)
         return 2
 

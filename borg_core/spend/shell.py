@@ -57,13 +57,25 @@ def load_session(main: Path, agents: list[Path]) -> list[Transcript]:
     return out
 
 
-def listed_prs(prs: list[str], start: str, end: str) -> list[str]:
-    """PR URLs `gh pr list` shows for each repository the transcripts opened PRs in, over the window."""
+LIST_LIMIT = 200
+
+
+def listed_prs(prs: list[str], start: str, end: str) -> tuple[list[str], list[str], list[str]]:
+    """What `gh pr list` shows over the window: (PR URLs, repositories asked, repositories whose list hit the limit).
+
+    Only the repositories the transcripts opened PRs in are asked: nothing in a transcript names the others without
+    guessing, so a PR the transcripts missed in any other repository cannot show up here.
+    """
     urls: list[str] = []
-    for repo in pr_repositories(prs):
-        argv = ["pr", "list", "--repo", repo, "--state", "all", "--author", "@me", "--limit", "200"]
+    repos = pr_repositories(prs)
+    truncated: list[str] = []
+    for repo in repos:
+        argv = ["pr", "list", "--repo", repo, "--state", "all", "--author", "@me", "--limit", str(LIST_LIMIT)]
         code, out, err = gh.run([*argv, "--search", f"created:{start}..{end}", "--json", "url"])
         if code != 0:
             raise SpendError(f"gh pr list failed for {repo}: {err.strip()}")
-        urls += [row["url"] for row in json.loads(out or "[]") if PR_URL.match(row.get("url", ""))]
-    return urls
+        rows = json.loads(out or "[]")
+        if len(rows) >= LIST_LIMIT:
+            truncated.append(repo)
+        urls += [row["url"] for row in rows if PR_URL.match(row.get("url", ""))]
+    return urls, repos, truncated

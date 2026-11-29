@@ -164,6 +164,12 @@ def test_classify_cold_each_branch():
     assert core.classify_cold(pending, _req("10:02:00", "10:02:01"), []) == core.UNDER
 
 
+def test_classify_cold_a_tool_call_longer_than_two_hours_is_not_an_idle_wake_up():
+    watch = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 9000.0)])  # `gh pr checks --watch` for 2.5h
+    assert core.classify_cold(watch, _req("12:30:15", "12:30:16"), []) == core.CI
+    assert core.classify_cold(watch, _req("15:30:15", "15:30:16"), []) == core.HOURS  # idle for 3h after it returned
+
+
 def test_cross_check_compares_both_ways():
     found = [PR101, PR102]
     listed = [PR101, "https://github.com/example-org/example-repo/pull/103"]
@@ -199,6 +205,53 @@ def test_write_split_edge_cases():
     tr = parse.parse_transcript(entries, "t")
     built = core.build_requests(tr)
     assert [(r.write_5m, r.write_1h) for r in built] == [(100, 0), (70, 30)]
+
+
+def _pr_session(command: str, result: str, is_error: bool = False, result_at: str = "10:00:05"):
+    entries = [
+        {
+            "type": "assistant",
+            "timestamp": "2026-11-27T10:00:00Z",
+            "message": {
+                "id": "m1",
+                "model": "claude-opus-5-5",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+                "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
+            },
+        },
+        {
+            "type": "user",
+            "timestamp": f"2026-11-27T{result_at}Z",
+            "message": {
+                "content": [{"type": "tool_result", "tool_use_id": "t1", "content": result, "is_error": is_error}]
+            },
+        },
+    ]
+    return parse.parse_transcript(entries, "k")
+
+
+def test_failed_pr_create_and_lookalike_commands_open_no_pr():
+    url = "https://github.com/o/r/pull/9"
+    failed = _pr_session("gh pr create --title x", f"a pull request already exists: {url}", is_error=True)
+    assert core.build_report([failed])["prs"] == []
+    grep = _pr_session("grep -rn 'gh pr create' docs", f"docs/a.md: see {url}")
+    assert core.build_report([grep])["prs"] == []
+    get = _pr_session("gh api -X GET repos/o/r/pulls -f state=open", f'[{{"html_url": "{url}"}}]')
+    assert core.build_report([get])["prs"] == []
+    made = _pr_session("gh pr create --title x", url)
+    assert core.build_report([made])["prs"] == [url]
+
+
+def test_search_end_reaches_a_pr_tool_that_returns_after_the_last_request():
+    tr = _pr_session("gh pr create --title x", "https://github.com/o/r/pull/9", result_at="10:07:00")
+    rep = core.build_report([tr])
+    assert rep["window"]["end"] == _at("10:00:00")
+    assert core.search_end([tr], None, None, rep["window"]["end"]) == _at("10:07:00")
+    assert core.search_end([tr], _at("11:00:00"), None, None) is None
+
+
+def test_agent_types_rows_carry_no_dead_tokens_key(report):
+    assert all(set(row) == {"type", "count", "cost"} for row in report["agents"]["by_type"])
 
 
 def test_one_pr_create_result_with_several_urls_counts_each():

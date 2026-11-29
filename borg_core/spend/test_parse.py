@@ -33,10 +33,31 @@ def test_bash_kind(command, kind):
         ("gh api repos/o/r/pulls/5/merge -X PUT", False),
         ("gh api repos/o/r/pulls?state=open", False),
         ("git push", False),
+        ("cd /x && gh pr create --title y", True),
+        ("run-in /x gh pr create --title y", True),
+        ("mk() { gh pr create --title $1; }; mk a", True),
+        ("grep -n 'gh pr create' notes.md", False),
+        ("echo gh pr create", False),
+        ("cat <<'EOF' > note.md\ngh pr create --title x\nEOF", False),
+        ("cat <<'EOF'\nhello\nEOF\ngh pr create --title x", True),
+        ("echo gh api repos/o/r/pulls -f title=x", False),
+        ("gh api -X GET repos/o/r/pulls -f state=open", False),
+        ("gh api --method GET repos/o/r/pulls -F state=open", False),
+        ("gh api --method post repos/o/r/pulls -f title=x", True),
     ],
 )
 def test_makes_pr(command, expected):
     assert parse.makes_pr(command) is expected
+
+
+def test_failed_tool_result_keeps_its_time_but_drops_its_urls():
+    url = "https://github.com/o/r/pull/9"
+    block = {"type": "tool_result", "tool_use_id": "t", "content": f"already exists: {url}", "is_error": True}
+    ok = {**block, "tool_use_id": "u", "is_error": False}
+    entry = {"type": "user", "timestamp": "2026-11-27T10:00:05Z", "message": {"content": [block, ok]}}
+    tr = parse.parse_transcript([entry], "k")
+    assert tr.results["t"] == (parse.parse_ts("2026-11-27T10:00:05Z"), "")
+    assert url in tr.results["u"][1]
 
 
 def test_parse_ts_variants():

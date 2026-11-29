@@ -17,8 +17,16 @@ _GIT = re.compile(
     r"|stash|reset|cherry-pick|show)"
 )
 _READ = re.compile(r"^(grep|rg|find|sed -n|cat|head|tail|ls|wc|jq) |\| *(grep|head|tail|jq)")
-_PR_CREATE = re.compile(r"gh pr create")
-_API_POST = re.compile(r"-X\s*POST|--method\s*POST|\s(-f|-F|--field|--raw-field|--input)\b")
+# `gh` must start a command: line start, after ; & | ( ) { or a keyword, past env assignments and common wrappers.
+# That keeps `grep 'gh pr create'`, `echo gh pr create` and heredoc text from counting as a PR-creating command.
+_AT_COMMAND = (
+    r"(?:^|[;&|(){\n]|\b(?:then|do|else)\b)[ \t]*(?:(?:\w+=\S*|time|command|nohup|run-in[ \t]+\S+)[ \t]+)*gh[ \t]+"
+)
+_PR_CREATE = re.compile(_AT_COMMAND + r"pr[ \t]+create\b")
+_GH_API = re.compile(_AT_COMMAND + r"api\b")
+_HEREDOC = re.compile(r"(<<-?[ \t]*['\"]?(\w+)['\"]?[^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.DOTALL)
+_METHOD = re.compile(r"(?:-X|--method)[ \t=]*(\w+)")
+_API_FIELD = re.compile(r"\s(-f|-F|--field|--raw-field|--input)\b")
 _PULLS = re.compile(r"/pulls(?![\w/])")
 CI_WAIT_KIND = "Bash:wait-ci"
 
@@ -47,9 +55,18 @@ def bash_kind(command: str) -> str:
 
 def makes_pr(command: str) -> bool:
     """True when a Bash command creates a pull request: `gh pr create` or a `gh api` POST to .../pulls."""
+    command = _HEREDOC.sub(r"\1", command)
     if _PR_CREATE.search(command):
         return True
-    return bool("gh api" in command and _PULLS.search(command) and _API_POST.search(command))
+    return bool(_GH_API.search(command) and _PULLS.search(command) and _is_post(command))
+
+
+def _is_post(command: str) -> bool:
+    """An explicit method decides; with none, any field or input flag makes `gh api` a POST."""
+    methods: list[str] = _METHOD.findall(command)
+    if methods:
+        return methods[0].upper() == "POST"
+    return bool(_API_FIELD.search(command))
 
 
 @dataclass(frozen=True)
@@ -139,7 +156,8 @@ def _results(entry: dict, out: dict[str, tuple[datetime, str]]) -> None:
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("tool_use_id"):
             text = _result_text(block)
-            out[block["tool_use_id"]] = (ts, text if "/pull/" in text else "")
+            # A failed tool ("already exists: <url>") opened nothing: keep the time, drop the text.
+            out[block["tool_use_id"]] = (ts, text if "/pull/" in text and not block.get("is_error") else "")
 
 
 def _on_assistant(entry: dict, out: Transcript) -> None:

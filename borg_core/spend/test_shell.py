@@ -61,8 +61,9 @@ def test_listed_prs_asks_gh_per_repository(monkeypatch):
         return 0, json.dumps([{"url": "https://github.com/o/r/pull/9"}, {"url": "junk"}]), ""
 
     monkeypatch.setattr(shell.gh, "run", fake)
-    urls = shell.listed_prs(["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"], "A", "B")
-    assert urls == ["https://github.com/o/r/pull/9"]
+    found = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"]
+    urls, repos, truncated = shell.listed_prs(found, "A", "B")
+    assert urls == ["https://github.com/o/r/pull/9"] and repos == ["o/r"] and truncated == []
     assert len(calls) == 1 and "created:A..B" in calls[0] and "o/r" in calls[0]
 
 
@@ -70,3 +71,10 @@ def test_listed_prs_gh_failure_is_named(monkeypatch):
     monkeypatch.setattr(shell.gh, "run", lambda argv: (1, "", "boom"))
     with pytest.raises(shell.SpendError, match="gh pr list failed for o/r: boom"):
         shell.listed_prs(["https://github.com/o/r/pull/1"], "A", "B")
+
+
+def test_listed_prs_reports_a_list_that_hit_the_limit(monkeypatch):
+    rows = [{"url": f"https://github.com/o/r/pull/{n}"} for n in range(shell.LIST_LIMIT)]
+    monkeypatch.setattr(shell.gh, "run", lambda argv: (0, json.dumps(rows), ""))
+    urls, _, truncated = shell.listed_prs(["https://github.com/o/r/pull/1"], "A", "B")
+    assert len(urls) == shell.LIST_LIMIT and truncated == ["o/r"]

@@ -41,6 +41,7 @@ class Request:  # pylint: disable=too-many-instance-attributes
     read: int
     calls: tuple[tuple[str, float | None], ...]
     prs: tuple[str, ...]
+    pr_done: datetime | None = None  # when the last PR-creating tool call returned
 
     @property
     def write(self) -> int:
@@ -112,14 +113,17 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     write_5m = merged.write_5m if merged.write_5m is not None else max(merged.write_total - write_1h, 0)
     calls: list[tuple[str, float | None]] = []
     prs: list[str] = []
+    pr_done: datetime | None = None
     for tool in merged.tools:
         done = tr.results.get(tool.id)
         calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        if done and tool.pr:
-            prs.extend(match.group(0) for match in PR_URL.finditer(done[1]))
+        found = [match.group(0) for match in PR_URL.finditer(done[1])] if done and tool.pr else []
+        if found and done:
+            prs.extend(found)
+            pr_done = max(pr_done or done[0], done[0])
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
-        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
+        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs), pr_done,
     )  # fmt: skip
 
 
@@ -138,10 +142,11 @@ def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]
     if any(prev.end <= b <= req.start for b in boundaries):
         return COMPACTION
     gap = (req.start - prev.end).total_seconds()
-    if gap >= HOURS_S:
-        return HOURS
     timed = [(dur, kind) for kind, dur in prev.calls if dur is not None]
     dur, kind = max(timed, default=(0.0, ""))
+    # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
+    if gap - max(dur, 0.0) >= HOURS_S:
+        return HOURS
     if dur >= LONG_TOOL_S:
         return CI if kind == CI_WAIT_KIND else f"{LONG_TOOL} ({kind})"
     return IDLE if gap >= IDLE_S else UNDER
@@ -176,7 +181,8 @@ def _side(reqs: list[Request]) -> dict:
 def _agent_types(reqs: list[Request]) -> list[dict]:
     rows: dict[str, dict] = {}
     for req in reqs:
-        row = rows.setdefault(req.agent_type or "unknown", {"type": req.agent_type or "unknown", **_blank()})
+        label = req.agent_type or "unknown"
+        row = rows.setdefault(label, {"type": label, "count": 0, "cost": 0.0})
         row["count"] += 1
         row["cost"] += req.cost
     return sorted(rows.values(), key=lambda r: -r["cost"])
@@ -243,6 +249,19 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
         },
         "unpriced": {"requests": len(unpriced), "models": sorted({r.model for r in unpriced})},
     }
+
+
+def search_end(transcripts: list[Transcript], since: datetime | None, until: datetime | None, end: datetime | None):
+    """The `gh pr list` window end: the report window's end, or later when a PR-creating tool returned after it."""
+
+    def inside(ts: datetime) -> bool:
+        return (since is None or ts >= since) and (until is None or ts <= until)
+
+    times = [end] if end else []
+    for tr in transcripts:
+        times += [r.pr_done for r in build_requests(tr) if r.pr_done and inside(r.start)]
+        times += [ts for ts, _ in tr.pr_links if inside(ts)]
+    return max(times, default=None)
 
 
 def pr_repositories(prs: list[str]) -> list[str]:

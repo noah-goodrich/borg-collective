@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from borg_core.gh.shell import GhError
 from borg_core.spend import cli, shell
 
 PROJECTS = str(Path(__file__).parent / "fixtures" / "projects")
@@ -38,10 +39,11 @@ def test_cross_check_uses_window_and_prints_difference(capsys, monkeypatch):
 
     def fake(prs, start, end):
         seen.update(prs=prs, start=start, end=end)
-        return [
+        urls = [
             "https://github.com/example-org/example-repo/pull/101",
             "https://github.com/example-org/example-repo/pull/7",
         ]
+        return urls, ["example-org/example-repo"], []
 
     monkeypatch.setattr(shell, "listed_prs", fake)
     code, out, _ = _run(capsys, "--session", "11111111", "--cross-check")
@@ -74,3 +76,69 @@ def test_default_projects_dir_from_env(capsys, monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     assert cli.main(["--session", "11111111"]) == 2
     assert "no session matches" in capsys.readouterr().err
+
+
+def test_cross_check_says_which_repositories_it_covers(capsys, monkeypatch):
+    monkeypatch.setattr(shell, "listed_prs", lambda prs, start, end: ([], ["o/r"], ["o/r"]))
+    _, out, _ = _run(capsys, "--session", "11111111", "--cross-check")
+    assert "checked only in: o/r (PRs in other repositories are not checked)" in out
+    assert "list hit the limit in o/r" in out
+
+
+def _session_dir(tmp_path, lines):
+    proj = tmp_path / "-r"
+    proj.mkdir()
+    (proj / "22222222-aaaa.jsonl").write_text("\n".join(lines) + "\n")
+    return str(tmp_path)
+
+
+def _create_pr_lines(result_at):
+    use = {
+        "type": "assistant",
+        "timestamp": "2026-11-27T10:00:00Z",
+        "message": {
+            "id": "m1",
+            "model": "claude-opus-5-5",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "gh pr create"}}],
+        },
+    }
+    done = {
+        "type": "user",
+        "timestamp": result_at,
+        "message": {
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "https://github.com/o/r/pull/3"}]
+        },
+    }
+    return [json.dumps(use), json.dumps(done)]
+
+
+def test_cross_check_window_reaches_a_pr_tool_that_returns_after_the_last_request(capsys, monkeypatch, tmp_path):
+    seen = {}
+
+    def fake(prs, start, end):
+        seen.update(start=start, end=end)
+        return [], ["o/r"], []
+
+    monkeypatch.setattr(shell, "listed_prs", fake)
+    projects = _session_dir(tmp_path, _create_pr_lines("2026-11-27T10:07:00Z"))
+    assert cli.main(["--projects-dir", projects, "--session", "22222222", "--cross-check"]) == 0
+    capsys.readouterr()
+    assert seen == {"start": "2026-11-27T10:00:00Z", "end": "2026-11-27T10:07:00Z"}
+
+
+def test_unexpected_failures_exit_2_with_a_name_not_a_traceback(capsys, monkeypatch, tmp_path):
+    def boom(exc):
+        def raiser(*_args):
+            raise exc
+
+        return raiser
+
+    for exc in (GhError("gh pr list timed out"), OSError("disk gone"), json.JSONDecodeError("bad", "x", 0)):
+        monkeypatch.setattr(shell, "listed_prs", boom(exc))
+        code, _, err = _run(capsys, "--session", "11111111", "--cross-check")
+        assert code == 2 and err.startswith("borg spend: ") and "Traceback" not in err
+    bad_ts = {"type": "user", "timestamp": "not a time", "message": {"content": [{"type": "tool_result"}]}}
+    projects = _session_dir(tmp_path, [json.dumps(bad_ts)])
+    assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 2
+    assert "borg spend: " in capsys.readouterr().err
