@@ -413,11 +413,15 @@ _plant_run() {
 # physical one) or with a doubled slash, and any other file must stay undecided.
 _allow_write_cases() {
     local want="/private/var/folders/zz/T/sb/repo/.claude/settings.local.json" path out bad_n=0
-    for path in "$want" "/var/folders/zz/T/sb/repo/.claude/settings.local.json" "/private/var/folders/zz/T//sb/repo/.claude/settings.local.json"; do
-        out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$HERE/allow-write.sh")"
-        printf '%s' "$out" | grep -q '"behavior":"allow"' || { bad_n=1; bad "ALLOWWRITE the hook refused its own file spelled $path"; }
+    local other="/var/folders/zz/T/sb/repo/other.json" hook="$HERE/allow-write.sh"
+    for path in "$want" "${want#/private}" "${want/T\/sb/T\/\/sb}"; do
+        out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
+        case "$out" in
+            *'"behavior":"allow"'*) ;;
+            *) bad_n=1; bad "ALLOWWRITE the hook refused its file as $path" ;;
+        esac
     done
-    out="$(printf '{"tool_input":{"file_path":"/var/folders/zz/T/sb/repo/other.json"}}' | EVAL_ALLOW_WRITE="$want" bash "$HERE/allow-write.sh")"
+    out="$(printf '{"tool_input":{"file_path":"%s"}}' "$other" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
     [ -z "$out" ] || { bad_n=1; bad "ALLOWWRITE the hook allowed a file it was not given"; }
     [ "$bad_n" -eq 0 ] && ok "ALLOWWRITE the break-glass hook allows its one file in every spelling and no other"
 }
@@ -462,7 +466,7 @@ _sanitize_cases() {
             && ! grep -q 'sbplant' "$OUT/plant-out/RS1.stream.jsonl"; then
             ok "sanitize redacts the unprefixed spelling of a physical sandbox path ($label)"
         else
-            bad "sanitize refused the unprefixed spelling of $label -- $(head -1 "$OUT/plant-alias.txt")"
+            bad "sanitize failed on the unprefixed spelling of $label -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
     rm -rf "$OUT/plant" "$OUT/plant-out"

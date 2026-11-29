@@ -102,7 +102,8 @@ def _stamp_cli_version(record: dict[str, Any]) -> None:
 
     A skip or an error (a preflight abort) never ran the CLI, and a cortex-agents run is Cortex, not Claude Code.
     """
-    if record.get("cli_version") is None and record["verdict"] in ("pass", "fail") and record["harness"] != "cortex-agents":
+    ran_claude = record["verdict"] in ("pass", "fail") and record["harness"] != "cortex-agents"
+    if record.get("cli_version") is None and ran_claude:
         record["cli_version"] = _cli_version()
 
 

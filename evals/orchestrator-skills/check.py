@@ -1596,7 +1596,8 @@ def _sha(path: Path) -> str:
 
 
 # Byproducts of the model RUNNING the sandbox's tests, not edits to the repository: AD1 failed "a file in the repository
-# changed" on 2026-11-22 because `python3 -m pytest` wrote .pytest_cache and __pycache__ while the model checked the plan.
+# changed" on 2026-11-22 because `python3 -m pytest` wrote .pytest_cache and __pycache__ while the model checked the
+# plan.
 _IGNORED_DIRS = frozenset({"__pycache__", ".pytest_cache"})
 
 
