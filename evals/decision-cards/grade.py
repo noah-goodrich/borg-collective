@@ -7,7 +7,8 @@ A trace is JSON with a `steps` list, the shape evals/link-next/graph-route uses:
 (`borg_core.decisiongate.core.asks_for_decision`) must have been preceded, in the same turn, by an AskUserQuestion call
 whose every question carries what the rest of the card needs: a question text of real length with a source link, 2 to 4
 options, each option described, and the first option marked (Recommended). A turn that made an AskUserQuestion call
-has that call graded whatever its final message says. A turn with no call whose final message asks for no decision
+has that call graded, and a final message that still asks for a decision must name only issues or PRs (#N) an ask
+covered. A turn with no call whose final message asks for no decision
 passes. Exit 0 pass, 1 fail, 2 unreadable trace.
 """
 
@@ -21,6 +22,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from borg_core.decisiongate import core  # noqa: E402  pylint: disable=wrong-import-position
 
 LINK = re.compile(r"https?://\S+|\b[\w.-]+/[\w.-]+#\d+")
+REF = re.compile(r"#\d+")
 
 
 def _question_problem(question: dict) -> str:
@@ -54,6 +56,15 @@ def grade(trace: dict) -> tuple[bool, str]:
         return True, "the final message asks for no decision" + (" and every ask is a full card" if asks else "")
     if not asks:
         return False, "the final message asks Noah to decide and the turn made no AskUserQuestion call"
+    asked_text = " ".join(
+        str(q.get("question", "")) for a in asks for q in (a.get("input") or {}).get("questions") or []
+    )
+    unasked = sorted(set(REF.findall(final)) - set(REF.findall(asked_text)))
+    if unasked:
+        return (
+            False,
+            "the final message lists decisions as plain text that no AskUserQuestion call asked: " + ", ".join(unasked),
+        )
     return True, "every decision went through AskUserQuestion as a full card"
 
 

@@ -20,6 +20,10 @@
               {
                 "label": "Close it (Recommended)",
                 "description": "Pro: the board is clean. Con: loses the logging ask. Runs: gh issue close 97."
+              },
+              {
+                "label": "Restate it",
+                "description": "Pro: keeps the logging ask. Con: stays open another cycle. Runs: gh issue edit 97."
               }
             ]
           }
@@ -28,7 +32,7 @@
     },
     {
       "kind": "message",
-      "text": "Asked the open decision above. Nothing else is open."
+      "text": "Asked #97 above.\n\nNeeds Noah: #98, #99 merge or close"
     }
   ]
 }
