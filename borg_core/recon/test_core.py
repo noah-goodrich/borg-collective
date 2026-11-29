@@ -591,3 +591,24 @@ def test_owned_items_wrapped_card_title_is_joined_before_emphasis_is_stripped():
     assert "*" not in card["decision_card"]
     assert card["decision_card"].splitlines()[0] == card["text"]
     assert card["decision_card"].splitlines()[1] == "  - Context: the issue asks for X."
+
+
+def test_owned_items_lone_context_sub_bullet_is_detail_not_a_card():
+    text = "## 4. Blockers\nWaits on you:\n- Rotate the demo token\n  - Context: it expires Friday.\n"
+    assert core.checkpoint_owned_items(text) == [
+        {"text": "Rotate the demo token - Context: it expires Friday.", "owner": "YOU"}
+    ]
+
+
+def test_owned_items_context_with_a_decision_field_is_still_a_card():
+    text = "## 4. Blockers\nWaits on you:\n- Pick one?\n  - Context: two ways.\n  - Why open: blocks the release.\n"
+    item = core.checkpoint_owned_items(text)[0]
+    assert item["text"] == "Pick one?"
+    assert "  - Context: two ways." in item["decision_card"]
+
+
+def test_owned_items_wrapped_one_liner_with_numbered_continuation_keeps_all_its_text():
+    text = "## 4. Blockers\nWaits on you:\n- Choose between the plans,\n  1) Option A or\n  2) Recommend B\n"
+    assert core.checkpoint_owned_items(text) == [
+        {"text": "Choose between the plans, 1) Option A or 2) Recommend B", "owner": "YOU"}
+    ]

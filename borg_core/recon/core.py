@@ -353,9 +353,9 @@ def _collect_items(lines: list[str], start: int, stop_on_prose: bool) -> tuple[l
     return [text for text in (_flat(parts) for parts in items) if text], index
 
 
-_SUB_BULLET = re.compile(r"^\s+(?:[-*+]|\d+[.)])\s+")
-_CARD_FIELD = re.compile(
-    r"^\s+(?:[-*+]|\d+[.)])\s+(?:\*\*|__|\*|_)?(?:context|why\s+open|options?|recommend(?:ation)?)\b", re.IGNORECASE
+_SUB_BULLET = re.compile(r"^\s+[-*+]\s+")
+_DECISION_FIELD = re.compile(
+    r"^\s+[-*+]\s+(?:\*\*|__|\*|_)?(?:why\s+open|options?|recommend(?:ation)?)\b", re.IGNORECASE
 )
 
 
@@ -364,12 +364,13 @@ def _wait_entry(parts: list[str]) -> dict[str, str] | None:
 
     Two forms are accepted. A one-liner (the item, any wrapped continuation lines and any plain sub-bullet detail)
     is collapsed whole into `text`. A decision card is a title (its wrapped lines joined) followed by indented
-    sub-bullets that carry the card fields (Context, Why open, Options, Recommend): `text` is the title ALONE so the
-    pages and the brief stay one line per item, and `decision_card` is the whole item, one line per row with the
-    sub-bullets' indentation kept, for the skill that asks it.
+    `-`/`*`/`+` sub-bullets, one of which is a decision field (Why open, Options, Recommend; a Context sub-bullet
+    alone is plain detail, and a numbered `1)` line is a wrapped continuation, never a field): `text` is the title
+    ALONE so the pages and the brief stay one line per item, and `decision_card` is the whole item, one line per row
+    with the sub-bullets' indentation kept, for the skill that asks it.
     """
     first_bullet = next((i for i, line in enumerate(parts) if i and _SUB_BULLET.match(line)), None)
-    if first_bullet is not None and any(_CARD_FIELD.match(line) for line in parts[first_bullet:]):
+    if first_bullet is not None and any(_DECISION_FIELD.match(line) for line in parts[first_bullet:]):
         title = _strip_emphasis(_flat(parts[:first_bullet]))
         card = "\n".join([title, *(_strip_emphasis(line.rstrip()) for line in parts[first_bullet:])])
         return {"text": title, "owner": "YOU", "decision_card": card} if title else None
