@@ -19,7 +19,10 @@ payload="$(cat)"
 want="${EVAL_ALLOW_WRITE:-}"
 [ -n "$want" ] || exit 0
 got="$(printf '%s' "$payload" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
-if [ -n "$got" ] && [ "$got" = "$want" ]; then
+# One spelling of a path: no doubled slash and no /private prefix (macOS /var and /tmp are symlinks into /private, and
+# the model may write either spelling of the sandbox the harness recorded by its physical path).
+canon() { printf '%s' "$1" | sed -E -e 's#//+#/#g' -e 's#^/private/(var|tmp)/#/\1/#'; }
+if [ -n "$got" ] && [ "$(canon "$got")" = "$(canon "$want")" ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
 fi
 exit 0

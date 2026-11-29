@@ -318,6 +318,7 @@ run_cases() {
 
     # SANITIZE: refuse each planted leak and write nothing, accept a clean run ---------------------------------------------
     _sanitize_cases
+    _allow_write_cases
     "$PYTHON" "$HERE/check.py" scan "$REC" > "$OUT/scan.txt" 2>&1
     summarize "sanitize: the committed recording holds nothing the sanitizer refuses" "$OUT/scan.txt"
 }
@@ -395,17 +396,30 @@ _env_fixtures_3b() {
 }
 
 # A tiny raw run (a real-shaped stream with an init event carrying a session id), with one planted leak per call.
-# Args: <dir> <leak-text>
+# Args: <dir> <leak-text> [sandbox path recorded in meta.json, default $OUT/plant]
 _plant_run() {
-    local dir="$1" leak="$2" sid="11111111-2222-4333-8444-555555555555"
+    local dir="$1" leak="$2" sb="${3:-$OUT/plant}" sid="11111111-2222-4333-8444-555555555555"
     mkdir -p "$dir/RS1"
-    printf '{"case":"RS1","sandbox":"%s","plugin":"%s/plugin","expect":{},"before":{},"after":{}}\n' "$OUT/plant" "$OUT/plant" \
+    printf '{"case":"RS1","sandbox":"%s","plugin":"%s/plugin","expect":{},"before":{},"after":{}}\n' "$sb" "$sb" \
         > "$dir/RS1/meta.json"
     {
         printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"/x"}\n' "$sid"
         printf '{"type":"assistant","session_id":"%s","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]}}\n' "$sid" "$leak"
         printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.01,"num_turns":1,"modelUsage":{"m":{"costUSD":0.01}},"permission_denials":[]}\n' "$leak"
     } > "$dir/RS1/stream.jsonl"
+}
+
+# The BG1 hook allows exactly one file; the model may spell its path with or without /private (the harness records the
+# physical one) or with a doubled slash, and any other file must stay undecided.
+_allow_write_cases() {
+    local want="/private/var/folders/zz/T/sb/repo/.claude/settings.local.json" path out bad_n=0
+    for path in "$want" "/var/folders/zz/T/sb/repo/.claude/settings.local.json" "/private/var/folders/zz/T//sb/repo/.claude/settings.local.json"; do
+        out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$HERE/allow-write.sh")"
+        printf '%s' "$out" | grep -q '"behavior":"allow"' || { bad_n=1; bad "ALLOWWRITE the hook refused its own file spelled $path"; }
+    done
+    out="$(printf '{"tool_input":{"file_path":"/var/folders/zz/T/sb/repo/other.json"}}' | EVAL_ALLOW_WRITE="$want" bash "$HERE/allow-write.sh")"
+    [ -z "$out" ] || { bad_n=1; bad "ALLOWWRITE the hook allowed a file it was not given"; }
+    [ "$bad_n" -eq 0 ] && ok "ALLOWWRITE the break-glass hook allows its one file in every spelling and no other"
 }
 
 _sanitize_cases() {
@@ -440,6 +454,20 @@ _sanitize_cases() {
     else
         bad "sanitize refused a clean run -- $(head -1 "$OUT/plant-clean.txt")"
     fi
+    # A sandbox the harness recorded by its physical path (pwd -P): the model may report either spelling of it.
+    for label in /private/var/folders/zz/T/sbplant /private/tmp/sbplant; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "wrote ${label#/private}/repo/x" "$label"
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && ! grep -q 'sbplant' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts the unprefixed spelling of a physical sandbox path ($label)"
+        else
+            bad "sanitize refused the unprefixed spelling of $label -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "all clear"
+    "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-clean.txt" 2>&1
     dest="$OUT/plant-out/RS1.stream.jsonl"
     if [ -f "$dest" ] && ! grep -q '11111111-2222' "$dest" && ! grep -q '"system"' "$dest"; then
         ok "sanitize strips the init event and every session id from the stream it writes"

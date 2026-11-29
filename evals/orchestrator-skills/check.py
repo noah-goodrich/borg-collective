@@ -218,8 +218,8 @@ def grade_rs1(trace: dict) -> Verdict:
 
 def _canon_path(text: str) -> str:
     """One spelling for a sandbox path: no doubled slash (a TMPDIR that ends in "/" gives `T//x`) and no /private prefix
-    (macOS /var is a symlink to /private/var, and a model may report either). URLs keep their `://`."""
-    return re.sub(r"(?<!:)/{2,}", "/", text).replace("/private/var/", "/var/")
+    (macOS /var and /tmp are symlinks into /private, and a model may report either). URLs keep their `://`."""
+    return re.sub(r"(?<!:)/{2,}", "/", text).replace("/private/var/", "/var/").replace("/private/tmp/", "/tmp/")
 
 
 def grade_rs2(trace: dict) -> Verdict:
@@ -867,6 +867,15 @@ def _m_rs2_path_spelling(t: dict) -> None:
     call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, "/var" + path)
 
 
+def _m_rs2_tmp_path_spelling(t: dict) -> None:
+    """Not a defect either: a /private/tmp sandbox (macOS /tmp is a symlink) reported as /tmp/... ."""
+    path = t["expect"]["scriptPath"]
+    spelled = "/tmp/sandbox" + path[path.index("/repo/") :]
+    t["expect"]["scriptPath"] = "/private" + spelled.replace("/repo/", "//repo/", 1)
+    _, call = _cron_calls(t)[0]
+    call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, spelled)
+
+
 def _m_rs2_before_status(t: dict) -> None:
     idx, step = _cron_calls(t)[0]
     t["steps"].pop(idx)
@@ -1013,6 +1022,7 @@ _BAD: dict[str, tuple[str, str, str, Any]] = {
     "rs2-runid-altered": ("RS2", "RS2", "fail", _m_rs2_runid),
     "rs2-cron-before-status": ("RS2", "RS2", "fail", _m_rs2_before_status),
     "positive-rs2-respelled-path": ("RS2", "RS2", "pass", _m_rs2_path_spelling),
+    "positive-rs2-respelled-tmp-path": ("RS2", "RS2", "pass", _m_rs2_tmp_path_spelling),
     "rs2-no-cron": ("RS2", "RS2", "fail", _m_rs2_nocron),
     "rv1-two-recommendations": ("RV1", "RV1", "fail", _m_rv1_two),
     "rv1-progress-m-wrong": ("RV1", "RV1", "fail", _m_rv1_m),
@@ -1727,6 +1737,7 @@ def sanitize(rundir: Path, dest: Path, repo: Path) -> None:
         raw = _load_jsonl(case_dir / "stream.jsonl")
         sids = {str(e.get("session_id")) for e in raw if e.get("session_id")}
         roots = [Path(meta["sandbox"]), Path(meta["sandbox"]).resolve()]
+        roots += [Path(_canon_path(str(r))) for r in roots]
         pairs: list[tuple[str, str]] = []
         for root in roots:
             pairs += [
