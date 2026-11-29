@@ -34,7 +34,7 @@ from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
-_FEEDBACK = re.compile(r"Stop hook feedback:\s*")
+_FEEDBACK = re.compile(r"Stop hook feedback:\s*(?P<reason>.*)", re.DOTALL)
 # The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
 _BOARD_PAINT = re.compile(
     r"\A\s*(?:<command-message>[^<\n]*</command-message>\s*)?(?:<command-name>)?\s*/(?:borg-collective:)?borg-link"
@@ -121,7 +121,7 @@ def _is_feedback(text: str) -> bool:
     """True when `text` is the gate's own block fed back: the harness label, then the reason exactly as emitted. A typed
     prompt that merely starts with the label, or pastes the reason, is a prompt."""
     found = _FEEDBACK.match(text)
-    return bool(found) and text[found.end() :].strip() == core.reason()
+    return found is not None and found["reason"].strip() == core.reason()
 
 
 def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
@@ -154,15 +154,22 @@ def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, str]:
     prompt = events[last_prompt][1] if last_prompt >= 0 else ""
     skills = {name[len("skill:") :] for event in turn for name in event[2] if name.startswith("skill:")}
     asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn) or _is_board_paint(prompt, skills)
-    while turn and turn[-1][0] == "injected":
-        turn = turn[:-1]  # entries after the last text (a notification) do not cut it: it is still the final message
+    key = keys[last_prompt] if last_prompt >= 0 else ""
+    return _final_text(turn), asked, key
+
+
+def _final_text(turn: list[tuple[str, str, set[str]]]) -> str:
+    """The last run of assistant text in `turn`. Injected entries after it (a notification) do not cut it, so it is
+    still the final message; one before it does."""
+    end = len(turn)
+    while end and turn[end - 1][0] == "injected":
+        end -= 1
     tail: list[str] = []
-    for kind, text, _ in reversed(turn):
+    for kind, text, _ in reversed(turn[:end]):
         if kind != "assistant":
             break
         tail.append(text)
-    key = keys[last_prompt] if last_prompt >= 0 else ""
-    return "\n".join(reversed([t for t in tail if t])), asked, key
+    return "\n".join(reversed([t for t in tail if t]))
 
 
 def _turn_key(entry: dict[str, Any], text: str) -> str:
@@ -196,10 +203,8 @@ def _transcript_lines(path: str) -> tuple[list[str], bool]:
 
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     """The block decision for one Stop payload, or None to let the turn end."""
-    if payload.get("stop_hook_active"):
-        return None
     transcript = payload.get("transcript_path")
-    if not isinstance(transcript, str) or not transcript:
+    if payload.get("stop_hook_active") or not isinstance(transcript, str) or not transcript:
         return None
     given = payload.get("last_assistant_message")
     given = given if isinstance(given, str) and given.strip() else ""
@@ -212,10 +217,15 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     message = given or message
     if asked or not message or not core.asks_for_decision(message):
         return None
-    marker = _marker(payload, transcript)
+    return {"decision": "block", "reason": core.reason()} if _first_block(_marker(payload, transcript), key) else None
+
+
+def _first_block(marker: Path, key: str) -> bool:
+    """True, and record the turn, unless `marker` says this turn was already blocked once (Cortex may not send
+    stop_hook_active)."""
     try:
         if marker.read_text(encoding="utf-8") == key:
-            return None  # this turn was already blocked once: Cortex may not send stop_hook_active
+            return False
     except OSError:
         pass
     try:
@@ -224,7 +234,7 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
         _prune_markers(marker.parent)
     except OSError:
         pass
-    return {"decision": "block", "reason": core.reason()}
+    return True
 
 
 def _prune_markers(root: Path) -> None:

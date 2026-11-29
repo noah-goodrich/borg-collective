@@ -26,6 +26,7 @@ No clock, no filesystem, no environment.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 ASK_TOOL_NAMES = frozenset({"AskUserQuestion", "ask_user_question"})
 
@@ -54,8 +55,8 @@ _CUE = re.compile(
 )
 _FIRST_WORD = re.compile(r"^[\s*_`>\"'(\[-]*(?P<word>[A-Za-z]+)")
 _PAST_IRREGULAR = frozenset(
-    "chose made went took ran gave found built kept sent wrote did had was were said got left began brought bought came "
-    "held lost met paid saw sold told thought won".split()
+    "chose made went took ran gave found built kept sent wrote did had was were said got left began brought bought "
+    "came held lost met paid saw sold told thought won".split()
 )
 _NOT_PAST = frozenset({"embed", "shred", "hundred", "sacred", "naked", "wicked", "kindred"})
 _HEADING = re.compile(r"^\s*#{1,6}\s")
@@ -71,48 +72,48 @@ def _prose_lines(text: str) -> list[str]:
     count from the item's content, so a nested list item or a continuation paragraph is prose."""
     kept: list[str] = []
     opener = ""
-    after_blank = True
-    in_code = False
-    item_column = 0
+    state = {"blank": True, "code": False, "column": 0}
     for line in text.splitlines():
         found = _FENCE.findall(line)
         if found and not opener:
             run, rest = found[0]
             if run[0] == "`" and "`" in rest:
                 kept.append(line)
-                after_blank = False
+                state["blank"] = False
                 continue
             opener = run
-            in_code = False
+            state["code"] = False
             continue
         if found:
             run, rest = found[0]
             if run[0] == opener[0] and len(run) >= len(opener) and not rest.strip():
                 opener = ""
-                after_blank = True
+                state["blank"] = True
             continue
-        if opener:
+        if opener or _in_indented_code(state, line):
             continue
-        if not line.strip():
-            kept.append(line)
-            after_blank = True
-            continue
-        expanded = line.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip())
-        if in_code and indent >= 4:
-            continue
-        in_code = after_blank and indent >= item_column + 4
-        if in_code:
-            continue
-        marker = _MARKER_PREFIX.match(expanded)
-        if marker:
-            item_column = marker.end()
-        elif after_blank and indent < item_column:
-            item_column = 0
-        after_blank = False
         if not _QUOTE.match(line):
             kept.append(line)
     return kept
+
+
+def _in_indented_code(state: dict[str, Any], line: str) -> bool:
+    """True when `line` belongs to a CommonMark indented code block; updates `state`: whether the last line was blank,
+    whether a block is open, and the content column of the list item the text is in (0 outside a list)."""
+    if not line.strip():
+        state["blank"] = True
+        return False
+    expanded = line.expandtabs(4)
+    indent = len(expanded) - len(expanded.lstrip())
+    state["code"] = (state["code"] and indent >= 4) or (state["blank"] and indent >= state["column"] + 4)
+    if not state["code"]:
+        marker = _MARKER_PREFIX.match(expanded)
+        if marker:
+            state["column"] = len(marker[0])
+        elif state["blank"] and indent < state["column"]:
+            state["column"] = 0
+    state["blank"] = False
+    return bool(state["code"])
 
 
 def _says_none(content: str) -> bool:
@@ -181,11 +182,9 @@ def _is_label(lines: list[str], index: int) -> bool:
         after = ""
     if after:
         content = after.lstrip(":\u2014\u2013- ")
-        if _says_none(content):
-            return False
         if found.group("chore"):
-            return bool(_CUE.search(content))
-        return not _opens_past_tense(content)
+            return not _says_none(content) and bool(_CUE.search(content))
+        return not _says_none(content) and not _opens_past_tense(content)
     block = _block_after(lines, index)
     if not block:
         return True
