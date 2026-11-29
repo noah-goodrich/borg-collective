@@ -43,6 +43,8 @@ _borg_plan_is_finished() {
 # The main worktree's PROJECT_PLAN.md target when `$1` is a linked worktree, or nothing.
 _borg_plan_main_target() {
     local root="$1" gdir common main
+    # A linked worktree's `.git` is a FILE; a main checkout's is a directory. No fork for the common case.
+    [ -f "$root/.git" ] || return 0
     gdir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || return 0
     common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 0
     case "$gdir" in /*) ;; *) gdir="$root/$gdir" ;; esac

@@ -33,7 +33,7 @@ setup() {
 }
 
 _tree_has_lib() {
-    cp "$REPO_ROOT/lib/borg-hooks.sh" "$REPO_ROOT/lib/reaper.sh" "$TREE/lib/"
+    cp "$REPO_ROOT/lib/borg-hooks.sh" "$REPO_ROOT/lib/reaper.sh" "$REPO_ROOT/lib/plan-resolve.sh" "$TREE/lib/"
 }
 
 _no_installed_lib() {
@@ -193,6 +193,16 @@ _build_plugin() {
     grep -q '^_borg_plan_declared_slug()' "$PLUGIN/hooks/borg-plan-promote.sh"
     run grep -qE '_borg_slug_lib|claude/lib|>>> promote-next' "$PLUGIN/hooks/borg-plan-promote.sh"
     [ "$status" -ne 0 ]
+}
+
+@test "build-plugin: every plan-reading hook inlines the shared plan resolver" {
+    _build_plugin
+    for h in pre-commit-remind borg-link-up borg-link-down borg-plan-promote; do
+        bash -n "$PLUGIN/hooks/$h.sh"
+        grep -q '^_borg_plan_resolve()' "$PLUGIN/hooks/$h.sh"
+        run grep -qE '_borg_plan_lib|claude/lib|>>> plan-resolve' "$PLUGIN/hooks/$h.sh"
+        [ "$status" -ne 0 ]
+    done
 }
 
 @test "build-plugin: a built hook works with no lib anywhere" {

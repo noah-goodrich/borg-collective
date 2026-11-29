@@ -50,6 +50,10 @@ def _git(root: Path, *args: str) -> str:
 
 def _main_link_target(root: Path) -> str:
     """The main worktree's `PROJECT_PLAN.md` link target when `root` is a linked worktree, else ""."""
+    if not (root / ".git").is_file():
+        return (
+            ""  # a linked worktree's `.git` is a FILE; a main checkout's is a directory. No fork for the common case.
+        )
     git_dir, common = _git(root, "rev-parse", "--git-dir"), _git(root, "rev-parse", "--git-common-dir")
     if not git_dir or not common or physical_path(root / git_dir / "x") == physical_path(root / common / "x"):
         return ""
