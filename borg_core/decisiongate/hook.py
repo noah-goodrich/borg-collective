@@ -18,11 +18,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
+_BOARD_PAINT = re.compile(r"(?:^|<command-name>)\s*/(?:borg-collective:)?borg-link(?![-\w])", re.MULTILINE)
+_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link$")
+
+
+def _split(text: str) -> list[str]:
+    return text.splitlines()
 
 
 def _tail_lines(path: str) -> list[str]:
@@ -31,7 +38,7 @@ def _tail_lines(path: str) -> list[str]:
         size = handle.seek(0, os.SEEK_END)
         handle.seek(max(0, size - TAIL_BYTES))
         raw = handle.read().decode("utf-8", errors="replace")
-    lines = str.splitlines(raw)
+    lines = _split(raw)
     return lines[1:] if size > TAIL_BYTES else lines
 
 
@@ -49,6 +56,21 @@ def _tool_name(block: dict[str, Any]) -> str:
     return name if isinstance(name, str) else ""
 
 
+def _skill_name(block: dict[str, Any]) -> str:
+    """The skill a `Skill` tool call invokes, else ''."""
+    if _tool_name(block) != "Skill":
+        return ""
+    inner = block.get("tool_use")
+    args = (inner.get("input") if isinstance(inner, dict) else None) or block.get("input")
+    skill = args.get("skill") if isinstance(args, dict) else None
+    return skill if isinstance(skill, str) else ""
+
+
+def _is_board_paint(prompt: str, skills: set[str]) -> bool:
+    """True when the turn is a /borg-link paint: the prompt is the command or the turn invoked the borg-link Skill."""
+    return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
+
+
 def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
     """`(kind, text, tool names)` of one transcript entry, kind `prompt` | `result` | `assistant`; None to skip."""
     nested = entry.get("message")
@@ -57,7 +79,8 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
     blocks = _blocks(message.get("content"))
     if role == "assistant":
         text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str))
-        return "assistant", text, {n for n in map(_tool_name, blocks) if n}
+        names = {n for n in map(_tool_name, blocks) if n}
+        return "assistant", text, names | {f"skill:{n}" for n in map(_skill_name, blocks) if n}
     if role != "user" or entry.get("isMeta"):
         return None
     if any(b.get("type") == "tool_result" for b in blocks):
@@ -74,7 +97,10 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
 
 
 def read_turn(lines: list[str]) -> tuple[str, bool]:
-    """`(final assistant message, whether the turn called AskUserQuestion)` from transcript lines of either format."""
+    """`(final assistant message, whether the turn needs no gate)` from transcript lines of either format.
+
+    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint, whose plain line
+    restates the page's Waits on you list by design."""
     events: list[tuple[str, str, set[str]]] = []
     for raw in lines:
         try:
@@ -86,7 +112,9 @@ def read_turn(lines: list[str]) -> tuple[str, bool]:
             events.append(event)
     last_prompt = max((i for i, event in enumerate(events) if event[0] == "prompt"), default=-1)
     turn = events[last_prompt + 1 :]
-    asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn)
+    prompt = events[last_prompt][1] if last_prompt >= 0 else ""
+    skills = {name[len("skill:") :] for event in turn for name in event[2] if name.startswith("skill:")}
+    asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn) or _is_board_paint(prompt, skills)
     tail: list[str] = []
     for kind, text, _ in reversed(turn):
         if kind != "assistant":
@@ -106,12 +134,12 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     if payload.get("stop_hook_active"):
         return None
     transcript = payload.get("transcript_path")
-    message, asked = "", False
-    if isinstance(transcript, str) and transcript:
-        try:
-            message, asked = read_turn(_transcript_lines(transcript))
-        except OSError:
-            pass
+    if not isinstance(transcript, str) or not transcript:
+        return None
+    try:
+        message, asked = read_turn(_transcript_lines(transcript))
+    except OSError:
+        return None
     given = payload.get("last_assistant_message")
     if isinstance(given, str) and given.strip():
         message = given

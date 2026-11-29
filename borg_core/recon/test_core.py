@@ -569,3 +569,25 @@ def test_owned_items_one_liner_beside_a_card_stays_a_plain_item():
 def test_owned_items_wrapped_one_liner_is_not_a_card():
     text = "## 4. Blockers\nWaits on you:\n- Rotate the\n  demo token\n"
     assert core.checkpoint_owned_items(text) == [{"text": "Rotate the demo token", "owner": "YOU"}]
+
+
+def test_owned_items_plain_sub_bullet_detail_stays_in_the_one_liner():
+    text = "## 4. Blockers\nWaits on you:\n- Merge #551\n  - blocked on the macOS check, rerun first\n"
+    assert core.checkpoint_owned_items(text) == [
+        {"text": "Merge #551 - blocked on the macOS check, rerun first", "owner": "YOU"}
+    ]
+
+
+def test_owned_items_wrapped_card_title_is_joined_before_emphasis_is_stripped():
+    text = (
+        "## 4. Blockers\nWaits on you:\n"
+        "- **Close #97 or restate\n"
+        "  its scope?** https://github.com/o/r/issues/97\n"
+        "  - Context: the issue asks for X.\n"
+        "  - Recommend: close it.\n"
+    )
+    card = core.checkpoint_owned_items(text)[0]
+    assert card["text"] == "Close #97 or restate its scope? https://github.com/o/r/issues/97"
+    assert "*" not in card["decision_card"]
+    assert card["decision_card"].splitlines()[0] == card["text"]
+    assert card["decision_card"].splitlines()[1] == "  - Context: the issue asks for X."

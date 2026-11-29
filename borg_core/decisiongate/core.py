@@ -26,7 +26,7 @@ import re
 
 ASK_TOOL_NAMES = frozenset({"AskUserQuestion", "ask_user_question"})
 
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _QUOTE = re.compile(r"^\s*>")
 _MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?\s*"
 _PHRASE = (
@@ -40,24 +40,32 @@ _PHRASE = (
 )
 _LABEL = re.compile(_MARKUP + _PHRASE + r"(?:\*\*|__|\*|_)?\s*(?P<after>[:—–-].*|\.|\?)?\s*$", re.IGNORECASE)
 _INLINE_LABEL = re.compile(r"[.!?]\s+(?:\*\*|__)?" + _PHRASE + r"(?:\*\*|__)?\s*(?P<after>:.*)$", re.IGNORECASE)
-_NONE = re.compile(r"^[:—–-]\s*(?:\*\*)?\s*(?:none|nothing|n/?a|no\s+\w+|nil|no one)\b", re.IGNORECASE)
+_NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input))"
+_END = r"\s*(?:\*\*|__)?(?:\s*[.!]|\s*\([^)]*\))*\s*$"
+_NONE = re.compile(r"^[:—–-]\s*(?:\*\*)?\s*" + _NOTHING + _END, re.IGNORECASE)
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
 
 
 def _prose_lines(text: str) -> list[str]:
     """The lines of `text` outside fenced code and block quotes."""
     kept: list[str] = []
-    fenced = False
+    opener = ""
     for line in text.splitlines():
-        if _FENCE.match(line):
-            fenced = not fenced
+        found = _FENCE.findall(line)
+        if found and not opener:
+            opener = found[0][0]
             continue
-        if not fenced and not _QUOTE.match(line):
+        if found:
+            run, rest = found[0]
+            if run[0] == opener[0] and len(run) >= len(opener) and not rest.strip():
+                opener = ""
+            continue
+        if not opener and not _QUOTE.match(line):
             kept.append(line)
     return kept
 
 
-_NONE_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?\s*(?:none|nothing|n/?a|nil|no one|no decisions?)\b", re.IGNORECASE)
+_NONE_LINE = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*)?\s*" + _NOTHING + _END, re.IGNORECASE)
 
 
 def _is_label(line: str, following: str) -> bool:

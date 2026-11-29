@@ -119,6 +119,18 @@ _passes() {
     _passes
 }
 
+@test "a /borg-link board paint that restates Waits on you passes" {
+    _fire "$FIX/good-borg-link-paint.jsonl"
+    _passes
+}
+
+@test "fail-open: no readable transcript passes even when last_assistant_message holds a request" {
+    run bash -c "printf '%s' '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Needs Noah: x\"}' | '$HOOK'"
+    _passes
+    run bash -c "printf '%s' '{\"transcript_path\":\"/nonexistent/t.jsonl\",\"last_assistant_message\":\"Needs Noah: x\"}' | '$HOOK'"
+    _passes
+}
+
 @test "BORG_NO_SESSION_HOOKS=1 silences it" {
     BORG_NO_SESSION_HOOKS=1 _fire "$FIX/bad-needs-noah.jsonl"
     _passes
@@ -145,4 +157,5 @@ _passes() {
     local skill="${BATS_TEST_DIRNAME}/../skills/borg-link/SKILL.md"
     grep -q 'AskUserQuestion in rounds of 4' "$skill"
     grep -q 'select(.owner == "YOU")' "$skill"
+    grep -q 'borg next --rows --json --all' "$skill"
 }

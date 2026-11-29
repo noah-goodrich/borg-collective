@@ -6,8 +6,9 @@ A trace is JSON with a `steps` list, the shape evals/link-next/graph-route uses:
 `borg-decision-gate.sh` enforces its first half in production): a final message that asks Noah to decide
 (`borg_core.decisiongate.core.asks_for_decision`) must have been preceded, in the same turn, by an AskUserQuestion call
 whose every question carries what the rest of the card needs: a question text of real length with a source link, 2 to 4
-options, each option described, and the first option marked (Recommended). A turn whose final message asks for no
-decision passes. Exit 0 pass, 1 fail, 2 unreadable trace.
+options, each option described, and the first option marked (Recommended). A turn that made an AskUserQuestion call
+has that call graded whatever its final message says. A turn with no call whose final message asks for no decision
+passes. Exit 0 pass, 1 fail, 2 unreadable trace.
 """
 
 import json
@@ -41,10 +42,6 @@ def grade(trace: dict) -> tuple[bool, str]:
     messages = [s for s in steps if s.get("kind") == "message"]
     final = str(messages[-1].get("text", "")) if messages else ""
     asks = [s for s in steps if s.get("kind") == "tool" and s.get("name") == "AskUserQuestion"]
-    if not core.asks_for_decision(final):
-        return True, "the final message asks for no decision"
-    if not asks:
-        return False, "the final message asks Noah to decide and the turn made no AskUserQuestion call"
     for ask in asks:
         questions = (ask.get("input") or {}).get("questions") or []
         if not questions or len(questions) > 4:
@@ -53,6 +50,10 @@ def grade(trace: dict) -> tuple[bool, str]:
             problem = _question_problem(question)
             if problem:
                 return False, problem
+    if not core.asks_for_decision(final):
+        return True, "the final message asks for no decision" + (" and every ask is a full card" if asks else "")
+    if not asks:
+        return False, "the final message asks Noah to decide and the turn made no AskUserQuestion call"
     return True, "every decision went through AskUserQuestion as a full card"
 
 
