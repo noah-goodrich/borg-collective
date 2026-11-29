@@ -30,7 +30,9 @@
 
 set -euo pipefail
 
-PATH="${HOME}/.config/dotfiles/zsh/bin:${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+# BORG_PLAN_PROMOTE_PATH replaces the directories prepended below (a test-only override, like borg.zsh's BORG_PATH_PREFIX):
+# a test points it at a dir it controls, so which `borg` the hook finds never depends on the machine's Homebrew dirs.
+PATH="${BORG_PLAN_PROMOTE_PATH:-${HOME}/.config/dotfiles/zsh/bin:${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin}${PATH:+:$PATH}"
 export PATH
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
@@ -46,7 +48,9 @@ _debug() {
 # Promote PLAN_TEXT (argument 2) for the repository at argument 1: write the directive docs/plans/directives/<slug>.md,
 # then `borg start <slug>` links PROJECT_PLAN.md to it and excludes the link through the shared info/exclude (#538).
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
-# Sets PLAN_DIRECTIVE to the directive's repository-relative path; returns 1 after a debug line on any failure.
+# Sets PLAN_DIRECTIVE to the directive's repository-relative path once one is on disk. Returns 0 when the directive is
+# written (or already there) and PROJECT_PLAN.md is linked; 1 when no directive was written (a debug line says why);
+# 2 when the directive is on disk but not linked (borg missing from PATH, or `borg start` failed).
 _promote_plan() {
     local root="$1" text="$2" slug rel tmp declared=0
     # The declared `- Plan-slug:` is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and
@@ -111,6 +115,33 @@ _promote_plan() {
     (cd "$root" && borg start "${stem%.md}") >/dev/null 2>&1 \
         || { _debug "borg start ${stem%.md} failed in ${root}"; return 2; }
     return 0
+}
+
+# Print $2 (a tool-call path, absolute or relative to $1) as an absolute path with . and .. collapsed and its existing
+# ancestor directory resolved physically (macOS /var -> /private/var), the way the resolver sees the repository.
+# The path itself may not exist yet (the call is about to write it), so only the deepest existing directory is resolved.
+_abs_path() {
+    local cwd="$1" p="$2" rest seg out="" tail="" dir
+    case "$p" in /*) ;; *) p="${cwd}/${p}" ;; esac
+    rest="$p"
+    while [[ -n "$rest" ]]; do
+        seg="${rest%%/*}"
+        if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+        case "$seg" in
+            ""|.) ;;
+            ..) out="${out%/*}" ;;
+            *) out="${out}/${seg}" ;;
+        esac
+    done
+    dir="${out:-/}"
+    while [[ ! -d "$dir" && "$dir" != / ]]; do
+        tail="/${dir##*/}${tail}"
+        dir="${dir%/*}"
+        [[ -z "$dir" ]] && dir=/
+    done
+    dir=$(cd "$dir" 2>/dev/null && pwd -P) || { printf '%s' "${out:-/}"; return 0; }
+    [[ "$dir" == / ]] && dir=""
+    printf '%s' "${dir}${tail}"
 }
 
 INPUT=$(cat /dev/stdin 2>/dev/null || true)
@@ -245,6 +276,9 @@ case "$TOOL_NAME" in
 esac
 
 [[ -z "$_target_path" ]] && exit 0
+
+# Cortex, and Claude's Edit in some cases, send a path relative to the payload cwd: resolve it before any match below.
+_target_path=$(_abs_path "$CWD" "$_target_path")
 
 # A call that itself writes a directive (/borg-plan's output step) is the creator: promoting here would make this hook
 # create the very file the call is about to Write, so the call would fail and the plan would link the wrong file.

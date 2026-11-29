@@ -710,12 +710,63 @@ _cortex_accepted() {
 
     local input
     input="$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    mkdir -p "${BATS_TEST_TMPDIR}/emptybin"
     HOME="$BORG_TEST_HOME" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" PATH="$jq_dir:/usr/bin:/bin" \
-        run /bin/bash "$HOOK" <<< "$input"
+        BORG_PLAN_PROMOTE_PATH="${BATS_TEST_TMPDIR}/emptybin" run /bin/bash "$HOOK" <<< "$input"
 
     [ "$status" -eq 0 ]
     [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
     [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: BORG_PLAN_PROMOTE_PATH stands in for the prepended dirs, so a borg there is the one used" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    rm "${BORG_TEST_HOME}/.local/bin/borg"
+    mkdir -p "${BATS_TEST_TMPDIR}/fakeprepend"
+    printf '#!/bin/sh\necho "$@" > "%s/borg-called"\n' "$BATS_TEST_TMPDIR" > "${BATS_TEST_TMPDIR}/fakeprepend/borg"
+    chmod +x "${BATS_TEST_TMPDIR}/fakeprepend/borg"
+
+    local input
+    input="$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    HOME="$BORG_TEST_HOME" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" \
+        BORG_PLAN_PROMOTE_PATH="${BATS_TEST_TMPDIR}/fakeprepend" run bash "$HOOK" <<< "$input"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/borg-called")" = "start widgets" ]
+}
+
+# A relative file_path (Cortex, or Claude's Edit in some cases) is relative to the payload cwd.
+@test "plan_promote: a relative or ./ directive path is still the creator (Claude and Cortex shapes)" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+
+    local tool rel
+    for tool in Write Edit write edit; do
+        for rel in docs/plans/directives/2026-11-25-widgets.md ./docs/plans/directives/2026-11-25-widgets.md \
+            src/../docs/plans/directives/2026-11-25-widgets.md; do
+            _run_hook "$(_make_tool_input "$tool" "$SESSION_ID" "$FAKE_REPO" "$rel")"
+            [ "$status" -eq 0 ]
+            [ ! -e "${FAKE_REPO}/docs/plans/directives" ] || { echo "promoted on $tool $rel"; return 1; }
+            [ ! -L "$PLAN_PRIMARY" ] || { echo "linked on $tool $rel"; return 1; }
+        done
+    done
+}
+
+@test "plan_promote: a relative path to an ordinary file inside the repo still promotes" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_tool_input write "$SESSION_ID" "$FAKE_REPO" "src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a relative path that leaves the repo does not promote" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_tool_input write "$SESSION_ID" "$FAKE_REPO" "../outside/file.py")"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$PLAN_PRIMARY" ]
 }
 
 @test "plan_promote: a declared slug ending in .md names x.md, not x.md.md, and links it" {
