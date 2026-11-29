@@ -33,23 +33,58 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     [ "$status" -ne 0 ]
 }
 
-@test "borg-verify: /code-review is a blocking gate with a 3-round ceiling" {
+@test "borg-verify: /code-review is a blocking gate and a bug is never a follow-up" {
     grep -q 'Skill `code-review`' "$VERIFY"
     grep -q 'high <PR-number>' "$VERIFY"
     grep -q 'blocked by review' "$VERIFY"
-    grep -q 'Ceiling: 3 review rounds per PR' "$VERIFY"
     grep -q 'pr-<number>-review' "$VERIFY"
     grep -qi 'never filed as a PR follow-up' "$VERIFY"
 }
 
-@test "borg-verify: CI gate reads buckets at the verified head, never the exit code" {
-    grep -q 'gh pr checks <PR-number> --json name,bucket' "$VERIFY"
-    grep -q 'bucket `pass`' "$VERIFY"
-    grep -qi 'Never use the exit code' "$VERIFY"
+@test "borg-verify: PASS no longer opens the gate before Step 4" {
+    [ -z "$(grep 'Proceed to `gh pr merge`' "$VERIFY")" ]
+    grep -q 'Proceed to Step 4' "$VERIFY"
 }
 
-@test "borg-verify: PASS no longer opens the gate before Step 4" {
-    ! grep -q 'Proceed to `gh pr merge`' "$VERIFY"
+@test "borg-verify: skip rules never skip Step 4 and never treat skill, agent, hook or rule markdown as docs" {
+    grep -q 'Code paths are never docs-only' "$VERIFY"
+    grep -q 'skills/\*/SKILL.md' "$VERIFY"
+    grep -q 'agents/\*.md' "$VERIFY"
+    grep -q 'A skip never skips the merge conditions' "$VERIFY"
+    [ -z "$(grep -i 'skip gate entirely' "$VERIFY")" ]
+    [ -z "$(grep -i 'proceed to merge' "$VERIFY")" ]
+}
+
+@test "borg-verify: CI buckets are read, bounded, and pass/skipping/fail/cancel are all decided" {
+    grep -q 'gh pr checks <PR-number> --json name,bucket' "$VERIFY"
+    grep -qi 'Never use the exit code' "$VERIFY"
+    grep -q '`pass` and `skipping` do not block' "$VERIFY"
+    grep -q '`fail` and `cancel` block' "$VERIFY"
+    grep -q 'at most 30 minutes' "$VERIFY"
+    grep -q 'escalate to the user' "$VERIFY"
+}
+
+@test "borg-verify: the merge is pinned to the verified head" {
+    grep -q 'gh pr view <PR-number> --json headRefOid' "$VERIFY"
+    grep -q -- '--match-head-commit <verified-sha>' "$VERIFY"
+    grep -q 'Compare `gh pr diff <PR-number>`' "$VERIFY"
+    grep -q 'Identical diff: re-check the buckets at the new head' "$VERIFY"
+}
+
+@test "borg-verify: one fix counter covers reviewer FAILs and review bugs" {
+    grep -q 'one counter for the whole gate' "$VERIFY"
+    grep -q 'no separate review ceiling' "$VERIFY"
+    grep -q 'Iterations: <n of 2 fix attempts used>' "$VERIFY"
+    [ -z "$(grep -i 'Ceiling: 3 review rounds' "$VERIFY")" ]
+    [ -z "$(grep 'round n of 3' "$VERIFY")" ]
+    [ -z "$(grep 'Iterations: <n of 2>' "$VERIFY")" ]
+}
+
+@test "borg-verify: a host without /code-review fails closed, not skipped" {
+    grep -q 'the gate fails closed' "$VERIFY"
+    grep -q 'code-review: NOT RUN' "$VERIFY"
+    grep -q 'explicit go' "$VERIFY"
+    [ -z "$(grep 'unavailable on Cortex Code, skipped' "$VERIFY")" ]
 }
 
 @test "borg-resume: status --json runs first, before any CronCreate" {

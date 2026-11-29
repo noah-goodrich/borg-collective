@@ -83,8 +83,8 @@ jobs:
   python:
     # T4 (python-core-and-toolchain directive, Part 1): pinned to the Python version installed on
     # both of Noah's machines (3.14.x), single version deliberately — borg ships to nobody and runs
-    # on two known machines, not a matrix. Runs the exact `make lint`/`make test` targets used
-    # locally so CI and local can never drift the way the 161-assertion bats bug did.
+    # on two known machines, not a matrix. Runs the same `make lint-py`/`make test` targets used
+    # locally, so the commands cannot drift the way the 161-assertion bats bug did (tool versions still can).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,11 +94,9 @@ jobs:
           python-version: '3.14'
       - name: Install dev toolchain
         run: pip install --group dev
-      # `make lint` now runs lint-sh first, so this job needs shellcheck too (the lint job installs it the same way).
-      - name: Install shellcheck
-        run: sudo apt-get install -y shellcheck
-      - name: Lint (shellcheck + ruff + mypy + pylint w/ clean-architecture plugin)
-        run: make lint
+      # `make lint-py`, not `make lint`: shellcheck is the lint job's, so a shellcheck failure never hides these results.
+      - name: Lint (ruff + mypy + pylint w/ clean-architecture plugin)
+        run: make lint-py
       - name: Test + coverage baseline
         run: make test
 
