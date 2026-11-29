@@ -27,7 +27,7 @@ import shutil
 import time
 from datetime import datetime
 
-from borg_core import proc
+from borg_core import plan_resolve, proc
 from borg_core.checkpoint import prepare
 from borg_core.checkpoint import shell as name_shell
 from borg_core.extensions import core as ext_core
@@ -93,12 +93,14 @@ def repository_root(cwd: str, budget: Budget) -> str:
 
 
 def plan_path(root: str) -> str:
-    """The first of PROJECT_PLAN.md and docs/plans/PROJECT_PLAN.md that exists under `root`, else ""."""
-    for candidate in PLAN_CANDIDATES:
-        path = os.path.join(root, candidate)
-        if os.path.isfile(path):
-            return path
-    return ""
+    """The readable plan under `root`, else "": the shared resolver (`plan_resolve.resolve_plan`: the root link or file,
+    or in a linked worktree the branch's own copy of the main checkout's in-flight directive), then the legacy
+    docs/plans/PROJECT_PLAN.md."""
+    resolved = plan_resolve.resolve_plan(root)
+    if resolved is not None and resolved.is_file():
+        return str(resolved)
+    legacy = os.path.join(root, PLAN_CANDIDATES[1])
+    return legacy if os.path.isfile(legacy) else ""
 
 
 def plan_candidate(root: str) -> str:
@@ -309,6 +311,12 @@ def _cwd_problem(here: str) -> str:
     if not os.access(here, os.R_OK | os.X_OK):
         return f"cwd is not readable: {here}"
     return ""
+
+
+def resolved_plan(cwd: str = "") -> str:
+    """The plan path for `cwd`'s repository (`borg checkpoint-prepare --plan-path`), or "" when there is no plan."""
+    here = os.path.abspath(cwd or os.getcwd())
+    return plan_path(repository_root(here, Budget()))
 
 
 def gather(cwd: str = "", session: str = "") -> prepare.Facts:

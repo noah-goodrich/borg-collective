@@ -23,6 +23,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="borg checkpoint-prepare", description=__doc__.splitlines()[0])
     parser.add_argument("--session", default="", help="session id for the checkpoint name (default: the environment)")
     parser.add_argument("--cwd", default="", help="directory to prepare for (default: the current directory)")
+    parser.add_argument(
+        "--plan-path",
+        action="store_true",
+        help="print only the repository's resolved plan path (empty when there is no plan), not the document",
+    )
     return parser.parse_args(argv)
 
 
@@ -44,6 +49,9 @@ def build(argv: list[str] | None = None) -> str:
         args = _parse_quietly(argv)
         if isinstance(args, str):
             return prepare.skeleton(f"bad arguments: {args}")
+        if args.plan_path:
+            plan = prepare_shell.resolved_plan(args.cwd)
+            return plan + "\n" if plan else ""
         return prepare.render(prepare_shell.gather(args.cwd, args.session))
     # JUSTIFICATION: the exit-0-always contract; a crash here must reach the skill as a field, not an exit code.
     except Exception as exc:  # pylint: disable=broad-exception-caught

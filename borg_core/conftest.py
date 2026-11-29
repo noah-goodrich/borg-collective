@@ -7,8 +7,43 @@ Autouse git identity, applied to every test in this tree (present and future) th
 from __future__ import annotations
 
 import os
+import subprocess
+from pathlib import Path
 
 import pytest
+
+PLAN_DIRECTIVE = "docs/plans/directives/2026-11-01-thing.md"
+
+
+def git(cwd: Path, *args: str) -> None:
+    """Run `git -C cwd <args>`, raising on failure. For building fixture repositories."""
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True)
+
+
+@pytest.fixture(name="plan_repo")
+def _plan_repo(tmp_path: Path) -> Path:
+    """A main checkout whose first commit lacks the directive, whose second commit adds it (with a `- Plan-slug:`
+    line), and whose PROJECT_PLAN.md is the untracked link `borg start` makes. Branch off `main~1` for a worktree
+    whose branch has no copy of the directive, off `main` for one that has it."""
+    main = tmp_path / "main"
+    main.mkdir()
+    git(main, "init", "-q", "-b", "main")
+    (main / "README.md").write_text("hello\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "first")
+    (main / PLAN_DIRECTIVE).parent.mkdir(parents=True)
+    (main / PLAN_DIRECTIVE).write_text("# plan\n\n- Plan-slug: `2026-11-01-thing`\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "directive")
+    (main / "PROJECT_PLAN.md").symlink_to(PLAN_DIRECTIVE)
+    return main
+
+
+def add_worktree(repo: Path, name: str, ref: str) -> Path:
+    """A linked worktree of `repo` named `name`, on a new branch started at `ref`."""
+    path = repo.parent / name
+    git(repo, "worktree", "add", "-q", "-b", name, str(path), ref)
+    return path
 
 
 @pytest.fixture(autouse=True)

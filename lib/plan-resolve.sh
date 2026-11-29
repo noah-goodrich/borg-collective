@@ -1,0 +1,91 @@
+#!/usr/bin/env sh
+# shellcheck shell=bash  # lint as bash: bash (hooks, tests) and zsh (borg.zsh) both source this file
+# lib/plan-resolve.sh — the ONE shared plan resolver for shell readers (the Python twin is borg_core/plan_resolve.py).
+#
+# PROJECT_PLAN.md is an untracked link to the in-flight directive (#538), so a worktree made by anything but
+# `borg start` or `drone` (a nanoprobe, a verify run, a plain `git worktree add`) has no link of its own. This
+# resolves the plan the way the old tracked file behaved: every worktree had it.
+#
+#   _borg_plan_resolve <root>     print the plan file's path and return 0, or print nothing and return 1
+#   _borg_plan_inflight <root>    print the physical path of the directive the plan IS (nothing for a plain file)
+#   _borg_phys_path <path>        a path with its directory resolved physically (cd -P)
+#
+# Resolution order:
+#   (a) <root>/PROJECT_PLAN.md when it exists or is a link. A dangling link is returned as is, so the caller's
+#       own dangling-link handling (`-e` on the result, or naming the target) is unchanged.
+#   (b) In a LINKED worktree (git dir differs from git common dir): the main worktree's PROJECT_PLAN.md link target,
+#       when it is a relative path under docs/plans/ and the same path exists in THIS worktree. Directives are
+#       tracked, so the branch has its own copy, as the old tracked file did.
+#   (c) Otherwise no plan.
+# In every case a link into docs/plans/assimilated/ is a finished plan, which is no plan.
+#
+# Written for bash 3.2 and zsh alike: no arrays, no [[ ]], and no variable named `path` (zsh ties it to $PATH).
+
+# A path with its directory resolved physically, so an absolute link, ./docs/..., and /var vs /private/var spellings of
+# the same file compare equal. A missing directory leaves the path as given.
+_borg_phys_path() {
+    local p="$1" d
+    if d=$(cd -P "${p%/*}" 2>/dev/null && pwd -P) && [ -n "$d" ]; then
+        printf '%s/%s' "$d" "${p##*/}"
+    else
+        printf '%s' "$p"
+    fi
+}
+
+# True (0) when `$1` is a link target that names a finished plan.
+_borg_plan_is_finished() {
+    case "$1" in
+        *docs/plans/assimilated/*) return 0 ;;
+    esac
+    return 1
+}
+
+# The main worktree's PROJECT_PLAN.md target when `$1` is a linked worktree, or nothing.
+_borg_plan_main_target() {
+    local root="$1" gdir common main
+    gdir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || return 0
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 0
+    case "$gdir" in /*) ;; *) gdir="$root/$gdir" ;; esac
+    case "$common" in /*) ;; *) common="$root/$common" ;; esac
+    [ "$(_borg_phys_path "$gdir/x")" = "$(_borg_phys_path "$common/x")" ] && return 0
+    main=$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+    [ -n "$main" ] && [ -L "$main/PROJECT_PLAN.md" ] || return 0
+    readlink "$main/PROJECT_PLAN.md" 2>/dev/null || true
+}
+
+_borg_plan_resolve() {
+    local root="${1%/}" plan target
+    [ -n "$root" ] || return 1
+    plan="$root/PROJECT_PLAN.md"
+    if [ -L "$plan" ] || [ -e "$plan" ]; then
+        if [ -L "$plan" ] && [ -e "$plan" ]; then
+            target=$(readlink "$plan" 2>/dev/null || true)
+            _borg_plan_is_finished "$target" && return 1
+        fi
+        printf '%s\n' "$plan"
+        return 0
+    fi
+    target=$(_borg_plan_main_target "$root")
+    target="${target#./}"
+    case "$target" in
+        "" | /* | *..* ) return 1 ;;
+        docs/plans/*) ;;
+        *) return 1 ;;
+    esac
+    _borg_plan_is_finished "$target" && return 1
+    [ -f "$root/$target" ] || return 1
+    printf '%s\n' "$root/$target"
+}
+
+_borg_plan_inflight() {
+    local root="${1%/}" plan target
+    plan=$(_borg_plan_resolve "$root") || return 0
+    if [ -L "$plan" ]; then
+        target=$(readlink "$plan" 2>/dev/null || true)
+        [ -n "$target" ] || return 0
+        case "$target" in /*) ;; *) target="$root/$target" ;; esac
+        _borg_phys_path "$target"
+    elif [ "$plan" != "$root/PROJECT_PLAN.md" ]; then
+        _borg_phys_path "$plan"
+    fi
+}
