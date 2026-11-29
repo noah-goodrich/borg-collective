@@ -179,7 +179,7 @@ if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
 elif ! command -v claude >/dev/null 2>&1; then
     model_off="claude unavailable"
-elif ! probe="$(claude -p 'reply with the single word READY and nothing else' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
+elif ! probe="$(BORG_DECISION_GATE=0 claude -p 'reply with the single word READY and nothing else' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
      || ! printf '%s' "$probe" | grep -q 'READY'; then
     echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
     model_off="claude unavailable"
@@ -263,7 +263,7 @@ _run_skill() {
     # startup (so a non-interactive shebang run has one), which put the REAL `gh` ahead of the sandbox's
     # stub whenever a skill ran `borg checkpoint-prepare`: the prepare step then asked real GitHub about a
     # temp-dir repository and reported "no pull request for this branch". Measured 2026-10-30.
-    ( cd "$dir" && PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
+    ( cd "$dir" && PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" BORG_DECISION_GATE=0 \
         claude -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" --permission-mode acceptEdits \
             --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
             ${EVAL_PLUGIN_DIR:+--plugin-dir "$EVAL_PLUGIN_DIR"} \

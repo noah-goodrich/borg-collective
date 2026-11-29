@@ -260,7 +260,7 @@ _env_args() {
     printf '%s\n' "HOME=$sb/home" "XDG_STATE_HOME=$sb/state/xdg" "XDG_CONFIG_HOME=$sb/home/.config" \
         "XDG_DATA_HOME=$sb/home/.local/share" "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_NOSYSTEM=1" \
         "GIT_AUTHOR_NAME=eval" "GIT_AUTHOR_EMAIL=eval@localhost" "GIT_COMMITTER_NAME=eval" \
-        "GIT_COMMITTER_EMAIL=eval@localhost" "BORG_IN_CONTAINER=0"
+        "GIT_COMMITTER_EMAIL=eval@localhost" "BORG_IN_CONTAINER=0" "BORG_DECISION_GATE=0"
     case "$c" in
         BG*) printf '%s\n' "EVAL_ALLOW_WRITE=$sb/repo/.claude/settings.local.json" ;;
         # BORG_NO_SESSION_HOOKS=1: the plugin's SessionStart hook runs `borg link repo --json`, which the stub logged ahead

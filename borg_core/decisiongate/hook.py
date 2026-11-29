@@ -151,7 +151,7 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
 
 def main() -> None:
     """Read the Stop payload from stdin and print the block decision, if any. Exit 0 whatever happens."""
-    if os.environ.get("BORG_NO_SESSION_HOOKS") == "1":
+    if os.environ.get("BORG_NO_SESSION_HOOKS") == "1" or os.environ.get("BORG_DECISION_GATE") == "0":
         return
     try:
         with open(0, encoding="utf-8", errors="replace", closefd=False) as handle:

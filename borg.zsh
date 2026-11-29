@@ -1794,7 +1794,7 @@ EOF
         # completion. The credentials were never missing — borg disabled its own access to them, then
         # reported the machine as having none. Do not re-add it to make this call cheaper; there is no
         # narrower flag, `--bare` bundles hooks and keychain together.
-        briefing=$(_borg_timeout 20 claude -p "$briefing_prompt" \
+        briefing=$(BORG_DECISION_GATE=0 _borg_timeout 20 claude -p "$briefing_prompt" \
             --model claude-haiku-4-5-20251001 --no-session-persistence 2>"$claude_stderr_file") \
             || claude_rc=$?
         local claude_stderr=""
@@ -3577,7 +3577,7 @@ cmd_doctor() {
     # NO `--bare`, for the reason given at the briefing invocation: it skips keychain reads, which on
     # macOS is the only place the credential lives. With it, this check reported WARN "not logged in"
     # on a machine whose credentials work — a health check certifying its own misconfiguration.
-    narrative_out=$(_borg_timeout 10 claude -p "say ok" --model claude-haiku-4-5-20251001 \
+    narrative_out=$(BORG_DECISION_GATE=0 _borg_timeout 10 claude -p "say ok" --model claude-haiku-4-5-20251001 \
         --no-session-persistence 2>&1) || narrative_rc=$?
     if [[ $narrative_rc -eq 124 ]]; then
         narrative_status="WARN"; narrative_color="$YELLOW"

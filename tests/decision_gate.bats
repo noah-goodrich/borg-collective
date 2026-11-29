@@ -35,6 +35,13 @@ _passes() {
     _blocks
 }
 
+@test "BORG_DECISION_GATE=0 passes a turn that would otherwise block, and only that value opts out" {
+    BORG_DECISION_GATE=0 _fire "$FIX/bad-needs-noah.jsonl"
+    _passes
+    BORG_DECISION_GATE=1 _fire "$FIX/bad-needs-noah.jsonl"
+    _blocks
+}
+
 @test "an inline Waits on you after a sentence is blocked" {
     _fire "$FIX/bad-waits-on-you-inline.jsonl"
     _blocks

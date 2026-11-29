@@ -15,6 +15,8 @@ PATH="${PATH:+$PATH:}${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/us
 export PATH
 
 [ "${BORG_NO_SESSION_HOOKS:-}" = "1" ] && exit 0
+# BORG_DECISION_GATE=0: opt out. A `claude -p` run cannot ask AskUserQuestion, and a block would replace its final output.
+[ "${BORG_DECISION_GATE:-}" = "0" ] && exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
 # borg_core: script-relative (checkout, symlinked install), then $BORG_ROOT, then the source tree `borg` runs from.
