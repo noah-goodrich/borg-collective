@@ -85,7 +85,8 @@ def _is_board_paint(prompt: str, skills: set[str]) -> bool:
 
 
 def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
-    """`(kind, text, tool names)` of one transcript entry, kind `prompt` | `result` | `assistant`; None to skip."""
+    """`(kind, text, tool names)` of one transcript entry, kind `prompt` | `result` | `injected` | `assistant`;
+    None to skip."""
     nested = entry.get("message")
     message: dict[str, Any] = nested if isinstance(nested, dict) else entry
     role = message.get("role") or entry.get("type")
@@ -102,8 +103,9 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
         text = precompact.user_prompt_text(entry, commands=True)
     else:
         text = precompact.user_prompt_text_cortex(entry, commands=True)
-    if text and (text.startswith(_FEEDBACK_PREFIX) or core.reason() in text):
-        return None  # our own block fed back as a user entry: the retry is the same turn, not a new prompt
+    feedback = bool(text) and (text.startswith(_FEEDBACK_PREFIX) or core.reason() in text)
+    if feedback or (not text and "message" in entry and precompact.is_injected(entry) and not entry.get("isSidechain")):
+        return "injected", "", set()  # not a prompt (our block fed back, a notification) but it ends the text run
     if not text and "message" in entry and _is_image_prompt(entry, blocks):
         return "prompt", "", set()
     return ("prompt", text, set()) if text else None
@@ -144,8 +146,9 @@ def _scan(lines: list[str]) -> tuple[str, bool, str]:
 
 
 def _turn_key(entry: dict[str, Any], text: str) -> str:
-    """A stable name for the prompt that opens a turn: its uuid (else timestamp) plus a hash of its text."""
-    stamp = entry.get("uuid") or entry.get("timestamp") or ""
+    """A stable name for the prompt that opens a turn: its uuid (Cortex: `id`, else a timestamp) plus a hash of its
+    text."""
+    stamp = entry.get("uuid") or entry.get("id") or entry.get("timestamp") or entry.get("user_sent_time") or ""
     return f"{stamp}:{hashlib.sha1(text.encode('utf-8', errors='replace')).hexdigest()[:12]}"
 
 

@@ -97,3 +97,45 @@ def test_our_own_block_fed_back_is_not_a_new_prompt(tmp_path):
         _assistant(_text(DECISION)),
     ]
     assert hook.verdict(_payload(tmp_path, entries)) is None
+
+
+def _cortex_user(text, entry_id):
+    return {"id": entry_id, "role": "user", "content": [{"type": "text", "text": text, "is_user_prompt": True}]}
+
+
+def _cortex_assistant(text, entry_id):
+    return {"id": entry_id, "role": "assistant", "content": [{"type": "text", "text": text}]}
+
+
+def test_cortex_repeated_prompt_text_is_a_new_turn_by_entry_id(tmp_path):
+    first = [_cortex_user("continue", "u1"), _cortex_assistant(DECISION, "a1")]
+    assert hook.verdict(_payload(tmp_path, first)) is not None
+    second = first + [_cortex_user("continue", "u2"), _cortex_assistant(DECISION, "a2")]
+    assert hook.verdict(_payload(tmp_path, second)) is not None
+    assert hook.verdict(_payload(tmp_path, second)) is None
+
+
+NOTE = _user("<task-notification>done</task-notification>", origin={"kind": "task-notification"}, uuid="u2")
+
+
+def _decision_then_note(*after):
+    return [
+        _user("what is open?", origin={"kind": "human"}, uuid="u1"),
+        _assistant(_text("Waits on you: merge #97 or close it?")),
+        NOTE,
+        *after,
+    ]
+
+
+def test_a_notification_ends_the_run_so_a_later_plain_message_passes(tmp_path):
+    entries = _decision_then_note(_assistant(_text("Agent finished; all green.")))
+    assert hook.verdict(_payload(tmp_path, entries)) is None
+
+
+def test_a_decision_list_after_the_notification_still_blocks(tmp_path):
+    entries = _decision_then_note(_assistant(_text(DECISION)))
+    assert hook.verdict(_payload(tmp_path, entries)) == {"decision": "block", "reason": core.reason()}
+
+
+def test_an_ask_before_the_notification_still_counts_for_the_turn(tmp_path):
+    assert hook.verdict(_payload(tmp_path, _asked_then(NOTE))) is None
