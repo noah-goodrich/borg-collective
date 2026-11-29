@@ -290,7 +290,8 @@ fi
 if [[ -n "$CWD" && -L "$CWD/PROJECT_PLAN.md" && ! -e "$CWD/PROJECT_PLAN.md" ]]; then
     _dangling_target=$(readlink "$CWD/PROJECT_PLAN.md" 2>/dev/null || true)
     CONTEXT_PARTS+=("PROJECT_PLAN.md IS A DANGLING LINK to ${_dangling_target}: the directive it points at is gone, "\
-"so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <date>-<slug> for the directive you are working "\
+"so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <date>-<slug> "\
+"for the directive you are working "\
 "on, or /borg-plan for a new one.")
 elif [[ -n "$CWD" && ! -f "$CWD/PROJECT_PLAN.md" ]]; then
     CONTEXT_PARTS+=("WORKFLOW REQUIREMENT — NO PROJECT_PLAN.md FOUND
@@ -314,9 +315,9 @@ fi
 _tracked_plan="PROJECT_PLAN.md"
 if [[ -n "$CWD" && ( -e "$CWD/$_tracked_plan" || -L "$CWD/$_tracked_plan" ) ]] \
     && git -C "$CWD" ls-files --error-unmatch "$_tracked_plan" >/dev/null 2>&1; then
-    CONTEXT_PARTS+=("PROJECT_PLAN.md IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps it as an untracked link to the "\
-"in-flight directive in docs/plans/directives/; this one has not been migrated yet. It is still your plan, so keep "\
-"using it. Migration step when convenient: git rm --cached ${_tracked_plan}, move its content to "\
+    CONTEXT_PARTS+=("PROJECT_PLAN.md IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps it as an untracked link to "\
+"the in-flight directive in docs/plans/directives/; this one has not been migrated yet. It is still your plan, "\
+"so keep using it. Migration step when convenient: git rm --cached ${_tracked_plan}, move its content to "\
 "docs/plans/directives/<date>-<slug>.md (or archive it under docs/plans/assimilated/ if it shipped), then borg start "\
 "<date>-<slug> to link the plan you are working on.")
 fi

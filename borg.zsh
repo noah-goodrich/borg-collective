@@ -2932,7 +2932,8 @@ cmd_start() {
         info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
         lnflags="-sfn"
     elif [[ -L "$plan" && "$(readlink "$plan")" == docs/plans/assimilated/* ]]; then
-        # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion may replace it.
+        # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion may
+        # replace it.
         info "replacing finished plan link -> $(readlink "$plan")"
         lnflags="-sfn"
     elif [[ -e "$plan" ]]; then

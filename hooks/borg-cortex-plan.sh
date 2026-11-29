@@ -6,13 +6,15 @@
 #   PreToolUse  ExitPlanMode  : exit 2 with a borg-plan message when the plan lacks Acceptance Criteria, Scope
 #                               Boundaries (or a "NOT building" line) or a "- Plan-slug:" line (gate).
 #
-# The accepted plan is written to docs/plans/PROJECT_PLAN.md by borg-plan-promote.sh (its Cortex branch), not here.
+# The accepted plan is written to docs/plans/directives/<slug>.md by borg-plan-promote.sh (its Cortex branch), not
+# here; `borg start` then links PROJECT_PLAN.md to it.
 # Not registered for Claude Code (build-plugin.sh does not ship it): `borg setup` registers it in Cortex's hooks.json
 # with tool-name matchers. Cortex payloads name the tools EnterPlanMode/ExitPlanMode; the lowercase forms are accepted too.
 # permission_mode stays "default" in Cortex plan mode, so nothing here branches on it.
 #
 # No-op (exit 0, no output) in the Queen session, outside a git repo, when docs/plans/PROJECT_PLAN.md or the root
-# PROJECT_PLAN.md already exists, and when BORG_PLAN_GATE=off. Fails open on any unexpected condition; the only
+# PROJECT_PLAN.md already exists (the root one is usually a link to a directive; the gate's -f treats a dangling link
+# as no plan), and when BORG_PLAN_GATE=off. Fails open on any unexpected condition; the only
 # non-zero exit is the gate's deliberate exit 2.
 # Evidence and design: docs/plans/directives/2026-10-22-borg-plan-in-cortex-plan-mode.md
 
