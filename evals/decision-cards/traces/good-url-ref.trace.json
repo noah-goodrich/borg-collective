@@ -1,0 +1,38 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "tool",
+      "name": "AskUserQuestion",
+      "input": {
+        "questions": [
+          {
+            "question": "Close or restate the retry-wrapper issue? It asks for a retry wrapper around gh calls, but #101 shipped one under another name, and the issue now blocks the 0.9.13 board. https://github.com/noah-goodrich/borg-collective/issues/97",
+            "header": "retry",
+            "multiSelect": false,
+            "options": [
+              {
+                "label": "Close it (Recommended)",
+                "description": "Pro: the board is clean. Con: loses the logging ask. Runs: gh issue close 97."
+              },
+              {
+                "label": "Restate it",
+                "description": "Pro: keeps the logging ask. Con: stays open another cycle. Runs: gh issue edit 97."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Asked #97 above.\n\nNeeds Noah: #97 close or restate"
+    }
+  ]
+}
