@@ -62,7 +62,16 @@ check() {
         echo "release-gate: no plugin content changed. OK."
         return 0
     fi
-    if ! git -C "$ROOT" rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+    local tags
+    if ! tags="$(git -C "$ROOT" tag -l 'v*')"; then
+        echo "release-gate FAILED: could not list tags (git tag failed); refusing to pass unchecked." >&2
+        return 1
+    fi
+    if [[ -z "$tags" ]]; then
+        echo "release-gate FAILED: no v* tags in this clone; fetch tags (fetch-depth: 0 with fetch-tags)." >&2
+        return 1
+    fi
+    if ! printf '%s\n' "$tags" | grep -qxF "v$version"; then
         echo "release-gate: v$version is not tagged yet; plugin content may change. OK."
         return 0
     fi

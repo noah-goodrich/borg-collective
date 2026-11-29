@@ -37,10 +37,10 @@ commit_file() { # <path> <content>
 @test "paths: every hook and lib file build-plugin.sh names is listed, and the trees" {
     run "$GATE" paths
     [ "$status" -eq 0 ]
-    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]]
-    [[ "$output" == *"lib/borg-hooks.sh"* ]]
-    [[ "$output" == *"lib/reaper.sh"* ]]
-    [[ "$output" == *"skills/"* ]]
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]] || false
+    [[ "$output" == *"lib/borg-hooks.sh"* ]] || false
+    [[ "$output" == *"lib/reaper.sh"* ]] || false
+    [[ "$output" == *"skills/"* ]] || false
     [[ "$output" == *"agents/"* ]]
 }
 
@@ -64,12 +64,12 @@ commit_file() { # <path> <content>
     listed="$output"
     n=0
     for f in "$out"/hooks/*.sh; do
-        [[ "$listed" == *"hooks/${f##*/}"* ]]
+        [[ "$listed" == *"hooks/${f##*/}"* ]] || false
         n=$((n + 1))
     done
     [ "$n" -gt 10 ]
     for lib in borg-hooks.sh reaper.sh; do
-        [[ "$listed" == *"lib/$lib"* ]]
+        [[ "$listed" == *"lib/$lib"* ]] || false
     done
 }
 
@@ -77,9 +77,9 @@ commit_file() { # <path> <content>
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"hooks/bash-guard.sh"* ]]
-    [[ "$output" == *"Bump VERSION"* ]]
-    [[ "$output" == *"'unreleased'"* ]]
+    [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
+    [[ "$output" == *"Bump VERSION"* ]] || false
+    [[ "$output" == *"'unreleased'"* ]] || false
     [[ "$output" == *"Main after 0.9.14 (unreleased)"* ]]
 }
 
@@ -125,7 +125,7 @@ commit_file() { # <path> <content>
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"release-gate FAILED"* ]]
+    [[ "$output" == *"release-gate FAILED"* ]] || false
     [[ "$output" == *"v0.9.14 is already released"* ]]
 }
 
@@ -148,12 +148,21 @@ commit_file() { # <path> <content>
     [[ "$output" == *"v0.9.15-rc1 is already released"* ]]
 }
 
+@test "a clone with no tags at all fails closed, naming the step" {
+    git -C "$R" tag -d v0.9.14
+    commit_file hooks/bash-guard.sh b
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"release-gate FAILED: no v* tags in this clone"* ]] || false
+    [[ "$output" == *"fetch tags"* ]]
+}
+
 @test "an empty VERSION fails closed, naming the step" {
     commit_file hooks/bash-guard.sh b
     commit_file VERSION ""
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"release-gate FAILED: VERSION"* ]]
+    [[ "$output" == *"release-gate FAILED: VERSION"* ]] || false
     [[ "$output" == *"is empty"* ]]
 }
 
@@ -162,7 +171,7 @@ commit_file() { # <path> <content>
     commit_file skills/x/SKILL.md b
     run "$GATE" check main pr ""
     [ "$status" -eq 1 ]
-    [[ "$output" == *"derive plugin paths"* ]]
+    [[ "$output" == *"derive plugin paths"* ]] || false
     run "$GATE" paths
     [ "$status" -ne 0 ]
 }
@@ -183,8 +192,8 @@ commit_file() { # <path> <content>
     } > "$R/scripts/build-plugin.sh"
     run "$GATE" paths
     [ "$status" -eq 0 ]
-    [[ "$output" == *"hooks/bash-guard.sh"* ]]
-    [[ "$output" != *"old.sh"* ]]
+    [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
+    [[ "$output" != *"old.sh"* ]] || false
     [[ "$output" != *"gone.sh"* ]]
 }
 
