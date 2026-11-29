@@ -2928,19 +2928,23 @@ cmd_start() {
     # edits the directive, and the directive is what gets tracked, merged and later archived.
     local plan="$root/PROJECT_PLAN.md"
     local lnflags=""
-    if [[ -L "$plan" && "$(readlink "$plan")" == "$rel" && -e "$plan" ]]; then
-        :
-    elif [[ -L "$plan" && ! -e "$plan" ]]; then
+    # What the link means is the resolver's call (lib/plan-resolve.sh), so this agrees with every reader: an absolute
+    # or ./ spelling of the same directive is already linked, and any spelling of a link into assimilated/ is finished.
+    if [[ -L "$plan" && ! -e "$plan" ]]; then
         # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
         info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
         lnflags="-sfn"
-    elif [[ -L "$plan" && "$(readlink "$plan")" == docs/plans/assimilated/* ]]; then
-        # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion may
-        # replace it.
-        info "replacing finished plan link -> $(readlink "$plan")"
-        lnflags="-sfn"
-    elif [[ -e "$plan" ]]; then
-        die "already in-flight: $plan — assimilate or sever first"
+    elif [[ -L "$plan" || -e "$plan" ]]; then
+        if ! _borg_plan_resolve "$root" >/dev/null; then
+            # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion
+            # may replace it.
+            info "replacing finished plan link -> $(readlink "$plan")"
+            lnflags="-sfn"
+        elif [[ -L "$plan" && "$(_borg_plan_inflight "$root")" == "$(_borg_phys_path "$root/$rel")" ]]; then
+            :
+        else
+            die "already in-flight: $plan — assimilate or sever first"
+        fi
     else
         lnflags="-s"
     fi

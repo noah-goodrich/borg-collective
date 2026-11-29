@@ -10,7 +10,7 @@ immediately below the H1 heading.
 annotation; never compute it.** The helper Step 0.75 uses is the one to use here:
 
 ```
-source lib/promote-next.sh && _borg_plan_declared_slug PROJECT_PLAN.md
+source lib/promote-next.sh && _borg_plan_declared_slug "$(borg checkpoint-prepare --plan-path --cwd .)"
 ```
 
 If the annotation is missing, the plan predates it — add it and confirm the value with the developer

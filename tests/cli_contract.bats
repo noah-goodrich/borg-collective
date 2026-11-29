@@ -1983,6 +1983,76 @@ EOF
     [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
 }
 
+# `borg start` asks the resolver (lib/plan-resolve.sh) what an existing link means, so it agrees with every reader
+# whatever the spelling: absolute and ./ links into assimilated/ are finished, and ./ or absolute links to the same
+# directive are already linked.
+_start_repo_with_link() {
+    local name="$1" link_target="$2"
+    local repo="${BATS_TEST_TMPDIR}/${name}"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    printf '# Other\n' > "$repo/docs/plans/directives/other.md"
+    ln -s "${link_target//@REPO@/$repo}" "$repo/PROJECT_PLAN.md"
+    printf '%s' "$repo"
+}
+
+@test "contract: start replaces an ABSOLUTE link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_done "@REPO@/docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start replaces a ./ link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_done "./docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when a ./ link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_same "./docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "./docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when an absolute link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_same "@REPO@/docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/next.md" ]
+}
+
+@test "contract: start still refuses an absolute link to a different in-flight directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_other "@REPO@/docs/plans/directives/other.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/other.md" ]
+}
+
 @test "contract: _borg_read_directives leaves the in-flight directive out of the pending list (#538)" {
     local repo="${BATS_TEST_TMPDIR}/read_dirs_repo"
     mkdir -p "$repo/docs/plans/directives"

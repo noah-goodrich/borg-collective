@@ -7,6 +7,7 @@
 # after archival instead of before it. Provides:
 #   _borg_promote_next_candidates <directives_dir> [root]
 #   _borg_promote_next_pointer <shipped_plan_file>
+#   _borg_plan_unlink_shipped <root> <slug>                -- the final Step 4b removal, main checkout included
 #   _borg_promote_next_decide <directives_dir> [shipped_plan_file] [root]
 #   _borg_plan_declared_slug <plan_file>                   -- Step 0.75
 #   _borg_child_directives <directives_dir> <slug>         -- Step 0.75
@@ -56,6 +57,37 @@ _borg_promote_next_pointer() {
     local file="$1"
     [ -f "$file" ] || return 0
     grep -m1 '^\*Next: ' "$file" | sed -E 's/^\*Next: ([A-Za-z0-9._-]+)\*.*/\1/'
+}
+
+# Remove the PROJECT_PLAN.md link of a shipped plan: the one in <root>, and the one in the MAIN checkout when <root> is
+# a linked worktree (found through the git common dir). Assimilate runs in whichever checkout the PR branch is in, and a
+# drone worktree's link and the main checkout's link are separate files, so removing only the local one leaves the main
+# checkout's link dangling once it pulls the merge. A link is removed ONLY when it names the shipped slug under
+# docs/plans/directives/ or docs/plans/assimilated/, so the next plan's link (Step 4c's `borg start`) is never touched.
+# Args: <root> <slug>   Prints one `removed <link>` line per link removed. Returns 2 on a missing argument.
+_borg_plan_unlink_shipped() {
+    local root="${1%/}" slug="${2:-}" common main="" root_phys d link target
+    [ -n "$root" ] && [ -n "$slug" ] || return 2
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || common=""
+    if [ -n "$common" ]; then
+        case "$common" in /*) ;; *) common="$root/$common" ;; esac
+        main=$(cd -P "$common/.." 2>/dev/null && pwd -P) || main=""
+    fi
+    root_phys=$(cd -P "$root" 2>/dev/null && pwd -P) || root_phys="$root"
+    [ "$main" = "$root_phys" ] && main=""
+    for d in "$root" "$main"; do
+        [ -n "$d" ] || continue
+        link="$d/PROJECT_PLAN.md"
+        [ -L "$link" ] || continue
+        target=$(readlink "$link" 2>/dev/null || true)
+        case "$target" in
+            docs/plans/directives/"$slug".md | */docs/plans/directives/"$slug".md | \
+                docs/plans/assimilated/"$slug".md | */docs/plans/assimilated/"$slug".md)
+                rm -f "$link" && printf 'removed %s\n' "$link"
+                ;;
+        esac
+    done
+    return 0
 }
 
 # Decide the Step 4c outcome.

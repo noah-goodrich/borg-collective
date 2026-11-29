@@ -637,3 +637,50 @@ _names_foreign_skill() {
     grep -q 'NEVER Glob or Grep to discover extensions' "$f"
     ! grep -q 'Read each extension file that exists' "$f"
 }
+
+# ── #551: every skill and agent finds the plan through the resolver, never by opening the root path ──────────────
+# PROJECT_PLAN.md is an untracked link, and a worktree made by anything but `borg start` or `drone` has none of its own,
+# so a skill that opens <root>/PROJECT_PLAN.md reads nothing there. `borg checkpoint-prepare --plan-path` is the door.
+
+PLAN_DIRECT_READ_RE='Read `PROJECT_PLAN\.md|PROJECT_PLAN\.md (exists|if present|if it exists)|[Ww]hen `?PROJECT_PLAN\.md`? exists'
+PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLAN|exists in the repository root"
+
+@test "plan readers: no skill or agent opens the root PROJECT_PLAN.md directly" {
+    local hits
+    hits=$(grep -rnE "$PLAN_DIRECT_READ_RE" "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a direct root read is back:"; echo "$hits"; false; }
+}
+
+@test "plan readers: every skill that reads the plan names borg checkpoint-prepare --plan-path" {
+    local f
+    for f in skills/adhd-guardrails/SKILL.md skills/borg-review/SKILL.md skills/borg-collective-review/SKILL.md \
+        skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md skills/borg-verify/SKILL.md \
+        skills/borg-link-up/references/fallback.md skills/borg-link/references/recon.md agents/borg-nanoprobe.md; do
+        grep -q 'checkpoint-prepare --plan-path' "${REPO_ROOT}/${f}" || { echo "${f} does not use --plan-path"; false; }
+    done
+}
+
+@test "plan readers: the direct-read pin catches a planted root read" {
+    local line
+    for line in 'When PROJECT_PLAN.md exists in the repository root, compare.' 'Read `PROJECT_PLAN.md` if it exists' \
+        'slug=$(_borg_plan_declared_slug PROJECT_PLAN.md)'; do
+        printf '%s\n' "$line" > "${BATS_TEST_TMPDIR}/planted.md"
+        run grep -nE "$PLAN_DIRECT_READ_RE" "${BATS_TEST_TMPDIR}/planted.md"
+        [ "$status" -eq 0 ] || { echo "not caught: ${line}"; false; }
+    done
+}
+
+@test "step4c: the documented decide command passes the shipped plan as the second argument" {
+    local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md" n bare
+    grep -q '_borg_promote_next_decide docs/plans/directives PROJECT_PLAN.md' "$skill"
+    bare=$(grep -n '_borg_promote_next_decide docs/plans/directives\([^ ]\| *$\|`\)' "$skill" || true)
+    [ -z "$bare" ] || { echo "a decide call without the shipped plan: $bare"; false; }
+    n=$(grep -c '_borg_promote_next_decide docs/plans/directives' "$skill")
+    [ "$n" -ge 1 ]
+}
+
+@test "step4b: the final step removes the main checkout's link through the helper" {
+    local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+    grep -q '_borg_plan_unlink_shipped' "$skill"
+    grep -q 'main checkout' "$skill"
+}

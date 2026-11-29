@@ -30,9 +30,12 @@
 
 set -euo pipefail
 
-# BORG_PLAN_PROMOTE_PATH replaces the directories prepended below (a test-only override, like borg.zsh's BORG_PATH_PREFIX):
-# a test points it at a dir it controls, so which `borg` the hook finds never depends on the machine's Homebrew dirs.
-PATH="${BORG_PLAN_PROMOTE_PATH:-${HOME}/.config/dotfiles/zsh/bin:${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin}${PATH:+:$PATH}"
+# BORG_PLAN_PROMOTE_PATH replaces the directories prepended below (a test-only override, like borg.zsh's
+# BORG_PATH_PREFIX): a test points it at a dir it controls, so which `borg` the hook finds never depends on the
+# machine's Homebrew dirs.
+_borg_user_path="${HOME}/.config/dotfiles/zsh/bin:${HOME}/.local/bin"
+_borg_sys_path="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin"
+PATH="${BORG_PLAN_PROMOTE_PATH:-${_borg_user_path}:${_borg_sys_path}}${PATH:+:$PATH}"
 export PATH
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
@@ -117,11 +120,11 @@ _promote_plan() {
     return 0
 }
 
-# Print $2 (a tool-call path, absolute or relative to $1) as an absolute path with . and .. collapsed and its existing
-# ancestor directory resolved physically (macOS /var -> /private/var), the way the resolver sees the repository.
-# The path itself may not exist yet (the call is about to write it), so only the deepest existing directory is resolved.
-_abs_path() {
-    local cwd="$1" p="$2" rest seg out="" tail="" dir
+# Print $2 (a tool-call path, absolute or relative to $1) as an absolute path with . and .. collapsed and NO symlink
+# resolved: the path the caller named. The ~/.claude skip tests it as well as the physical path, because a skill
+# symlinked into a repository resolves physically to a repository path and must still skip.
+_lexical_path() {
+    local cwd="$1" p="$2" rest seg out=""
     case "$p" in /*) ;; *) p="${cwd}/${p}" ;; esac
     rest="$p"
     while [[ -n "$rest" ]]; do
@@ -133,15 +136,38 @@ _abs_path() {
             *) out="${out}/${seg}" ;;
         esac
     done
-    dir="${out:-/}"
+    printf '%s' "${out:-/}"
+}
+
+# Print $2 (a tool-call path, absolute or relative to $1) as an absolute path with . and .. collapsed and its existing
+# ancestor directory resolved physically (macOS /var -> /private/var), the way the resolver sees the repository.
+# The path itself may not exist yet (the call is about to write it), so only the deepest existing directory is resolved.
+_abs_path() {
+    local out tail="" dir
+    out=$(_lexical_path "$1" "$2")
+    dir="$out"
     while [[ ! -d "$dir" && "$dir" != / ]]; do
         tail="/${dir##*/}${tail}"
         dir="${dir%/*}"
         [[ -z "$dir" ]] && dir=/
     done
-    dir=$(cd "$dir" 2>/dev/null && pwd -P) || { printf '%s' "${out:-/}"; return 0; }
+    dir=$(cd "$dir" 2>/dev/null && pwd -P) || { printf '%s' "$out"; return 0; }
     [[ "$dir" == / ]] && dir=""
     printf '%s' "${dir}${tail}"
+}
+
+# True (0) when $1 sits under ~/.claude/ or the config dir. Each prefix is spelled as given AND resolved physically, so
+# a symlinked HOME skips whichever spelling the path arrives in.
+_is_global_config_path() {
+    local p="$1" home_phys xdg xdg_phys
+    xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
+    home_phys=$(cd "$HOME" 2>/dev/null && pwd -P) || home_phys="$HOME"
+    xdg_phys=$(cd "$xdg" 2>/dev/null && pwd -P) || xdg_phys="$xdg"
+    case "$p" in
+        "${HOME}/.claude/"*|"${home_phys}/.claude/"*) return 0 ;;
+        "${xdg}/"*|"${xdg_phys}/"*) return 0 ;;
+    esac
+    return 1
 }
 
 INPUT=$(cat /dev/stdin 2>/dev/null || true)
@@ -278,19 +304,21 @@ esac
 [[ -z "$_target_path" ]] && exit 0
 
 # Cortex, and Claude's Edit in some cases, send a path relative to the payload cwd: resolve it before any match below.
+_raw_target_path="$_target_path"
+_lexical_target_path=$(_lexical_path "$CWD" "$_target_path")
 _target_path=$(_abs_path "$CWD" "$_target_path")
+
+# Skip edits targeting .claude/ dirs or global config (outside repository). Tested BEFORE the physical resolution
+# decides anything: ~/.claude/skills/foo/SKILL.md is a symlink into a repository, so its physical path is a repository
+# path. The raw path, the cwd-absolute path and the physical path are each tested.
+for _candidate in "$_raw_target_path" "$_lexical_target_path" "$_target_path"; do
+    _is_global_config_path "$_candidate" && exit 0
+done
 
 # A call that itself writes a directive (/borg-plan's output step) is the creator: promoting here would make this hook
 # create the very file the call is about to Write, so the call would fail and the plan would link the wrong file.
 case "$_target_path" in
     */docs/plans/directives/*.md) exit 0 ;;
-esac
-
-# Skip edits targeting .claude/ dirs or global config (outside repository)
-case "$_target_path" in
-    "${HOME}/.claude/"*|"${XDG_CONFIG_HOME:-$HOME/.config}/"*)
-        exit 0
-        ;;
 esac
 
 # ── Gate 3: cwd must be a git repo ───────────────────────────────────────────

@@ -319,6 +319,53 @@ _run_hook_split() {
     [ ! -f "$PLAN_PRIMARY" ]
 }
 
+# A skill under ~/.claude is a symlink into a repository (a plugin source tree). Its PHYSICAL path is a repository
+# path, so the skip must test the path as the caller named it, before the physical resolution.
+_link_skill_into_repo() {
+    mkdir -p "${FAKE_REPO}/skills/foo" "${BORG_TEST_HOME}/.claude/skills"
+    touch "${FAKE_REPO}/skills/foo/SKILL.md"
+    ln -s "${FAKE_REPO}/skills/foo" "${BORG_TEST_HOME}/.claude/skills/foo"
+}
+
+@test "plan_promote: a ~/.claude skill symlinked into the repository is skipped, not promoted" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Must not promote for a symlinked skill"
+    _link_skill_into_repo
+
+    input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${BORG_TEST_HOME}/.claude/skills/foo/SKILL.md")
+    _run_hook "$input"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$PLAN_PRIMARY" ]
+    [ ! -d "${FAKE_REPO}/docs/plans/directives" ]
+}
+
+@test "plan_promote: a symlinked HOME skips, whichever spelling of HOME the path uses" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Must not promote under a symlinked HOME"
+    _link_skill_into_repo
+    local home_link="${BATS_TEST_TMPDIR}/homelink" home_phys target
+    ln -s "$BORG_TEST_HOME" "$home_link"
+    home_phys=$(cd -P "$BORG_TEST_HOME" && pwd -P)
+
+    for target in "${home_link}/.claude/skills/foo/SKILL.md" "${home_phys}/.claude/skills/foo/SKILL.md"; do
+        input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")
+        HOME="$home_link" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" run bash "$HOOK" <<< "$input"
+        [ "$status" -eq 0 ]
+        [ ! -e "$PLAN_PRIMARY" ] || { echo "promoted for ${target}"; false; }
+    done
+}
+
+@test "plan_promote: an ordinary repository skill file still promotes" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan\n\nA repository file is not global config."
+    mkdir -p "${FAKE_REPO}/skills/foo"
+    touch "${FAKE_REPO}/skills/foo/SKILL.md"
+
+    input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/skills/foo/SKILL.md")
+    _run_hook "$input"
+
+    [ "$status" -eq 0 ]
+    [ -f "$PLAN_PRIMARY" ]
+}
+
 @test "plan_promote: docs/plans/ directory created if missing" {
     _write_jsonl_with_plan "$JSONL_PATH" "# Plan\n\nCreate the dir."
     [ ! -d "${FAKE_REPO}/docs/plans" ]

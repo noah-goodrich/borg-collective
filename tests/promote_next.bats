@@ -365,3 +365,80 @@ _mk_inflight_repo() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
+
+# ── #551 round 2: Step 4c reads the shipped plan's *Next:* pointer through the re-pointed link ──────────
+
+@test "step4c: a *Next:* pointer is AUTO with two candidates when the shipped plan is passed (the skill's command)" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    _mk_top_level other
+    mkdir -p "$ROOT/docs/plans/assimilated"
+    mv "$DIR/inflight.md" "$ROOT/docs/plans/assimilated/inflight.md"
+    printf '*Next: pending*\n' >> "$ROOT/docs/plans/assimilated/inflight.md"
+    ln -sfn docs/plans/assimilated/inflight.md "$ROOT/PROJECT_PLAN.md"
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; \
+        _borg_promote_next_decide docs/plans/directives PROJECT_PLAN.md"
+    [ "$output" = "AUTO pending" ]
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide docs/plans/directives"
+    [ "$output" = "ASK 2" ]
+}
+
+# ── #551 round 2: the final step removes the main checkout's link too ───────────────────────────────────
+
+_mk_main_and_worktree() {
+    MAIN="${BATS_TEST_TMPDIR}/main"
+    WT="${BATS_TEST_TMPDIR}/linked"
+    mkdir -p "$MAIN/docs/plans/directives"
+    git -C "$MAIN" init -q
+    printf '# Shipped\n' > "$MAIN/docs/plans/directives/shipped.md"
+    printf '# Next\n' > "$MAIN/docs/plans/directives/next.md"
+    git -C "$MAIN" add -A
+    git -C "$MAIN" -c user.email=t@example.com -c user.name=t commit -q -m init
+    git -C "$MAIN" worktree add -q "$WT" -b feature
+    ln -s docs/plans/directives/shipped.md "$MAIN/PROJECT_PLAN.md"
+    ln -s docs/plans/directives/shipped.md "$WT/PROJECT_PLAN.md"
+}
+
+@test "unlink: from a linked worktree, the main checkout's link to the shipped plan goes too" {
+    _mk_main_and_worktree
+    mkdir -p "$WT/docs/plans/assimilated"
+    git -C "$WT" mv docs/plans/directives/shipped.md docs/plans/assimilated/shipped.md
+    ln -sfn docs/plans/assimilated/shipped.md "$WT/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' shipped"
+
+    [ "$status" -eq 0 ]
+    [ ! -L "$WT/PROJECT_PLAN.md" ]
+    [ ! -L "$MAIN/PROJECT_PLAN.md" ]
+}
+
+@test "unlink: the next plan's link, here or in the main checkout, is never removed" {
+    _mk_main_and_worktree
+    ln -sfn docs/plans/directives/next.md "$WT/PROJECT_PLAN.md"
+    ln -sfn docs/plans/directives/next.md "$MAIN/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' shipped"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$WT/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+    [ "$(readlink "$MAIN/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "unlink: run in the main checkout it removes its own link once, and keeps the worktree's other link" {
+    _mk_main_and_worktree
+    ln -sfn docs/plans/directives/next.md "$WT/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$MAIN' shipped"
+
+    [ "$status" -eq 0 ]
+    [ ! -L "$MAIN/PROJECT_PLAN.md" ]
+    [ "$(readlink "$WT/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+    [ "$(printf '%s\n' "$output" | grep -c '^removed ')" -eq 1 ]
+}
+
+@test "unlink: a missing slug is refused and removes nothing" {
+    _mk_main_and_worktree
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' ''"
+    [ "$status" -eq 2 ]
+    [ -L "$MAIN/PROJECT_PLAN.md" ]
+}

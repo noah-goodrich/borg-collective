@@ -199,7 +199,7 @@ Run the repository's verification command and confirm it passes. Common forms:
 - `drone exec <repository> -- pytest`
 - `drone exec <repository> -- npm test`
 - `drone exec <repository> -- ruff check . && drone exec <repository> -- mypy`
-- Whatever `PROJECT_PLAN.md` specifies under "verification".
+- Whatever the plan (found as in Read first) specifies under "verification".
 
 Do not declare completion if verification fails. Report the failure in your final message and exit.
 
