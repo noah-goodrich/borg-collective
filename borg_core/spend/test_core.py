@@ -301,3 +301,52 @@ def test_failed_chain_keeps_the_pr_it_opened_and_drops_the_one_that_exists():
     loop = "for b in a b; do gh pr create --head $b; done"
     twice = _pr_session(loop, f'{made}\na pull request for branch "b" already exists:\n{old}', is_error=True)
     assert core.build_report([twice])["prs"] == [made]
+
+
+NEW, OLD = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+EXISTS = f'a pull request for branch "b" into branch "main" already exists:\n{OLD}'
+
+
+@pytest.mark.parametrize(
+    "command,result,expected",
+    [
+        ('url="$(gh pr create --fill)"', NEW, [NEW]),
+        ("echo `gh pr create --fill`", NEW, [NEW]),
+        ("bash <<< 'gh pr create'", NEW, [NEW]),
+        ("x=$((1<<2)); gh pr create --fill", NEW, [NEW]),
+        ("nice -n 5 gh pr create", NEW, [NEW]),
+        ("sudo -u bot gh pr create", NEW, [NEW]),
+        ("timeout -s KILL 60 gh pr create", NEW, [NEW]),
+        ('bash -o pipefail -c "gh pr create"', NEW, [NEW]),
+        ("gh pr new --fill", NEW, [NEW]),
+        ("gh -R o/r pr create", NEW, [NEW]),
+        ("cat <<EOF | bash\ngh pr create --fill\nEOF", NEW, [NEW]),
+        ("&gh pr create", NEW, [NEW]),
+        ("echo '$(gh pr create)'", f"$(gh pr create) {NEW}", []),
+        ("cat <<< 'gh pr create'", f"gh pr create {NEW}", []),
+        # a create that failed inside a chain that still exits 0 opened nothing
+        ("gh pr create --fill || gh pr view --json url", f'{EXISTS}\n{{"url":"{OLD}"}}', []),
+        ("gh pr create --fill; echo done", f"{EXISTS}\ndone", []),
+        ("gh pr create --fill && gh pr checks --watch", f"{NEW}\nall checks passed", [NEW]),
+        # a form the tokenizer misses is counted only for a URL alone on its line
+        ("script -q /dev/null gh pr create --fill", f"Creating pull request\n{NEW}\n", [NEW]),
+        ("make pr GH='gh pr create --fill'", f"{NEW}\r\n", [NEW]),
+        ("tmux send-keys 'gh pr new' Enter", f"  {NEW}  ", [NEW]),
+        ("script -q /dev/null gh pr create --fill", EXISTS, []),
+        ("script -q /dev/null gh pr create --fill", f"see {NEW} for details\n{NEW}/files", []),
+        ("grep -rn 'gh pr create' docs", f"docs/a.md:12:run gh pr create then open {NEW}", []),
+        ("echo run gh pr create", f"run gh pr create {NEW}", []),
+        ("cat docs/a.md; grep -n 'gh pr create' docs/a.md", f"docs/a.md:12:gh pr create ({NEW})", []),
+    ],
+)
+def test_pr_counts_only_what_a_session_really_opened(command, result, expected):
+    assert core.build_report([_pr_session(command, result)])["prs"] == expected
+
+
+def test_a_call_that_ran_after_a_person_answered_is_not_charged_their_time():
+    asked = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Bash:test", 2405.0)])  # 40 min, then 5s
+    assert core.classify_cold(asked, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    long_after = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Bash:test", 2400.0 + 600)])
+    assert core.classify_cold(long_after, _req("11:00:00", "11:00:01"), []) == "long tool call (Bash:test)"
+    parallel = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Agent", 900.0)])  # ended first
+    assert core.classify_cold(parallel, _req("10:41:00", "10:41:01"), []) == "long tool call (Agent)"

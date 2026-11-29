@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from borg_core.gh import shell as gh
+from borg_core.gh.shell import GhError
 from borg_core.spend.core import pr_repositories
 from borg_core.spend.parse import PR_URL, Transcript, parse_transcript
 
@@ -54,8 +55,13 @@ def _agent_type(path: Path) -> str:
 
 def load_session(main: Path, agents: list[Path]) -> list[Transcript]:
     """Parse the main transcript and every subagent transcript."""
-    out = [parse_transcript(_entries(main), main.stem)]
-    out += [parse_transcript(_entries(a), a.stem, agent=True, agent_type=_agent_type(a)) for a in agents]
+    path = main
+    try:
+        out = [parse_transcript(_entries(main), main.stem)]
+        for path in agents:
+            out.append(parse_transcript(_entries(path), path.stem, agent=True, agent_type=_agent_type(path)))
+    except OSError as exc:
+        raise SpendError(f"cannot read transcript {path}: {exc.strerror or exc}") from exc
     return out
 
 
@@ -77,7 +83,9 @@ def listed_prs(prs: list[str], start: str, end: str) -> tuple[list[str], list[st
         if code != 0:
             raise SpendError(f"gh pr list failed for {repo}: {err.strip()}")
         rows = json.loads(out or "[]")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise GhError(f"gh pr list for {repo} did not return a list of objects")
         if len(rows) >= LIST_LIMIT:
             truncated.append(repo)
-        urls += [row["url"] for row in rows if PR_URL.match(row.get("url", ""))]
+        urls += [row["url"] for row in rows if isinstance(row.get("url"), str) and PR_URL.match(row["url"])]
     return urls, repos, truncated

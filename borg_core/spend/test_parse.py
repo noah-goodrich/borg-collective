@@ -71,6 +71,73 @@ def test_bash_kind(command, kind):
         ("ssh host <<EOF\ngh pr create --title x\nEOF", True),
         ("cat > f.sh <<EOF\ngh pr create\nEOF", False),
         ("echo done # gh pr create", False),
+        # command substitution, bare or in double quotes, is run
+        ('url="$(gh pr create --fill)"', True),
+        ('echo "$(gh pr create --fill)"', True),
+        ("echo `gh pr create --fill`", True),
+        ('echo "`gh pr create --fill`"', True),
+        ("echo '$(gh pr create)'", False),
+        ("echo '`gh pr create`'", False),
+        ('echo "\\$(gh pr create)"', False),
+        ('x="$(echo "a)" && gh pr create)"', True),
+        # here-strings and arithmetic are not heredocs
+        ("bash <<< 'gh pr create'", True),
+        ('sh <<< "gh pr create --fill"', True),
+        ("cat <<< 'gh pr create'", False),
+        ("echo $((1<<2)); gh pr create", True),
+        ('echo "$((1<<2))"\ngh pr create', True),
+        ("((x = 1<<2)); gh pr create", True),
+        # wrappers, and the values their options take
+        ("exec gh pr create", True),
+        ("exec -a x gh pr create", True),
+        ("nice gh pr create", True),
+        ("nice -n 5 gh pr create", True),
+        ("nice -5 gh pr create", True),
+        ("xargs gh pr create", True),
+        ("xargs -n1 gh pr create", True),
+        ("xargs -I {} gh pr create --title {}", True),
+        ("eval gh pr create --fill", True),
+        ('eval "gh pr create --fill"', True),
+        ("sudo -u bot gh pr create", True),
+        ("sudo -u gh pr create", False),
+        ("sudo -- gh pr create", True),
+        ("timeout -s KILL 60 gh pr create", True),
+        ("timeout --signal=KILL 60 gh pr create", True),
+        ("timeout -k 5 60 gh pr create", True),
+        ("env -u FOO gh pr create", True),
+        ("env -i A=1 gh pr create", True),
+        ("env -u gh echo pr create", False),
+        # options before -c, and combined flags
+        ('bash -o pipefail -c "gh pr create"', True),
+        ('bash -ec "gh pr create"', True),
+        ('bash -lc "gh pr create"', True),
+        ('sh -e -c "gh pr create"', True),
+        ('bash --norc -c "gh pr create"', True),
+        ('bash -o pipefail -c "echo hi"', False),
+        ("bash -o pipefail build.sh", False),
+        ("ssh host 'gh pr create'", True),
+        ("ssh -p 22 host gh pr create --fill", True),
+        ("ssh host ls", False),
+        # gh pr new is gh pr create; global flags may come first
+        ("gh pr new", True),
+        ("gh pr new --fill", True),
+        ("gh -R o/r pr create", True),
+        ("gh --repo o/r pr new", True),
+        ("gh pr -R o/r create", True),
+        ("gh -R o/r pr view 5", False),
+        ("gh pr view new", False),
+        ("gh pr list --search create", False),
+        # a heredoc piped into a shell is run
+        ("cat <<EOF | bash\ngh pr create --fill\nEOF", True),
+        ("cat <<'EOF' | sh -s\ngh pr create\nEOF", True),
+        ("cat <<EOF | tee f\ngh pr create\nEOF", False),
+        ("cat <<EOF | grep x\ngh pr create\nEOF", False),
+        ("echo 'gh pr create' | bash", True),
+        ("echo 'gh pr create' | cat", False),
+        # a leading `&` is a separator, not a redirection
+        ("&gh pr create", True),
+        ("echo hi &gh pr create", True),
+        ("echo hi 2>&1; gh pr create", True),
     ],
 )
 def test_makes_pr(command, expected):
@@ -80,11 +147,11 @@ def test_makes_pr(command, expected):
 def test_failed_tool_result_keeps_its_time_but_drops_its_urls():
     url = "https://github.com/o/r/pull/9"
     block = {"type": "tool_result", "tool_use_id": "t", "content": f"already exists: {url}", "is_error": True}
-    ok = {**block, "tool_use_id": "u", "is_error": False}
+    ok = {**block, "tool_use_id": "u", "is_error": False}  # a chain that went on past the failure exits 0
     entry = {"type": "user", "timestamp": "2026-11-27T10:00:05Z", "message": {"content": [block, ok]}}
     tr = parse.parse_transcript([entry], "k")
     assert tr.results["t"] == (parse.parse_ts("2026-11-27T10:00:05Z"), "")
-    assert url in tr.results["u"][1]
+    assert tr.results["u"][1] == ""
 
 
 def test_parse_ts_variants():
@@ -128,7 +195,7 @@ def _result_entry(*blocks):
 
 def test_failed_result_loses_only_the_already_exists_url():
     made, old = "https://github.com/o/r/pull/7", "https://github.com/o/r/pull/9"
-    text = f"{made}\nfailed checks\na pull request for branch \"b\" into branch \"main\" already exists:\n{old}\n"
+    text = f'{made}\nfailed checks\na pull request for branch "b" into branch "main" already exists:\n{old}\n'
     block = {"type": "tool_result", "tool_use_id": "t", "content": text, "is_error": True}
     tr = parse.parse_transcript([_result_entry(block)], "k")
     assert made in tr.results["t"][1] and old not in tr.results["t"][1]
@@ -147,3 +214,39 @@ def test_malformed_entries_raise_a_named_error_and_other_lines_are_skipped():
     ):
         with pytest.raises(parse.TranscriptError):
             parse.parse_transcript([bad], "k")
+
+
+def test_already_exists_url_must_follow_on_the_same_line_or_the_next():
+    made, old = "https://github.com/o/r/pull/8", "https://github.com/o/r/pull/9"
+    same = parse.parse_transcript([_result_entry(_block(f"a pull request already exists: {old}"))], "k")
+    assert same.results["t"][1] == ""
+    nxt = parse.parse_transcript([_result_entry(_block(f'... already exists:\n{old}\n{made}'))], "k")
+    assert made in nxt.results["t"][1] and old not in nxt.results["t"][1]
+    # an unrelated message must not erase a real new URL that happens to follow it after a blank line or more
+    far = parse.parse_transcript([_result_entry(_block(f"mkdir: dir already exists\n\n{made}"))], "k")
+    assert made in far.results["t"][1]
+    far = parse.parse_transcript([_result_entry(_block(f"dir already exists\nnote\n{made}"))], "k")
+    assert made in far.results["t"][1]
+
+
+def test_already_exists_drops_every_copy_of_that_url_but_not_a_longer_number():
+    old, other = "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/90"
+    text = f'already exists:\n{old}\n{{"url":"{old}"}}\n{other}'
+    got = parse.parse_transcript([_result_entry(_block(text, is_error=False))], "k").results["t"][1]
+    assert old + '"' not in got and got.count(other) == 1 and f"{old}\n" not in got
+
+
+def _block(text, is_error=False):
+    return {"type": "tool_result", "tool_use_id": "t", "content": text, "is_error": is_error}
+
+
+def test_tool_use_flags_a_missed_wrapper_as_maybe_but_not_a_found_create_or_a_mention():
+    def use(command):
+        block = {"type": "tool_use", "id": "i", "name": "Bash", "input": {"command": command}}
+        return parse._tool(block)  # pylint: disable=protected-access
+
+    assert use("gh pr create").pr and not use("gh pr create").maybe
+    missed = use("script -q /dev/null gh pr create --fill")
+    assert not missed.pr and missed.maybe
+    assert use("tmux send-keys 'gh pr new' Enter").maybe
+    assert not use("make test").maybe and not use("echo ghost; pr creation").maybe

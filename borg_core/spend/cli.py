@@ -13,12 +13,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from borg_core.gh.shell import GhError
 from borg_core.spend import core, render, shell
-from borg_core.spend.parse import parse_ts
+from borg_core.spend.parse import TranscriptError, parse_ts
+
+WINDOW_SLACK = timedelta(minutes=5)  # each end of the `--cross-check` search window
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -43,6 +45,11 @@ def _iso(value: datetime | None) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if value else ""
 
 
+def _slack(value: datetime | None, sign: int) -> str:
+    """A window end moved outward by WINDOW_SLACK: GitHub's `created_at` and the local clock disagree by seconds."""
+    return _iso(value + sign * WINDOW_SLACK) if value else ""
+
+
 def _jsonable(report: dict) -> dict:
     return {**report, "window": {k: _iso(v) for k, v in report["window"].items()}}
 
@@ -57,7 +64,8 @@ def _run(args: argparse.Namespace) -> int:
     check = None
     if args.cross_check:
         win = report["window"]
-        listed, repos, truncated = shell.listed_prs(report["prs"], _iso(win["start"]), _iso(win["last_return"]))
+        start, end = _slack(win["start"], -1), _slack(win["last_return"], 1)
+        listed, repos, truncated = shell.listed_prs(report["prs"], start, end)
         check = {**core.cross_check(report["prs"], listed), "repositories": repos, "truncated": truncated}
     if args.json:
         print(json.dumps({**_jsonable(report), "cross_check": check}, indent=2))
@@ -76,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if exc.code in (0, None) else 2
     try:
         return _run(args)
-    except (shell.SpendError, GhError, OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and parse_ts
+    except (shell.SpendError, GhError, TranscriptError, json.JSONDecodeError) as exc:  # named input errors only
         print(f"borg spend: {exc}", file=sys.stderr)
         return 2
 

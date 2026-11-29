@@ -73,15 +73,29 @@ borg spend --session <id>  Live cost report for one session read from
                          ISO), --json, --projects-dir, --cross-check
                          (vs gh pr list, only in the repositories the
                          transcripts opened PRs in, newest 200 each,
-                         window ends at the last tool return of any
-                         tool). A PR opens from a `gh pr create` or a
-                         `gh api` POST to .../pulls that starts a
-                         command (past env/timeout/sudo/run-in, by
-                         path, in `bash -c`, in a shell heredoc).
+                         window runs from the first request to the
+                         last tool return of any tool, widened by 5
+                         minutes at each end for clock skew between
+                         the transcript and GitHub's created_at).
+                         A PR opens from a `gh pr create` or `pr new`
+                         or a `gh api` POST to .../pulls that starts
+                         a command (past env/timeout/sudo/nice/exec/
+                         xargs/eval/run-in and their option values,
+                         by path, in `bash -c` past `-o x`/`-ec`, in
+                         `$(...)` or backticks, in a here-string or
+                         heredoc that feeds a shell, also by pipe).
+                         A create the parser misses (any other
+                         wrapper) still counts when the command has
+                         `gh` and `pr create` as words and the result
+                         has the PR URL alone on a line. A URL after
+                         "already exists" never counts, whatever the
+                         exit status.
                          Cold-cause timing leaves out tools that wait
-                         on a person (AskUserQuestion, ExitPlanMode);
-                         a Bash call held at a permission prompt looks
-                         like a long command and still counts as one
+                         on a person (AskUserQuestion, ExitPlanMode)
+                         and the person's time inside a later call
+                         that returned after the answer; a Bash call
+                         held at a permission prompt looks like a
+                         long command and still counts as one
 borg doctor              Environment/dependency health check
 borg setup               Install/refresh hooks, skills, agents, tmux keybinding
                          Adds BASH_MAX_OUTPUT_LENGTH=12000 and CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 to

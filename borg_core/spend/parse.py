@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from borg_core.spend.command import makes_pr
+from borg_core.spend.command import makes_pr, mentions_pr_create
 
 SYNTHETIC = "<synthetic>"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -19,8 +19,9 @@ _GIT = re.compile(
     r"|stash|reset|cherry-pick|show)"
 )
 _READ = re.compile(r"^(grep|rg|find|sed -n|cat|head|tail|ls|wc|jq) |\| *(grep|head|tail|jq)")
-# A failed create prints `... already exists:` and then the URL of the PR that was opened earlier.
-_EXISTS = re.compile(r"already exists[^\n]*?(?:\n\s*)?" + PR_URL.pattern)
+# A create that finds an open PR prints `... already exists:` and the URL of the PR opened earlier, on that line or the
+# next. An unrelated line between the two is not that message.
+_EXISTS = re.compile(r"already exists(?:[^\n]*?|[^\n]*\n[ \t]*)(" + PR_URL.pattern + ")")
 # Tools that wait on a person, not on work: their duration is not a reason the cache went cold.
 HUMAN_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 CI_WAIT_KIND = "Bash:wait-ci"
@@ -50,11 +51,16 @@ def bash_kind(command: str) -> str:
 
 @dataclass(frozen=True)
 class ToolUse:
-    """One tool_use block: its id, the classified kind, and whether it creates a PR."""
+    """One tool_use block: its id, the classified kind, whether it creates a PR, and whether it might have.
+
+    `maybe` is the recall fallback: the tokenizer saw no PR-creating invocation, but the raw command has `gh` and
+    `pr create` or `pr new` as words, so a URL that stands alone on a line of the result still counts.
+    """
 
     id: str
     kind: str
     pr: bool = False
+    maybe: bool = False
 
 
 @dataclass
@@ -120,7 +126,8 @@ def _tool(block: dict) -> ToolUse:
     args = block.get("input")
     command = args.get("command") if isinstance(args, dict) else ""
     command = command if isinstance(command, str) else ""
-    return ToolUse(ident, bash_kind(command), makes_pr(command))
+    creates = makes_pr(command)
+    return ToolUse(ident, bash_kind(command), creates, not creates and mentions_pr_create(command))
 
 
 def _assist(entry: dict, key: str) -> Assist | None:
@@ -163,10 +170,15 @@ def _result_text(block: dict) -> str:
 
 
 def _pr_text(block: dict) -> str:
-    """The result text PR URLs are read from. A failed result loses only the URL after `already exists`, an old PR."""
+    """The result text PR URLs are read from.
+
+    A create that found an open PR prints its URL after `already exists`, and a chain that carries on past the failure
+    (`|| gh pr view`, `; echo done`) still exits 0 and may print it again. So whatever `is_error` says, that PR is old:
+    every copy of its URL is dropped. A URL the same result opened stays.
+    """
     text = _result_text(block)
-    if block.get("is_error"):
-        text = _EXISTS.sub("", text)
+    for old in {match.group(1) for match in _EXISTS.finditer(text)}:
+        text = re.sub(re.escape(old) + r"(?!\d)", "", text)
     return text if "/pull/" in text else ""
 
 

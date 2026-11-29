@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
+from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, ToolUse, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
 
+# What a PR create prints for the PR it opened: the bare URL, alone on its line. Grep, cat and echo output never is.
+_OWN_LINE = re.compile(r"^[ \t]*(" + PR_URL.pattern + r")[ \t\r]*$", re.MULTILINE)
 LONG_TOOL_S = 300
 IDLE_S = 300
 HOURS_S = 120 * 60
@@ -109,6 +112,13 @@ def _merge(group: list[Assist]) -> Assist:
     )  # fmt: skip
 
 
+def _opened(tool: ToolUse, text: str) -> list[str]:
+    """The PR URLs a tool's result shows it opened: any URL for a found create, a lone-line URL for a possible one."""
+    if tool.pr:
+        return [match.group(0) for match in PR_URL.finditer(text)]
+    return [match.group(1) for match in _OWN_LINE.finditer(text)] if tool.maybe else []
+
+
 def _request(tr: Transcript, group: list[Assist]) -> Request:
     merged = _merge(group)
     end = max(a.ts for a in group)
@@ -120,8 +130,7 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     for tool in merged.tools:
         done = tr.results.get(tool.id)
         calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        if done and tool.pr:
-            prs.extend(match.group(0) for match in PR_URL.finditer(done[1]))
+        prs.extend(_opened(tool, done[1]) if done else ())
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
         merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
@@ -139,15 +148,25 @@ def build_requests(tr: Transcript) -> list[Request]:
 def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]) -> str:
     """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls.
 
-    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. A Bash call held
-    at a permission prompt cannot be told apart from a long command, so it still counts as a long tool call.
+    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is the time a
+    person took inside a later call's duration: a call that returned after the person answered keeps only the time
+    after the answer. A Bash call held at a permission prompt cannot be told apart from a long command, so it still
+    counts as a long tool call.
     """
     if prev is None:
         return FIRST
     if any(prev.end <= b <= req.start for b in boundaries):
         return COMPACTION
     gap = (req.start - prev.end).total_seconds()
-    timed = [(dur, kind) for kind, dur in prev.calls if dur is not None and kind not in HUMAN_TOOLS]
+    # Every call's duration is measured from the request end, so a call that returned after a person answered also
+    # holds the time the person took: that part is theirs, not the tool's.
+    waits = [dur for kind, dur in prev.calls if dur is not None and kind in HUMAN_TOOLS]
+    human = max(waits, default=0.0)
+    timed = [
+        (dur - human if dur > human else dur, kind)
+        for kind, dur in prev.calls
+        if dur is not None and kind not in HUMAN_TOOLS
+    ]
     dur, kind = max(timed, default=(0.0, ""))
     # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
     if gap - max(dur, 0.0) >= HOURS_S:

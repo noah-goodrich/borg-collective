@@ -51,7 +51,7 @@ def test_cross_check_uses_window_and_prints_difference(capsys, monkeypatch):
 
     monkeypatch.setattr(shell, "listed_prs", fake)
     code, out, _ = _run(capsys, "--session", "11111111", "--cross-check")
-    assert code == 0 and seen["start"] == "2026-11-27T10:00:00Z" and seen["end"] == "2026-11-27T13:21:00Z"
+    assert code == 0 and seen["start"] == "2026-11-27T09:55:00Z" and seen["end"] == "2026-11-27T13:26:00Z"
     assert "only in transcripts: https://github.com/example-org/example-repo/pull/102" in out
     assert "only in gh pr list:  https://github.com/example-org/example-repo/pull/7" in out
     code, out, _ = _run(capsys, "--session", "11111111", "--cross-check", "--json")
@@ -128,7 +128,7 @@ def test_cross_check_window_reaches_a_pr_tool_that_returns_after_the_last_reques
     projects = _session_dir(tmp_path, _create_pr_lines("2026-11-27T10:07:00Z"))
     assert cli.main(["--projects-dir", projects, "--session", "22222222", "--cross-check"]) == 0
     capsys.readouterr()
-    assert seen == {"start": "2026-11-27T10:00:00Z", "end": "2026-11-27T10:07:00Z"}
+    assert seen == {"start": "2026-11-27T09:55:00Z", "end": "2026-11-27T10:12:00Z"}
 
 
 def test_unexpected_failures_exit_2_with_a_name_not_a_traceback(capsys, monkeypatch, tmp_path):
@@ -138,7 +138,7 @@ def test_unexpected_failures_exit_2_with_a_name_not_a_traceback(capsys, monkeypa
 
         return raiser
 
-    for exc in (GhError("gh pr list timed out"), OSError("disk gone"), json.JSONDecodeError("bad", "x", 0)):
+    for exc in (GhError("gh pr list timed out"), json.JSONDecodeError("bad", "x", 0)):
         monkeypatch.setattr(shell, "listed_prs", boom(exc))
         code, _, err = _run(capsys, "--session", "11111111", "--cross-check")
         assert code == 2 and err.startswith("borg spend: ") and "Traceback" not in err
@@ -157,7 +157,7 @@ def test_cross_check_window_ends_at_the_last_tool_return_of_any_tool(capsys, mon
     projects = _session_dir(tmp_path, lines)
     assert cli.main(["--projects-dir", projects, "--session", "22222222", "--cross-check"]) == 0
     capsys.readouterr()
-    assert seen == {"end": "2026-11-27T10:07:00Z"}
+    assert seen == {"end": "2026-11-27T10:12:00Z"}
 
 
 @pytest.mark.parametrize(
@@ -184,3 +184,40 @@ def test_lines_that_are_not_objects_are_skipped(capsys, tmp_path):
     projects = _session_dir(tmp_path, ["[]", '"x"', "5", "null", *_create_pr_lines("2026-11-27T10:00:05Z")])
     assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 0
     assert "PRs opened     1" in capsys.readouterr().out
+
+
+def test_cross_check_window_has_slack_for_clock_skew_at_both_ends(capsys, monkeypatch, tmp_path):
+    """GitHub stamps `created_at` by its own clock: a PR 2s after the last tool return is still in the window."""
+    seen = {}
+    monkeypatch.setattr(shell, "listed_prs", lambda prs, start, end: seen.update(start=start, end=end) or ([], [], []))
+    projects = _session_dir(tmp_path, _create_pr_lines("2026-11-27T10:00:05Z"))
+    assert cli.main(["--projects-dir", projects, "--session", "22222222", "--cross-check"]) == 0
+    capsys.readouterr()
+    created_before, created_after = "2026-11-27T09:59:00Z", "2026-11-27T10:00:07Z"
+    assert seen["start"] <= created_before and seen["end"] >= created_after
+    assert seen["start"] == "2026-11-27T09:55:00Z" and seen["end"] == "2026-11-27T10:05:05Z"
+
+
+def test_a_programming_error_is_not_reported_as_an_input_error(monkeypatch):
+    monkeypatch.setattr(shell, "listed_prs", lambda *_args: (_ for _ in ()).throw(ValueError("a bug")))
+    with pytest.raises(ValueError, match="a bug"):
+        cli.main(["--projects-dir", PROJECTS, "--session", "11111111", "--cross-check"])
+
+
+def test_an_unreadable_transcript_exits_2_by_name(capsys, tmp_path):
+    projects = _session_dir(tmp_path, ["{}"])
+    transcript = next(Path(projects).glob("*/22222222*.jsonl"))
+    transcript.chmod(0)
+    try:
+        assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 2
+    finally:
+        transcript.chmod(0o600)
+    err = capsys.readouterr().err
+    assert err.startswith("borg spend: cannot read transcript ") and "Traceback" not in err
+
+
+@pytest.mark.parametrize("rows", ['[null]', '[1, "x"]', '{"url": "u"}', '"x"', "5"])
+def test_gh_rows_that_are_not_objects_exit_2_by_name(capsys, monkeypatch, rows):
+    monkeypatch.setattr(shell.gh, "run", lambda argv: (0, rows, ""))
+    code, _, err = _run(capsys, "--session", "11111111", "--cross-check")
+    assert code == 2 and err.startswith("borg spend: gh pr list for ") and "Traceback" not in err
