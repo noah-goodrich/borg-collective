@@ -86,7 +86,7 @@ def inflight_directive(root: str | Path) -> str:
     plan = resolve_plan(top)
     if plan is None:
         return ""
-    if plan.is_symlink():
+    if os.path.islink(plan):
         target = os.readlink(plan)
         return physical_path(target if os.path.isabs(target) else top / target)
     return "" if plan == top / PLAN_NAME else physical_path(plan)

@@ -294,7 +294,8 @@ _build_self_contained_hook() {
         # copy second, guarded). The inlined helpers replace the WHOLE block, so the plugin copy keeps no
         # path resolution and no reference to ~/.claude/lib. Whatever follows the closing marker (the
         # fail-open `declare -F` checks) stays, and is satisfied by the inlined functions. A second marked
-        # block, '# >>> promote-next.sh', inlines lib/promote-next.sh the same way (the plan-slug reader).
+        # block, '# >>> promote-next.sh', inlines lib/promote-next.sh the same way (the plan-slug reader), and
+        # '# >>> plan-resolve.sh' inlines lib/plan-resolve.sh (the plan resolver).
         if [[ -n "$skipping_until" ]]; then
             [[ "$line" == "$skipping_until"* ]] && skipping_until=""
             continue
@@ -307,6 +308,13 @@ _build_self_contained_hook() {
         if [[ "$needs_lib" -eq 1 && "$line" == "# >>> promote-next.sh"* ]]; then
             sed '1{/^#!/d;}' "$LIB_SRC/promote-next.sh" >> "$tmp"
             skipping_until="# <<< promote-next.sh"
+            continue
+        fi
+        # '# >>> plan-resolve.sh' inlines lib/plan-resolve.sh (the shared plan resolver). Not gated on needs_lib:
+        # pre-commit-remind.sh inlines no other lib and still reads the plan.
+        if [[ "$line" == "# >>> plan-resolve.sh"* ]]; then
+            sed '1{/^#!/d;}' "$LIB_SRC/plan-resolve.sh" >> "$tmp"
+            skipping_until="# <<< plan-resolve.sh"
             continue
         fi
 

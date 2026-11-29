@@ -88,6 +88,8 @@ fi
 for _lib in "$BORG_HOME/lib"/*.zsh; do
     source "$_lib"
 done
+# The shared plan resolver (sh, shared with the hooks): _borg_plan_resolve, _borg_plan_inflight, _borg_phys_path.
+source "$BORG_HOME/lib/plan-resolve.sh"
 
 # Load optional config (work/life boundaries, limits)
 BORG_CONFIG="$BORG_DIR/config.zsh"
@@ -193,11 +195,12 @@ _borg_read_directives() {
     [[ -d "$dir" ]] || { echo "0"; return 0; }
     local files=("$dir"/*.md(N))
     # The in-flight directive is the plan, not a pending directive: PROJECT_PLAN.md links to it (#538).
-    if [[ -L "$ppath/PROJECT_PLAN.md" ]]; then
-        local self="$ppath/PROJECT_PLAN.md"
-        self="${self:A}"
+    # The shared resolver also finds it in a linked worktree that has no link of its own (lib/plan-resolve.sh).
+    local self
+    self=$(_borg_plan_inflight "$ppath")
+    if [[ -n "$self" ]]; then
         local kept=()
-        for f in "${files[@]}"; do [[ "${f:A}" == "$self" ]] || kept+=("$f"); done
+        for f in "${files[@]}"; do [[ "$(_borg_phys_path "$f")" == "$self" ]] || kept+=("$f"); done
         files=("${kept[@]}")
     fi
     (( ${#files[@]} == 0 )) && { echo "0"; return 0; }

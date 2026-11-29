@@ -59,11 +59,24 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # <<< borg-hooks.sh
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# >>> plan-resolve.sh: the shared plan resolver; build-plugin.sh inlines the lib here
+_borg_plan_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_plan_dir" == "${BASH_SOURCE[0]}" ]] && _borg_plan_dir=.
+_borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
+[[ -f "$_borg_plan_lib" ]] || _borg_plan_lib="${HOME}/.claude/lib/plan-resolve.sh"
+# shellcheck source=../lib/plan-resolve.sh
+if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
+# <<< plan-resolve.sh
+declare -F _borg_plan_resolve >/dev/null || exit 0
+
 [[ "$(_borg_session_mode "$CWD")" == "orchestrator" ]] && exit 0
 
 REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)
 [[ -z "$REPO_ROOT" ]] && exit 0
-if [[ -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" || -f "${REPO_ROOT}/PROJECT_PLAN.md" ]]; then
+# The plan as the shared resolver sees it (a linked worktree has the branch's copy of the in-flight directive; a
+# finished plan is no plan), or the legacy docs/plans/PROJECT_PLAN.md.
+_plan_file=$(_borg_plan_resolve "$REPO_ROOT" || true)
+if [[ -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" || ( -n "$_plan_file" && -f "$_plan_file" ) ]]; then
     exit 0
 fi
 

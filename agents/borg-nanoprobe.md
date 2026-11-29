@@ -149,7 +149,7 @@ Before editing anything, read in order:
 
 0. **Project knowledge** from the brief (if the orchestrator supplied it) — read it FIRST and prefer
    it over re-reading the repo. It is distilled prior art; trust it and only spot-check.
-1. `<repo_path>/PROJECT_PLAN.md` (if present) — current objectives and acceptance criteria.
+1. The plan (if present), found with `borg checkpoint-prepare --plan-path --cwd <repo_path>`, which prints its path or nothing (a worktree has no `PROJECT_PLAN.md` link of its own) — current objectives and acceptance criteria.
 2. The newest file in `<repo_path>/.borg/checkpoints/` — last session's state.
 3. Any active directives in `<repo_path>/docs/plans/directives/` relevant to your task.
 4. `<repo_path>/CLAUDE.md` — repository conventions and constraints.

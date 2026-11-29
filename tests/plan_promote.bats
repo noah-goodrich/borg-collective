@@ -620,6 +620,38 @@ _cortex_accepted() {
     [ -e "$PLAN_PRIMARY" ]
 }
 
+@test "plan_promote: a live link into docs/plans/assimilated/ is a finished plan: Gate 4 lets the promotion through" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Next Plan\n\n- Plan-slug: `2026-11-25-next`'
+    mkdir -p "${FAKE_REPO}/docs/plans/assimilated"
+    printf '# done\n' > "${FAKE_REPO}/docs/plans/assimilated/2026-11-01-done.md"
+    ln -s docs/plans/assimilated/2026-11-01-done.md "$PLAN_PRIMARY"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-next.md" ]
+}
+
+@test "plan_promote: a linked worktree whose branch has the directive has the plan, one without does not" {
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# in flight\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-01-thing.md"
+    git -C "$FAKE_REPO" add -A
+    git -C "$FAKE_REPO" commit -q -m directive
+    ln -s docs/plans/directives/2026-11-01-thing.md "$PLAN_PRIMARY"
+    local name wt
+    for name in with without; do
+        wt="${BATS_TEST_TMPDIR}/${name}"
+        git -C "$FAKE_REPO" worktree add -q -b "$name" "$wt" "$([ "$name" = with ] && echo HEAD || echo HEAD~1)"
+        mkdir -p "${BORG_TEST_HOME}/.claude/projects/${wt//\//-}"
+        _write_jsonl_with_plan "${BORG_TEST_HOME}/.claude/projects/${wt//\//-}/${SESSION_ID}.jsonl" \
+            $'# Fresh\n\n- Plan-slug: `2026-11-25-fresh`'
+        _run_hook "$(_make_edit_input "$SESSION_ID" "$wt" "${wt}/src/main.py")"
+        [ "$status" -eq 0 ]
+    done
+    [ ! -e "${BATS_TEST_TMPDIR}/with/PROJECT_PLAN.md" ]
+    [ -L "${BATS_TEST_TMPDIR}/without/PROJECT_PLAN.md" ]
+}
+
 @test "plan_promote: a Write to a docs/plans/directives file is the creator, so the hook does nothing" {
     _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
     [ ! -e "$PLAN_PRIMARY" ]

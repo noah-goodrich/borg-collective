@@ -146,6 +146,24 @@ _borg_slug_lib="$_borg_slug_dir/../lib/promote-next.sh"
 if [[ -f "$_borg_slug_lib" ]]; then source "$_borg_slug_lib" 2>/dev/null || true; fi
 # <<< promote-next.sh
 
+# >>> plan-resolve.sh: the shared plan resolver; build-plugin.sh inlines the lib here
+_borg_plan_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_plan_dir" == "${BASH_SOURCE[0]}" ]] && _borg_plan_dir=.
+_borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
+[[ -f "$_borg_plan_lib" ]] || _borg_plan_lib="${HOME}/.claude/lib/plan-resolve.sh"
+# shellcheck source=../lib/plan-resolve.sh
+if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
+# <<< plan-resolve.sh
+declare -F _borg_plan_resolve >/dev/null || exit 0
+
+# True (0) when a plan exists for the worktree at $1: what the shared resolver finds (a live link or file; a link into
+# docs/plans/assimilated/ is a finished plan, and a dangling link is no plan, #538), or the legacy docs/plans/ file.
+_has_plan() {
+    local plan
+    plan=$(_borg_plan_resolve "$1" || true)
+    [[ ( -n "$plan" && -e "$plan" ) || -f "${1}/docs/plans/PROJECT_PLAN.md" ]]
+}
+
 MODE=$(_borg_session_mode "$CWD")
 [[ "$MODE" == "orchestrator" ]] && exit 0
 
@@ -175,7 +193,7 @@ if [[ "$HOOK_EVENT" == "PostToolUse" ]]; then
 
     # Gate 4: no existing PROJECT_PLAN.md at the root (a file or a live link: a dangling link is no plan, #538) or at
     # the legacy docs/plans/ spot.
-    if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
+    if _has_plan "$REPO_ROOT"; then
         exit 0
     fi
 
@@ -269,7 +287,7 @@ esac
 
 # ── Gate 4: no existing PROJECT_PLAN.md ──────────────────────────────────────
 
-if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
+if _has_plan "$REPO_ROOT"; then
     exit 0
 fi
 

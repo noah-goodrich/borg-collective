@@ -50,6 +50,16 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # Fail open: session mode, state and capacity all come from the lib, so without it there is nothing to inject.
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# >>> plan-resolve.sh: the shared plan resolver; build-plugin.sh inlines the lib here
+_borg_plan_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_plan_dir" == "${BASH_SOURCE[0]}" ]] && _borg_plan_dir=.
+_borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
+[[ -f "$_borg_plan_lib" ]] || _borg_plan_lib="${HOME}/.claude/lib/plan-resolve.sh"
+# shellcheck source=../lib/plan-resolve.sh
+if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
+# <<< plan-resolve.sh
+declare -F _borg_plan_resolve >/dev/null || exit 0
+
 MODE=$(_borg_session_mode "$CWD")
 
 # Agent-routing card, injected into BOTH session modes (the Queen launches the Workflow fan-outs).
@@ -99,33 +109,13 @@ _orch_humanize_age() {
     printf '%dd ago' $(( delta / 86400 ))
 }
 
-# The in-flight directive's path (<root>/docs/plans/directives/<slug>.md), or nothing: PROJECT_PLAN.md is a relative
-# link to it (#538), and it is the plan, not a pending directive, so the listings below leave it out.
-_inflight_directive() {
-    local root="$1" target
-    [[ -L "$root/PROJECT_PLAN.md" ]] || return 0
-    target=$(readlink "$root/PROJECT_PLAN.md" 2>/dev/null || true)
-    [[ -n "$target" ]] || return 0
-    [[ "$target" == /* ]] || target="$root/$target"
-    _phys_path "$target"
-}
-
-# A path with its directory resolved physically (cd -P), so an absolute link, ./docs/..., and /var vs /private/var
-# spellings of the same file compare equal. A missing directory leaves the path as given.
-_phys_path() {
-    local p="$1" d
-    if d=$(cd -P "${p%/*}" 2>/dev/null && pwd -P) && [[ -n "$d" ]]; then
-        printf '%s/%s' "$d" "${p##*/}"
-    else
-        printf '%s' "$p"
-    fi
-}
-
+# The in-flight directive is the plan, not a pending directive (#538), so the listings below leave it out:
+# `_borg_plan_inflight` names it, and `_borg_phys_path` compares by physical path.
 _orch_next_hint() {
     local proj_path="$1"
     [[ -z "$proj_path" || ! -d "$proj_path" ]] && { printf '(idle)'; return; }
     local cp next_line dir_file dname inflight
-    inflight=$(_inflight_directive "$proj_path")
+    inflight=$(_borg_plan_inflight "$proj_path")
     cp=$(find "$proj_path/.borg/checkpoints" -maxdepth 1 -name "*.md" 2>/dev/null \
         | sort -r | head -1 || true)
     if [[ -n "$cp" && -f "$cp" ]]; then
@@ -142,7 +132,7 @@ _orch_next_hint() {
     local cand
     dir_file=""
     while IFS= read -r cand; do
-        [[ -n "$inflight" && "$(_phys_path "$cand")" == "$inflight" ]] && continue
+        [[ -n "$inflight" && "$(_borg_phys_path "$cand")" == "$inflight" ]] && continue
         dir_file="$cand"
         break
     done < <(find "$proj_path/docs/plans/directives" -maxdepth 1 -name "*.md" 2>/dev/null | sort -r)
@@ -293,7 +283,7 @@ if [[ -n "$CWD" && -L "$CWD/PROJECT_PLAN.md" && ! -e "$CWD/PROJECT_PLAN.md" ]]; 
     _pm+="so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <date>-<slug> "
     _pm+="for the directive you are working on, or /borg-plan for a new one."
     CONTEXT_PARTS+=("$_pm")
-elif [[ -n "$CWD" && ! -f "$CWD/PROJECT_PLAN.md" ]]; then
+elif [[ -n "$CWD" ]] && { _plan_file=$(_borg_plan_resolve "$CWD") || _plan_file=""; [[ ! -f "$_plan_file" ]]; }; then
     CONTEXT_PARTS+=("WORKFLOW REQUIREMENT — NO PROJECT_PLAN.md FOUND
 
 Before writing any code this session:
@@ -416,9 +406,9 @@ fi
 DIRECTIVES_DIR="$CWD/docs/plans/directives"
 if [[ -d "$DIRECTIVES_DIR" ]]; then
     _directive_lines=""
-    _inflight=$(_inflight_directive "$CWD")
+    _inflight=$(_borg_plan_inflight "$CWD")
     while IFS= read -r -d '' _dfile; do
-        [[ -n "$_inflight" && "$(_phys_path "$_dfile")" == "$_inflight" ]] && continue
+        [[ -n "$_inflight" && "$(_borg_phys_path "$_dfile")" == "$_inflight" ]] && continue
         _dname="${_dfile##*/}"
         # Extract the first non-blank line that is a heading or italic text after the H1;
         # prefer the ## Objective section's first content line as the summary.
