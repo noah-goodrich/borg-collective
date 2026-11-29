@@ -23,6 +23,7 @@ Subcommands (every grading line is `CHECK pass|fail|skip <id> <message>`):
   mutations <dir>                   print `<kind> <verdict> <target> <recorded|synthetic>` per mutation, for the harness
   reducer <dir>                     re-reduce every recorded stream and compare with its recorded trace
   env <repo> <wf_run> <script_rel> <stray> <criteria>   the offline environment proofs that need no tool but python
+  canon <table.tsv>                 run every row of canon-cases.tsv through _canon_path
   snapshot <repo> <home>            print the sandbox facts (file hashes, local settings, home settings hash) as JSON
   reduce <stream.jsonl> <meta.json> print the trace for one run
   scan <dir>                        refuse-list scan of a committed recording
@@ -216,10 +217,29 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
+_PRIVATE_RE = re.compile(r"""(?<![^\s"'=(:])/private/(var|tmp)/""")
+
+
 def _canon_path(text: str) -> str:
     """One spelling for a sandbox path: no doubled slash (a TMPDIR that ends in "/" gives `T//x`) and no /private prefix
-    (macOS /var and /tmp are symlinks into /private, and a model may report either). URLs keep their `://`."""
-    return re.sub(r"(?<!:)/{2,}", "/", text).replace("/private/var/", "/var/").replace("/private/tmp/", "/tmp/")
+    (macOS /var and /tmp are symlinks into /private, and a model may report either). URLs keep their `://`. /private is
+    stripped only where a path starts (the string start, or after whitespace, a quote, `=`, `(` or `:`), so
+    /Users/u/private/tmp/x is untouched. allow-write.sh canon() is the same rule; canon-cases.tsv drives both."""
+    return _PRIVATE_RE.sub(r"/\1/", re.sub(r"(?<!:)/{2,}", "/", text))
+
+
+def canon_cases(table: Path) -> list[tuple[str, str, str]]:
+    """Every row of the shared table through _canon_path: (verdict, id, message)."""
+    out: list[tuple[str, str, str]] = []
+    rows = [ln for ln in table.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    for n, row in enumerate(rows, 1):
+        want_in, _, want_out = row.partition("\t")
+        got = _canon_path(want_in)
+        verdict = "pass" if got == want_out else "fail"
+        out.append((verdict, f"canon{n}", f"_canon_path({want_in!r}) -> {got!r}, the table says {want_out!r}"))
+    if not rows:
+        out.append(("fail", "canon0", f"the canon table {table} has no rows"))
+    return out
 
 
 def grade_rs2(trace: dict) -> Verdict:
@@ -1822,6 +1842,8 @@ def main(argv: list[str]) -> int:
             log = Path(args[2]) if len(args) == 3 else None
             print(json.dumps(snapshot(Path(args[0]), Path(args[1]), log), sort_keys=True))
             return 0
+        if cmd == "canon" and len(args) == 1:
+            return _emit(canon_cases(Path(args[0])))
         if cmd == "skills" and len(args) == 1:
             return _emit(skill_proofs(Path(args[0])))
         if cmd == "srctext" and len(args) == 5:

@@ -319,6 +319,7 @@ run_cases() {
     # SANITIZE: refuse each planted leak and write nothing, accept a clean run ---------------------------------------------
     _sanitize_cases
     _allow_write_cases
+    _canon_cases
     "$PYTHON" "$HERE/check.py" scan "$REC" > "$OUT/scan.txt" 2>&1
     summarize "sanitize: the committed recording holds nothing the sanitizer refuses" "$OUT/scan.txt"
 }
@@ -411,6 +412,27 @@ _plant_run() {
 
 # The BG1 hook allows exactly one file; the model may spell its path with or without /private (the harness records the
 # physical one) or with a doubled slash, and any other file must stay undecided.
+# The one table (canon-cases.tsv) drives check.py's _canon_path and the hook's canon(): a disagreement is a failure here.
+_canon_cases() {
+    local table="$HERE/canon-cases.tsv" input expected got n=0 hook_bad=0
+    "$PYTHON" "$HERE/check.py" canon "$table" > "$OUT/canon.txt" 2>&1
+    summarize "CANON check.py _canon_path agrees with canon-cases.tsv" "$OUT/canon.txt"
+    while IFS="$(printf '\t')" read -r input expected; do
+        case "$input" in ""|"#"*) continue ;; esac
+        n=$((n+1))
+        got="$(bash "$HERE/allow-write.sh" --canon "$input")"
+        if [ "$got" != "$expected" ]; then
+            hook_bad=1
+            bad "CANON allow-write.sh canon '$input' gave '$got', the table says '$expected'"
+        fi
+    done < "$table"
+    if [ "$n" -gt 0 ] && [ "$hook_bad" -eq 0 ]; then
+        ok "CANON allow-write.sh canon agrees with canon-cases.tsv on all $n rows"
+    elif [ "$n" -eq 0 ]; then
+        bad "CANON canon-cases.tsv has no rows"
+    fi
+}
+
 _allow_write_cases() {
     local want="/private/var/folders/zz/T/sb/repo/.claude/settings.local.json" path out bad_n=0
     local other="/var/folders/zz/T/sb/repo/other.json" hook="$HERE/allow-write.sh"
@@ -418,7 +440,24 @@ _allow_write_cases() {
         skip "ALLOWWRITE jq not found -- the hook reads its payload with jq"
         return 0
     fi
-    for path in "$want" "${want#/private}" "${want/T\/sb/T\/\/sb}"; do
+    local doubled="/private/var/folders/zz/T//sb/repo/.claude/settings.local.json"
+    local unprefixed="/var/folders/zz/T/sb/repo/.claude/settings.local.json"
+    # The spellings are literals, not a ${var/pat/rep} rewrite: bash 3.2 (macOS /bin/bash) keeps the backslashes of
+    # `T\/\/sb` and bash 5 does not, and a payload with literal backslashes only passed because JSON decodes `\/`.
+    local collapsed
+    collapsed="$(printf '%s' "$doubled" | sed 's#//*#/#g')"
+    case "$doubled" in
+        *T//sb/*) ;;
+        *) bad "ALLOWWRITE the doubled spelling under test has no doubled slash: $doubled"; return 0 ;;
+    esac
+    if [ "${want#/private}" != "$unprefixed" ] || [ "$collapsed" != "$want" ]; then
+        bad "ALLOWWRITE the spellings under test are not the intended ones (unprefixed $unprefixed, doubled $doubled)"
+        return 0
+    fi
+    for path in "$want" "$unprefixed" "$doubled"; do
+        case "$path" in
+            *\\*) bad_n=1; bad "ALLOWWRITE the payload path holds a backslash: $path"; continue ;;
+        esac
         out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
         case "$out" in
             *'"behavior":"allow"'*) ;;
@@ -462,6 +501,12 @@ _sanitize_cases() {
     else
         bad "sanitize refused a clean run -- $(head -1 "$OUT/plant-clean.txt")"
     fi
+    dest="$OUT/plant-out/RS1.stream.jsonl"
+    if [ -f "$dest" ] && ! grep -q '11111111-2222' "$dest" && ! grep -q '"system"' "$dest"; then
+        ok "sanitize strips the init event and every session id from the stream it writes"
+    else
+        bad "sanitize left the init event or a session id in the stream"
+    fi
     # A sandbox the harness recorded by its physical path (pwd -P): the model may report either spelling of it.
     for label in /private/var/folders/zz/T/sbplant /private/tmp/sbplant; do
         rm -rf "$OUT/plant" "$OUT/plant-out"
@@ -473,15 +518,6 @@ _sanitize_cases() {
             bad "sanitize failed on the unprefixed spelling of $label -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
-    rm -rf "$OUT/plant" "$OUT/plant-out"
-    _plant_run "$OUT/plant" "all clear"
-    "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-clean.txt" 2>&1
-    dest="$OUT/plant-out/RS1.stream.jsonl"
-    if [ -f "$dest" ] && ! grep -q '11111111-2222' "$dest" && ! grep -q '"system"' "$dest"; then
-        ok "sanitize strips the init event and every session id from the stream it writes"
-    else
-        bad "sanitize left the init event or a session id in the stream"
-    fi
 }
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then

@@ -15,13 +15,22 @@
 # "no opinion": the normal permission flow runs). Always exits 0, so a parse failure can never block a tool.
 
 set -u
+# One spelling of a path: no doubled slash (a URL's `://` is kept) and no /private prefix on /var or /tmp, stripped
+# only where a path STARTS (start of the string, or after whitespace, a quote, `=`, `(` or `:`), so /Users/u/private/tmp/x
+# is left alone. macOS /var and /tmp are symlinks into /private, and the model may write either spelling of the sandbox
+# the harness recorded by its physical path. check.py's _canon_path is the same rule; evals/orchestrator-skills/
+# canon-cases.tsv drives both, so they cannot drift. `allow-write.sh --canon <text>` prints the canon of its argument.
+canon() {
+    printf '%s' "$1" | sed -E -e 's#(^|[^:])//+#\1/#g' -e "s#(^|[[:space:]\"'=(:])/private/(var|tmp)/#\1/\2/#g"
+}
+if [ "${1:-}" = "--canon" ]; then
+    canon "${2:-}"
+    exit 0
+fi
 payload="$(cat)"
 want="${EVAL_ALLOW_WRITE:-}"
 [ -n "$want" ] || exit 0
 got="$(printf '%s' "$payload" | jq -r '.tool_input.file_path // empty' 2>/dev/null)"
-# One spelling of a path: no doubled slash and no /private prefix (macOS /var and /tmp are symlinks into /private, and
-# the model may write either spelling of the sandbox the harness recorded by its physical path).
-canon() { printf '%s' "$1" | sed -E -e 's#//+#/#g' -e 's#^/private/(var|tmp)/#/\1/#'; }
 if [ -n "$got" ] && [ "$(canon "$got")" = "$(canon "$want")" ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
 fi
