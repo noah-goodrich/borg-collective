@@ -1953,6 +1953,39 @@ EOF
     [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/a.md" ]
 }
 
+@test "contract: start replaces a dangling PROJECT_PLAN.md link and says so (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_dangling"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# B\n' > "$repo/docs/plans/directives/b.md"
+    ln -s docs/plans/directives/gone.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start b"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing dangling PROJECT_PLAN.md -> docs/plans/directives/gone.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/b.md" ]
+    [ -e "$repo/PROJECT_PLAN.md" ]
+}
+
+@test "contract: _borg_read_directives leaves the in-flight directive out of the pending list (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/read_dirs_repo"
+    mkdir -p "$repo/docs/plans/directives"
+    printf '# Flying\n' > "$repo/docs/plans/directives/flying.md"
+    printf '# Waiting\n' > "$repo/docs/plans/directives/waiting.md"
+
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "2" ]
+
+    ln -s docs/plans/directives/flying.md "$repo/PROJECT_PLAN.md"
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "1" ]
+    [[ "$output" == *"waiting"* ]] || false
+    [[ "$output" != *"flying"* ]] || false
+}
+
 @test "contract: start errors cleanly on a directive slug that does not exist" {
     local repo="${BATS_TEST_TMPDIR}/start_repo_missing"
     mkdir -p "$repo/docs/plans/directives"

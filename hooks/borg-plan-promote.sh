@@ -3,21 +3,24 @@
 #
 # Fires on Edit, Write, NotebookEdit tool calls (and Cortex Code CLI's lowercase edit, write).
 # When Claude Code exits plan mode (ExitPlanMode) and the user proceeds to implementation, this hook captures the plan
-# and writes it to docs/plans/directives/<date>-<slug>.md, linking PROJECT_PLAN.md to it (never tracked, #538), before the first file edit — silently,
-# without blocking.
+# and writes it to docs/plans/directives/<date>-<slug>.md, linking PROJECT_PLAN.md to it (never tracked, #538), before
+# the first file edit — silently, without blocking.
 #
 # Gates:
 #   1. Repository-mode only (not orchestrator).
-#   2. Edit target must be inside the repo working tree.
+#   2. Edit target must be inside the repo working tree, and must not itself be a docs/plans/directives/*.md file
+#      (that call is /borg-plan creating the directive: one creator wins).
 #   3. cwd must be a git repo (used to find repo root).
-#   4. No existing PROJECT_PLAN.md (file or link) at the root, nor the legacy docs/plans/PROJECT_PLAN.md.
+#   4. No existing PROJECT_PLAN.md (a file or a live link; a dangling link is no plan) at the root, nor the legacy
+#      docs/plans/PROJECT_PLAN.md.
 #   5. Session JSONL must contain an ExitPlanMode tool call since the most recent
 #      non-meta user message (i.e. the current user turn).
 #
 # Cortex Code CLI branch (PostToolUse on ExitPlanMode): Cortex's transcript is a conversations/<id>.json file, not
 # the Claude JSONL gate 5 reads, so the branch below reads the plan from tool_input.plan instead. It applies gates 1,
-# 3 and 4, writes the directive and link as above, and also overwrites the team plan file .cortex/plans/plan-<task-id>.md
-# the response names (never the plan_<timestamp>.md files Cortex writes itself). The Claude path is unchanged.
+# 3 and 4, writes the directive and link as above, and also overwrites the team plan file
+# .cortex/plans/plan-<task-id>.md the response names (never the plan_<timestamp>.md files Cortex writes itself). The
+# Claude path is unchanged.
 #
 # Always exits 0 — never blocks. On any unexpected failure, logs a debug line to
 # ~/.local/state/borg/plan-promote-debug.log and exits 0.
@@ -45,26 +48,44 @@ _debug() {
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
 # Sets PLAN_DIRECTIVE to the directive's repository-relative path; returns 1 after a debug line on any failure.
 _promote_plan() {
-    local root="$1" text="$2" slug date_prefix rel exclude
-    date_prefix=$(date -u +%Y-%m-%d)
-    # shellcheck disable=SC2016  # the backtick is literal: the annotation is written `- Plan-slug: `<date>-<slug>``
-    slug=$(printf '%s\n' "$text" | sed -n 's/^[-*][[:space:]]*Plan-slug:[[:space:]]*`\{0,1\}\([A-Za-z0-9._-]*\).*/\1/p' | head -1)
-    [[ -n "$slug" ]] || slug="session-plan"
-    [[ "$slug" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}- ]] || slug="${date_prefix}-${slug}"
+    local root="$1" text="$2" slug rel exclude tmp declared=0
+    # The declared `- Plan-slug:` is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and
+    # the manifest use, so it names the directive file exactly. Only a plan that declares none gets the dated fallback.
+    tmp=$(mktemp 2>/dev/null) || tmp=""
+    if [[ -n "$tmp" ]] && declare -F _borg_plan_declared_slug >/dev/null; then
+        printf '%s\n' "$text" > "$tmp" 2>/dev/null || true
+        slug=$(_borg_plan_declared_slug "$tmp" 2>/dev/null) || slug=""
+    fi
+    [[ -n "$tmp" ]] && rm -f "$tmp"
+    # A slug becomes a filename: refuse anything that could leave docs/plans/directives/.
+    if [[ -n "${slug:-}" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+        declared=1
+    else
+        slug="$(date -u +%Y-%m-%d)-session-plan"
+    fi
     rel="docs/plans/directives/${slug}.md"
-    # Never overwrite a directive that is already there: a second promotion in a day keeps both.
-    [[ -e "${root}/${rel}" ]] && rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
-    mkdir -p "${root}/docs/plans/directives" 2>/dev/null || { _debug "failed to create ${root}/docs/plans/directives"; return 1; }
+    if [[ -e "${root}/${rel}" ]]; then
+        # A declared slug is one directive: its file already exists (the agent's own write won), so there is nothing
+        # to create and nothing to link. An undeclared one keeps both: a second promotion in a day is a variant.
+        [[ "$declared" -eq 1 ]] && { _debug "directive ${rel} already exists; not promoting"; return 1; }
+        rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
+    fi
+    mkdir -p "${root}/docs/plans/directives" 2>/dev/null \
+        || { _debug "failed to create ${root}/docs/plans/directives"; return 1; }
     {
-        printf '<!-- auto-promoted from session plan by borg-plan-promote.sh at %s -->\n\n' "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+        printf '<!-- auto-promoted from session plan by borg-plan-promote.sh at %s -->\n\n' \
+            "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
         printf '%s\n' "$text"
     } > "${root}/${rel}" 2>/dev/null || { _debug "failed to write ${root}/${rel}"; return 1; }
-    ln -s "$rel" "${root}/PROJECT_PLAN.md" 2>/dev/null || { _debug "failed to link ${root}/PROJECT_PLAN.md"; return 1; }
+    # -n replaces a dangling link from an earlier plan (the gates treat it as no plan).
+    ln -sfn "$rel" "${root}/PROJECT_PLAN.md" 2>/dev/null \
+        || { _debug "failed to link ${root}/PROJECT_PLAN.md"; return 1; }
     exclude=$(git -C "$root" rev-parse --git-path info/exclude 2>/dev/null || true)
     if [[ -n "$exclude" ]]; then
         [[ "$exclude" == /* ]] || exclude="${root}/${exclude}"
         mkdir -p "${exclude%/*}" 2>/dev/null || true
-        grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null || { printf '%s\n' '/PROJECT_PLAN.md' >> "$exclude"; } 2>/dev/null || true
+        grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null \
+            || { printf '%s\n' '/PROJECT_PLAN.md' >> "$exclude"; } 2>/dev/null || true
     fi
     PLAN_DIRECTIVE="$rel"
 }
@@ -93,6 +114,15 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # <<< borg-hooks.sh
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# >>> promote-next.sh: the shared `- Plan-slug:` reader (_borg_plan_declared_slug); build-plugin.sh inlines the lib here
+_borg_slug_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_slug_dir" == "${BASH_SOURCE[0]}" ]] && _borg_slug_dir=.
+_borg_slug_lib="$_borg_slug_dir/../lib/promote-next.sh"
+[[ -f "$_borg_slug_lib" ]] || _borg_slug_lib="${HOME}/.claude/lib/promote-next.sh"
+# shellcheck source=../lib/promote-next.sh
+if [[ -f "$_borg_slug_lib" ]]; then source "$_borg_slug_lib" 2>/dev/null || true; fi
+# <<< promote-next.sh
+
 MODE=$(_borg_session_mode "$CWD")
 [[ "$MODE" == "orchestrator" ]] && exit 0
 
@@ -120,8 +150,9 @@ if [[ "$HOOK_EVENT" == "PostToolUse" ]]; then
     REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)
     [[ -z "$REPO_ROOT" ]] && exit 0
 
-    # Gate 4: no existing PROJECT_PLAN.md, at the root (file or link, even a dangling one) or the legacy docs/plans/ spot.
-    if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -L "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
+    # Gate 4: no existing PROJECT_PLAN.md at the root (a file or a live link: a dangling link is no plan, #538) or at
+    # the legacy docs/plans/ spot.
+    if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
         exit 0
     fi
 
@@ -171,6 +202,12 @@ esac
 
 [[ -z "$_target_path" ]] && exit 0
 
+# A call that itself writes a directive (/borg-plan's output step) is the creator: promoting here would make this hook
+# create the very file the call is about to Write, so the call would fail and the plan would link the wrong file.
+case "$_target_path" in
+    */docs/plans/directives/*.md) exit 0 ;;
+esac
+
 # Skip edits targeting .claude/ dirs or global config (outside repository)
 case "$_target_path" in
     "${HOME}/.claude/"*|"${XDG_CONFIG_HOME:-$HOME/.config}/"*)
@@ -206,7 +243,7 @@ esac
 
 # ── Gate 4: no existing PROJECT_PLAN.md ──────────────────────────────────────
 
-if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -L "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
+if [[ -e "${REPO_ROOT}/PROJECT_PLAN.md" || -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" ]]; then
     exit 0
 fi
 
@@ -269,13 +306,15 @@ fi
 
 [[ -z "$PLAN_TEXT" ]] && exit 0
 
-# ── Promote the plan: directive under docs/plans/directives/, PROJECT_PLAN.md linked to it ──────────────
+# ── Promote the plan: directive under docs/plans/directives/, PROJECT_PLAN.md linked to it ────────
 
 _promote_plan "$REPO_ROOT" "$PLAN_TEXT" || exit 0
 
 # PreToolUse stderr on exit 0 goes to the debug log only (https://code.claude.com/docs/en/hooks,
 # "Exit code 0"). `systemMessage` is a universal JSON field shown to the user; deliberately NO
 # permissionDecision, so tool flow is untouched. Plain text, one object, only on promotion.
-jq -n --arg rel "$PLAN_DIRECTIVE" '{systemMessage: ("▸ borg: auto-promoted in-session plan to " + $rel + " (PROJECT_PLAN.md links to it)")}' 2>/dev/null || true
+jq -n --arg rel "$PLAN_DIRECTIVE" \
+    '{systemMessage: ("▸ borg: auto-promoted in-session plan to " + $rel + " (PROJECT_PLAN.md links to it)")}' \
+    2>/dev/null || true
 
 exit 0

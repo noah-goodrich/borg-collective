@@ -188,6 +188,13 @@ _build_plugin() {
     done
 }
 
+@test "build-plugin: the built plan-promote hook inlines the shared plan-slug reader" {
+    _build_plugin
+    grep -q '^_borg_plan_declared_slug()' "$PLUGIN/hooks/borg-plan-promote.sh"
+    run grep -qE '_borg_slug_lib|claude/lib|>>> promote-next' "$PLUGIN/hooks/borg-plan-promote.sh"
+    [ "$status" -ne 0 ]
+}
+
 @test "build-plugin: a built hook works with no lib anywhere" {
     _build_plugin
     printf '#!/bin/sh\nexit 0\n' > "$MOCK_BIN/borg"

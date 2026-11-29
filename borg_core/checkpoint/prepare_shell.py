@@ -101,10 +101,23 @@ def plan_path(root: str) -> str:
     return ""
 
 
+def plan_candidate(root: str) -> str:
+    """The first plan candidate that exists under `root` as a file, a link or a DANGLING link, else "".
+
+    `plan_path` answers "is there a readable plan"; this answers "is there anything at the plan's name", which is what
+    the tracked check needs: a tracked link whose target is missing is the likeliest leak shape (#538)."""
+    for candidate in PLAN_CANDIDATES:
+        path = os.path.join(root, candidate)
+        if os.path.lexists(path):
+            return path
+    return ""
+
+
 def plan_tracked(root: str, plan: str, budget: Budget) -> bool:
     """True when git TRACKS `plan` (#538: `PROJECT_PLAN.md` is a link to the in-flight directive and is never tracked).
 
-    A tracked plan is a leak from another branch, not this worktree's own plan, so the caller must not reconcile it.
+    A tracked plan is still READ as the plan (every other repository tracks its plan until it migrates, and link-up
+    reconciles it as before); the caller only warns and names the `git rm --cached` migration step.
     `git ls-files --error-unmatch` exits 0 only for a tracked path; any other outcome (untracked, not a repository,
     no git, budget spent) reads as "not tracked", which keeps today's behaviour."""
     if not plan or not shutil.which("git"):
@@ -299,9 +312,8 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         lambda: prepare.first_free_path(root, name_shell.checkpoint_stem(session, now()), os.path.exists),
     )
     plan = reader.step("plan lookup", "", lambda: plan_path(root))
-    tracked = reader.step("plan tracked check", "", lambda: plan if plan_tracked(root, plan, budget) else "")
-    if tracked:
-        plan = ""
+    named = plan_candidate(root)
+    tracked = reader.step("plan tracked check", "", lambda: named if plan_tracked(root, named, budget) else "")
     source = reader.step("source dir", "unknown", source_dir)
     git = reader.step("git status", (None, "git status failed"), lambda: git_status(root, budget))
     manifest = reader.step(

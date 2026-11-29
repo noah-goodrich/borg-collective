@@ -2924,15 +2924,19 @@ cmd_start() {
     # PROJECT_PLAN.md is never tracked (#538): it is a relative link to the in-flight directive, so editing the plan
     # edits the directive, and the directive is what gets tracked, merged and later archived.
     local plan="$root/PROJECT_PLAN.md"
-    if [[ -L "$plan" && "$(readlink "$plan")" == "$rel" ]]; then
+    if [[ -L "$plan" && "$(readlink "$plan")" == "$rel" && -e "$plan" ]]; then
         :
-    elif [[ -e "$plan" || -L "$plan" ]]; then
+    elif [[ -L "$plan" && ! -e "$plan" ]]; then
+        # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
+        info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
+        ln -sfn "$rel" "$plan"
+    elif [[ -e "$plan" ]]; then
         die "already in-flight: $plan — assimilate or sever first"
     else
         ln -s "$rel" "$plan"
     fi
 
-    # info/exclude lives in the shared git dir, so one line covers every worktree of the clone without a .gitignore edit.
+    # info/exclude lives in the shared git dir, so one line covers every worktree of the clone with no .gitignore edit.
     local exclude
     exclude=$(git -C "$root" rev-parse --git-path info/exclude 2>/dev/null) || exclude=""
     if [[ -n "$exclude" ]]; then

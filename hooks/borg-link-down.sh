@@ -99,10 +99,22 @@ _orch_humanize_age() {
     printf '%dd ago' $(( delta / 86400 ))
 }
 
+# The in-flight directive's path (<root>/docs/plans/directives/<slug>.md), or nothing: PROJECT_PLAN.md is a relative
+# link to it (#538), and it is the plan, not a pending directive, so the listings below leave it out.
+_inflight_directive() {
+    local root="$1" target
+    [[ -L "$root/PROJECT_PLAN.md" ]] || return 0
+    target=$(readlink "$root/PROJECT_PLAN.md" 2>/dev/null || true)
+    [[ -n "$target" ]] || return 0
+    [[ "$target" == /* ]] || target="$root/$target"
+    printf '%s' "$target"
+}
+
 _orch_next_hint() {
     local proj_path="$1"
     [[ -z "$proj_path" || ! -d "$proj_path" ]] && { printf '(idle)'; return; }
-    local cp next_line dir_file dname
+    local cp next_line dir_file dname inflight
+    inflight=$(_inflight_directive "$proj_path")
     cp=$(find "$proj_path/.borg/checkpoints" -maxdepth 1 -name "*.md" 2>/dev/null \
         | sort -r | head -1 || true)
     if [[ -n "$cp" && -f "$cp" ]]; then
@@ -117,7 +129,7 @@ _orch_next_hint() {
         fi
     fi
     dir_file=$(find "$proj_path/docs/plans/directives" -maxdepth 1 -name "*.md" 2>/dev/null \
-        | sort -r | head -1 || true)
+        | { grep -vxF "$inflight" || true; } | sort -r | head -1 || true)
     if [[ -n "$dir_file" ]]; then
         dname="${dir_file##*/}"
         printf 'directive: %s' "${dname%.md}"
@@ -258,8 +270,13 @@ if [[ -n "$container" ]]; then
     CONTEXT_PARTS+=("Devcontainer running: $container")
 fi
 
-# Plan-mode nudge: fire when no PROJECT_PLAN.md exists
-if [[ -n "$CWD" && ! -f "$CWD/PROJECT_PLAN.md" ]]; then
+# Plan-mode nudge: fire when no PROJECT_PLAN.md exists. A link whose target is missing is no plan (#538), and is named.
+if [[ -n "$CWD" && -L "$CWD/PROJECT_PLAN.md" && ! -e "$CWD/PROJECT_PLAN.md" ]]; then
+    _dangling_target=$(readlink "$CWD/PROJECT_PLAN.md" 2>/dev/null || true)
+    CONTEXT_PARTS+=("PROJECT_PLAN.md IS A DANGLING LINK to ${_dangling_target}: the directive it points at is gone, "\
+"so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <slug> for the directive you are working "\
+"on, or /borg-plan for a new one.")
+elif [[ -n "$CWD" && ! -f "$CWD/PROJECT_PLAN.md" ]]; then
     CONTEXT_PARTS+=("WORKFLOW REQUIREMENT — NO PROJECT_PLAN.md FOUND
 
 Before writing any code this session:
@@ -275,11 +292,16 @@ If this is exploratory/investigative work with no deliverable, state that explic
 and you may proceed without /borg-plan.")
 fi
 
-# Tracked-plan guard (#538): PROJECT_PLAN.md is an untracked link to the in-flight directive, so a TRACKED one is a leak
-# from another branch, not this worktree's own plan. Say so and point at the cleanup instead of treating it as current.
-if [[ -n "$CWD" && -e "$CWD/PROJECT_PLAN.md" ]] \
+# Tracked-plan guard (#538): PROJECT_PLAN.md is meant to be an untracked link to the in-flight directive. A repository
+# that has not migrated still tracks it; it is still read as the plan (expand before contract), so this only warns.
+# -L as well as -e: a tracked link whose target is missing is the likeliest leak shape.
+if [[ -n "$CWD" && ( -e "$CWD/PROJECT_PLAN.md" || -L "$CWD/PROJECT_PLAN.md" ) ]] \
     && git -C "$CWD" ls-files --error-unmatch PROJECT_PLAN.md >/dev/null 2>&1; then
-    CONTEXT_PARTS+=("PROJECT_PLAN.md IS TRACKED BY GIT IN THIS WORKTREE. borg never tracks it: it is an untracked link to the in-flight directive in docs/plans/directives/. Treat it as a leaked plan from another branch, not this worktree's own. Cleanup: git rm --cached PROJECT_PLAN.md, move its content to docs/plans/directives/<date>-<slug>.md (or archive it under docs/plans/assimilated/ if it shipped), then borg start <slug> to link the plan you are working on.")
+    CONTEXT_PARTS+=("PROJECT_PLAN.md IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps it as an untracked link to the "\
+"in-flight directive in docs/plans/directives/; this one has not been migrated yet. It is still your plan, so keep "\
+"using it. Migration step when convenient: git rm --cached PROJECT_PLAN.md, move its content to "\
+"docs/plans/directives/<date>-<slug>.md (or archive it under docs/plans/assimilated/ if it shipped), then borg start "\
+"<slug> to link the plan you are working on.")
 fi
 
 # Memory-gate verdict — Phase 1.6 of the cairn-decommission directive. bin/borg-memory-gate
@@ -375,7 +397,9 @@ fi
 DIRECTIVES_DIR="$CWD/docs/plans/directives"
 if [[ -d "$DIRECTIVES_DIR" ]]; then
     _directive_lines=""
+    _inflight=$(_inflight_directive "$CWD")
     while IFS= read -r -d '' _dfile; do
+        [[ -n "$_inflight" && "$_dfile" == "$_inflight" ]] && continue
         _dname="${_dfile##*/}"
         # Extract the first non-blank line that is a heading or italic text after the H1;
         # prefer the ## Objective section's first content line as the summary.

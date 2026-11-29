@@ -88,9 +88,14 @@ def test_plan_is_none_when_absent_and_a_path_when_present():
 
 def test_plan_tracked_line_appears_only_for_a_tracked_plan():
     assert not [line for line in prepare.render(_facts()).splitlines() if line.startswith("PLAN_TRACKED")]
-    lines = prepare.render(_facts(plan_tracked="/work/repo/PROJECT_PLAN.md")).splitlines()
-    assert "PLAN: none" in lines
-    assert "PLAN_TRACKED: /work/repo/PROJECT_PLAN.md" in lines
+    lines = prepare.render(
+        _facts(plan="/work/repo/PROJECT_PLAN.md", plan_tracked="/work/repo/PROJECT_PLAN.md")
+    ).splitlines()
+    assert "PLAN: /work/repo/PROJECT_PLAN.md" in lines
+    tracked = [line for line in lines if line.startswith("PLAN_TRACKED: /work/repo/PROJECT_PLAN.md")]
+    assert len(tracked) == 1
+    assert "git rm --cached PROJECT_PLAN.md" in tracked[0]
+    assert "leak" not in tracked[0]
 
 
 def test_borg_source_dir_is_a_path_line_and_unknown_by_default():

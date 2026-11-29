@@ -173,7 +173,8 @@ below before presenting it for confirmation.
 1. Present the shipping actions as a numbered list:
    - Archive the directive on the PR branch, BEFORE the merge: `git mv` it from `docs/plans/directives/<slug>.md`
      to `docs/plans/assimilated/<slug>.md` with checkboxes marked + ship date, commit and push, so the archive
-     lands on main with the work (`PROJECT_PLAN.md` is an untracked link to that directive; see Plan Archival Format)
+     lands on main with the work (`PROJECT_PLAN.md` is an untracked link to that directive; re-point it at the
+     archived path right after the `git mv`; see Plan Archival Format)
    - Merge PR (show exact `gh pr merge` command)
    - Any plan-specific ship definition steps
    - Run 03-followup extensions (see below) — only after the merge has been confirmed
@@ -226,13 +227,16 @@ developer to resolve manually.
 
 ### Plan Archival Format
 
-`PROJECT_PLAN.md` is never tracked (#538): it is a relative symlink to the in-flight directive, so the directive
-itself is what gets archived, and it is archived on the PR branch before the merge. A tracked `PROJECT_PLAN.md`
-(`git ls-files --error-unmatch PROJECT_PLAN.md` succeeds) is a leak: `git rm --cached` it and move its content to
-`docs/plans/directives/<slug>.md` first, then archive as below.
+`PROJECT_PLAN.md` is meant to be untracked (#538): a relative symlink to the in-flight directive, so the directive
+itself is what gets archived, and it is archived on the PR branch before the merge. A `PROJECT_PLAN.md` that git
+still tracks (`git ls-files --error-unmatch PROJECT_PLAN.md` succeeds) has not been migrated yet and is still the
+plan: archive it directly with `git mv PROJECT_PLAN.md docs/plans/assimilated/<slug>.md`, and skip the link steps.
 
 When archiving the plan:
 - `git mv` the directive the link points at (`readlink PROJECT_PLAN.md`) to `docs/plans/assimilated/<slug>.md`, then
+  IMMEDIATELY re-point the link at the archived path, because the move leaves it dangling and the later steps (the
+  ship-definition checks, Step 4c's `*Next:*` pointer) still read `PROJECT_PLAN.md`:
+  `ln -sfn docs/plans/assimilated/<slug>.md PROJECT_PLAN.md` (relative, from the repository root). Then
   edit the moved file in place and commit it on the PR branch, where `<slug>` is the plan's **declared**
   `- Plan-slug:` value — the same `_borg_plan_declared_slug PROJECT_PLAN.md` read Step 0.75 made.
   Do NOT compute it from the objective: Step 0.75 gated on the declared slug, so archiving under a
@@ -241,8 +245,8 @@ When archiving the plan:
 - Add `*Shipped: <today's date> — PR #<number> merged to main*` below the established date
 - Mark all acceptance criteria checkboxes as `[x]`
 - Append an "Additional Work Shipped" section if significant work happened beyond the criteria
-- Remove the dangling local link: `rm PROJECT_PLAN.md`. It is untracked, so this commits nothing; do it after the
-  merge, since the plan stays readable through the link until then
+- Remove the local link last: `rm PROJECT_PLAN.md`. It is untracked, so this commits nothing; do it after the
+  merge and after Step 4c, since the plan stays readable through the re-pointed link until then
 
 ### Step 4c: Chained Auto-Promotion
 

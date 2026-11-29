@@ -574,13 +574,59 @@ _cortex_accepted() {
     [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]]
 }
 
-@test "plan_promote: a dangling PROJECT_PLAN.md link counts as an existing plan" {
-    _write_jsonl_with_plan "$JSONL_PATH" "# New Plan\n\nShould not write."
+@test "plan_promote: a dangling PROJECT_PLAN.md link is no plan: it is replaced by the promotion" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# New Plan\n\n- Plan-slug: `2026-11-25-fresh`'
     ln -s docs/plans/directives/gone.md "$PLAN_PRIMARY"
 
     _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
 
     [ "$status" -eq 0 ]
-    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/gone.md" ]
-    [ ! -d "${FAKE_REPO}/docs/plans/directives" ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-fresh.md" ]
+    [ -e "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a Write to a docs/plans/directives file is the creator, so the hook does nothing" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+    [ ! -e "$PLAN_PRIMARY" ]
+
+    local target="${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md" ]
+    [ ! -L "$PLAN_PRIMARY" ]
+    [ -z "$output" ]
+}
+
+@test "plan_promote: a declared slug names the directive exactly, no date prefix added" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/widgets.md" ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
+}
+
+@test "plan_promote: an unsafe declared slug falls back to the dated name" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: ../../escape'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]]
+    [ ! -e "${FAKE_REPO}/escape.md" ]
+}
+
+@test "plan_promote: a declared slug whose directive already exists is left alone, not varianted or linked" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md")" = "agent wrote this" ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
 }

@@ -111,10 +111,20 @@ def test_plan_tracked_is_true_only_for_a_plan_git_tracks(tmp_path):
     assert prepare_shell.plan_tracked(str(repo), "", prepare_shell.Budget(20.0)) is False
 
 
-def test_a_tracked_plan_is_reported_not_reconciled(tmp_path):
+def test_a_tracked_plan_is_still_read_and_reported(tmp_path):
     repo = _git_repo(tmp_path)
     (repo / "PROJECT_PLAN.md").write_text("x")
     subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
+    facts = prepare_shell.gather(str(repo))
+    assert facts.plan.endswith("PROJECT_PLAN.md")
+    assert facts.plan_tracked.endswith("PROJECT_PLAN.md")
+
+
+def test_a_tracked_dangling_link_is_reported_and_is_no_plan(tmp_path):
+    repo = _git_repo(tmp_path)
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/gone.md")
+    subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
+    assert prepare_shell.plan_candidate(str(repo)) == str(repo / "PROJECT_PLAN.md")
     facts = prepare_shell.gather(str(repo))
     assert facts.plan == ""
     assert facts.plan_tracked.endswith("PROJECT_PLAN.md")

@@ -29,6 +29,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 VERSION_LINE = "borg checkpoint-prepare v1"
+PLAN_TRACKED_HINT = (
+    "(tracked by git; still read as the plan. Migrate: git rm --cached PROJECT_PLAN.md, move it to "
+    "docs/plans/directives/<date>-<slug>.md, then borg start <slug>)"
+)
 
 MAX_OUTPUT_BYTES = 24576
 MAX_BODY_BYTES = 6144
@@ -200,9 +204,10 @@ def _assemble(facts: Facts, body_limit: int) -> list[str]:
     ]
     lines.append(f"PLAN: {_one_line(facts.plan) if facts.plan else 'none'}")
     if facts.plan_tracked:
-        # Only when tracked, so the default document is byte-identical to before. PLAN is `none` in this case: a
-        # tracked plan is a leak, never reconciled as the worktree's own (#538).
-        lines.append(f"PLAN_TRACKED: {_one_line(facts.plan_tracked)}")
+        # Only when tracked, so the default document is byte-identical to before. PLAN still names the plan (a tracked
+        # plan is read as before, expand before contract); this line only warns, and PLAN is `none` when the tracked
+        # plan is a dangling link (#538).
+        lines.append(f"PLAN_TRACKED: {_one_line(facts.plan_tracked)} {PLAN_TRACKED_HINT}")
     lines.append(f"BORG_SOURCE_DIR: {_one_line(facts.source_dir)}")
     lines.extend(_git_block(facts.git_status, facts.git_reason))
     if facts.manifest_stem:

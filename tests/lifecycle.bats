@@ -392,6 +392,22 @@ EOF
     echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "You are the QUEEN"
 }
 
+@test "orchestrator overview directive fallback skips the in-flight directive (#538)" {
+    local orch_cwd="$HOME/dev"
+    mkdir -p "$orch_cwd" "$TEST_CWD/docs/plans/directives" "$TEST_CWD/.borg"
+    echo '{"status":"active"}' > "$TEST_CWD/.borg/state.json"
+    : > "$TEST_CWD/docs/plans/directives/zzz-flying.md"
+    : > "$TEST_CWD/docs/plans/directives/aaa-waiting.md"
+    ln -s docs/plans/directives/zzz-flying.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(printf '{"session_id":"orch-abc","cwd":"%s"}' "$orch_cwd")"
+
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"directive: aaa-waiting"* ]] || false
+    [[ "$ctx" != *"zzz-flying"* ]] || false
+}
+
 @test "start hook in orchestrator mode does NOT write to registry" {
     local orch_cwd="$HOME/dev"
     mkdir -p "$orch_cwd"
@@ -849,7 +865,7 @@ _dirty_repo() {
 
 # ─── #538: PROJECT_PLAN.md is never tracked ───────────────────────────────────
 
-@test "start hook names a tracked PROJECT_PLAN.md and points at the cleanup" {
+@test "start hook warns about a tracked PROJECT_PLAN.md, gives the migration step, and keeps it the plan" {
     git -C "$TEST_CWD" init -q
     : > "$TEST_CWD/PROJECT_PLAN.md"
     git -C "$TEST_CWD" add PROJECT_PLAN.md
@@ -859,6 +875,46 @@ _dirty_repo() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
     [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"leak"* ]] || false
+    [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
+}
+
+@test "start hook warns about a tracked PROJECT_PLAN.md link whose target is missing" {
+    git -C "$TEST_CWD" init -q
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+}
+
+@test "start hook names a dangling PROJECT_PLAN.md link and its target" {
+    git -C "$TEST_CWD" init -q
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS A DANGLING LINK to docs/plans/directives/gone.md"* ]] || false
+    [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
+}
+
+@test "start hook leaves the in-flight directive out of the active directives list" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
+        > "$TEST_CWD/docs/plans/directives/waiting.md"
+    ln -s docs/plans/directives/flying.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
 }
 
 @test "start hook stays quiet about a PROJECT_PLAN.md link that git does not track" {
