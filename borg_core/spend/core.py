@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, ToolUse, Transcript
+from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
 
-# What a PR create prints for the PR it opened: the bare URL, alone on its line. Grep, cat and echo output never is.
-_OWN_LINE = re.compile(r"^[ \t]*(" + PR_URL.pattern + r")[ \t\r]*$", re.MULTILINE)
 LONG_TOOL_S = 300
 IDLE_S = 300
 HOURS_S = 120 * 60
@@ -43,7 +40,6 @@ class Request:  # pylint: disable=too-many-instance-attributes
     write_1h: int
     read: int
     calls: tuple[tuple[str, float | None], ...]
-    prs: tuple[str, ...]
 
     @property
     def last_return(self) -> datetime:
@@ -112,28 +108,19 @@ def _merge(group: list[Assist]) -> Assist:
     )  # fmt: skip
 
 
-def _opened(tool: ToolUse, text: str) -> list[str]:
-    """The PR URLs a tool's result shows it opened: any URL for a found create, a lone-line URL for a possible one."""
-    if tool.pr:
-        return [match.group(0) for match in PR_URL.finditer(text)]
-    return [match.group(1) for match in _OWN_LINE.finditer(text)] if tool.maybe else []
-
-
 def _request(tr: Transcript, group: list[Assist]) -> Request:
     merged = _merge(group)
     end = max(a.ts for a in group)
     write_1h = merged.write_1h
     # No split reported: every cache-write token is a 5m write.
     write_5m = merged.write_5m if merged.write_5m is not None else max(merged.write_total - write_1h, 0)
-    calls: list[tuple[str, float | None]] = []
-    prs: list[str] = []
-    for tool in merged.tools:
-        done = tr.results.get(tool.id)
-        calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        prs.extend(_opened(tool, done[1]) if done else ())
+    calls = [
+        (tool.kind, (tr.results[tool.id] - end).total_seconds() if tool.id in tr.results else None)
+        for tool in merged.tools
+    ]
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
-        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
+        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls),
     )  # fmt: skip
 
 
@@ -206,22 +193,36 @@ def _agent_types(reqs: list[Request]) -> list[dict]:
     rows: dict[str, dict] = {}
     for req in reqs:
         label = req.agent_type or "unknown"
-        row = rows.setdefault(label, {"type": label, "count": 0, "cost": 0.0})
+        # `tokens` is deprecated: always 0, kept so a reader of --json keeps working until the contract step drops it.
+        row = rows.setdefault(label, {"type": label, "count": 0, "tokens": 0, "cost": 0.0})
         row["count"] += 1
         row["cost"] += req.cost
     return sorted(rows.values(), key=lambda r: -r["cost"])
 
 
-def _prs(transcripts: list[Transcript], reqs: list[Request], since, until) -> list[str]:
-    """PR URLs from PR-create tool results, plus the harness's own `pr-link` records, deduplicated by URL."""
-    found = [(r.start, url) for r in reqs for url in r.prs]
-    found += [
+def _earliest(pairs) -> dict[str, datetime]:
+    first: dict[str, datetime] = {}
+    for ts, url in pairs:
+        if url not in first or ts < first[url]:
+            first[url] = ts
+    return first
+
+
+def _prs(transcripts: list[Transcript], since, until) -> list[str]:
+    """The PRs the session opened, from the harness's `pr-link` records, one per URL, in the order first recorded.
+
+    A PR is dated by its earliest record, because Claude Code records a PR again whenever the session returns to it.
+    `gh pr create` on a branch that already has a PR prints that PR's URL after `already exists:`: such a URL is not
+    one this session opened unless a record of it came before that message.
+    """
+    opened = _earliest((ts, url) for tr in transcripts for ts, url in tr.pr_links)
+    old = _earliest((ts, url) for tr in transcripts for ts, url in tr.exists)
+    inside = [
         (ts, url)
-        for tr in transcripts
-        for ts, url in tr.pr_links
-        if (since is None or ts >= since) and (until is None or ts <= until)
+        for url, ts in opened.items()
+        if (since is None or ts >= since) and (until is None or ts <= until) and (url not in old or ts < old[url])
     ]
-    return list(dict.fromkeys(url for _, url in sorted(found)))
+    return [url for _, url in sorted(inside)]
 
 
 def _per(total: float, count: int) -> float | None:
@@ -239,7 +240,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
     total = sum(r.cost for r in reqs)
     main_cost, agent_cost = sum(r.cost for r in main), sum(r.cost for r in agents)
     parts = {p: sum(r.parts()[p] for r in reqs) for p in PARTS}
-    prs = _prs(transcripts, reqs, since, until)
+    prs = _prs(transcripts, since, until)
     causes = cold_causes(transcripts, keep)
     cold_cost = sum(r.write_cost for r in reqs if r.cold)
     unpriced = [r for r in reqs if not r.priced]

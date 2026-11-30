@@ -133,7 +133,7 @@ def test_window_bounds_on_request_start(session):
     rep = core.build_report(session, since=_at("10:00:01"), until=_at("10:03:00"))
     assert rep["requests"] == {"main": 2, "agents": 1, "total": 3}  # m2 10:01, m3 10:02, a1 10:03:00 (inclusive)
     assert rep["window"]["start"] == _at("10:01:00")
-    assert rep["prs"] == [PR101]  # PR 102 is created at 10:04:10, outside
+    assert rep["prs"] == [PR101]  # PR 102 is recorded at 10:04:13, outside
     assert rep["cold"]["by_cause"] == {core.FIRST: {"count": 1, "tokens": 41000, "cost": pytest.approx(0.201)}}
 
 
@@ -145,7 +145,7 @@ def test_empty_window_is_not_a_division_error(session):
 
 
 def _req(start: str, end: str, calls=()):
-    return core.Request("t", False, "", "claude-opus-5-5", _at(start), _at(end), 0, 0, 0, 0, 0, tuple(calls), ())
+    return core.Request("t", False, "", "claude-opus-5-5", _at(start), _at(end), 0, 0, 0, 0, 0, tuple(calls))
 
 
 def test_classify_cold_each_branch():
@@ -207,7 +207,8 @@ def test_write_split_edge_cases():
     assert [(r.write_5m, r.write_1h) for r in built] == [(100, 0), (70, 30)]
 
 
-def _pr_session(command: str, result: str, is_error: bool = False, result_at: str = "10:00:05"):
+def _pr_session(command: str, result: str, result_at: str = "10:00:05", links=(), key: str = "k"):
+    """One Bash call and its result; `links` are `(time, url)` pr-link records the harness wrote."""
     entries = [
         {
             "type": "assistant",
@@ -222,62 +223,102 @@ def _pr_session(command: str, result: str, is_error: bool = False, result_at: st
         {
             "type": "user",
             "timestamp": f"2026-11-27T{result_at}Z",
-            "message": {
-                "content": [{"type": "tool_result", "tool_use_id": "t1", "content": result, "is_error": is_error}]
-            },
-        },
-    ]
-    return parse.parse_transcript(entries, "k")
-
-
-def test_failed_pr_create_and_lookalike_commands_open_no_pr():
-    url = "https://github.com/o/r/pull/9"
-    failed = _pr_session("gh pr create --title x", f"a pull request already exists: {url}", is_error=True)
-    assert core.build_report([failed])["prs"] == []
-    grep = _pr_session("grep -rn 'gh pr create' docs", f"docs/a.md: see {url}")
-    assert core.build_report([grep])["prs"] == []
-    get = _pr_session("gh api -X GET repos/o/r/pulls -f state=open", f'[{{"html_url": "{url}"}}]')
-    assert core.build_report([get])["prs"] == []
-    made = _pr_session("gh pr create --title x", url)
-    assert core.build_report([made])["prs"] == [url]
-
-
-def test_agent_types_rows_carry_no_dead_tokens_key(report):
-    assert all(set(row) == {"type", "count", "cost"} for row in report["agents"]["by_type"])
-
-
-def test_one_pr_create_result_with_several_urls_counts_each():
-    """A looped `gh pr create` returns one string result holding several URLs among `remote:` noise."""
-    command = "mk() { gh pr create --title $1; }; for b in a b c; do mk $b; done"
-    result = (
-        "remote: \nremote: \nremote: \n"
-        "https://github.com/o/r/pull/556\nhttps://github.com/o/r/pull/557\nhttps://github.com/o/r/pull/558\n"
-        "https://github.com/o/r/pull/556"
-    )
-    entries = [
-        {
-            "type": "assistant",
-            "timestamp": "2026-11-27T10:00:00Z",
-            "message": {
-                "id": "m1",
-                "model": "claude-opus-5-5",
-                "usage": {"input_tokens": 1, "output_tokens": 1},
-                "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
-            },
-        },
-        {
-            "type": "user",
-            "timestamp": "2026-11-27T10:00:05Z",
             "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": result}]},
         },
+        *({"type": "pr-link", "timestamp": f"2026-11-27T{hms}Z", "prUrl": url} for hms, url in links),
     ]
-    tr = parse.parse_transcript(entries, "k", agent=True)
-    reqs = core.build_requests(tr)
-    expected = tuple(f"https://github.com/o/r/pull/{n}" for n in (556, 557, 558, 556))
-    assert reqs[0].prs == expected
-    assert core.build_report([tr])["prs"] == list(dict.fromkeys(expected))
+    return parse.parse_transcript(entries, key)
 
 
+def _prs(*transcripts, **window):
+    return core.build_report(list(transcripts), **window)["prs"]
+
+
+def test_agent_types_rows_keep_the_deprecated_tokens_key_at_zero(report):
+    """Round-3 finding 10: expand, migrate, contract. The always-0 `tokens` key stays until the contract step."""
+    assert all(set(row) == {"type", "count", "tokens", "cost"} for row in report["agents"]["by_type"])
+    assert all(row["tokens"] == 0 for row in report["agents"]["by_type"])
+
+
+NEW, OLD, THIRD = (f"https://github.com/o/r/pull/{n}" for n in (1, 2, 3))
+EXISTS = f'a pull request for branch "b" into branch "main" already exists:\n{OLD}'
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # round-3 findings 1, 6 and 7: command forms the deleted tokenizer misread; the pr-link record does not care
+        'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --body "$BODY"',
+        "cat <<EOF | bash\n$(gh pr create --fill)\nEOF",
+        "time -p gh pr create --fill",
+        "env -S 'gh pr create --fill'",
+        "printf '%s\\n' 'gh pr create --fill' | bash",
+        # forms quoted in the first three reviews
+        'url="$(gh pr create --fill)"',
+        "echo `gh pr create --fill`",
+        "bash <<< 'gh pr create'",
+        "sudo -u bot gh pr create",
+        "timeout -s KILL 60 gh pr create",
+        'bash -o pipefail -c "gh pr create"',
+        "gh -R o/r pr create",
+        "script -q /dev/null gh pr create --fill",
+        "make pr GH='gh pr create --fill'",
+        "gh pr create --fill && gh pr checks --watch",
+        "gh api -X POST repos/o/r/pulls -f title=t -f head=b -f base=main",
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { pullRequest { url } } }'",
+    ],
+)
+def test_a_pr_link_counts_whatever_command_opened_the_pr(command):
+    assert _prs(_pr_session(command, NEW, links=[("10:00:06", NEW)])) == [NEW]
+
+
+@pytest.mark.parametrize(
+    "command,result",
+    [
+        # round-3 finding 3: a lone URL on a line is not evidence of a create; only a pr-link record is
+        ("gh pr view 5 -q .url && gh pr create --help", NEW),
+        ("url=$(gh pr view -q .url); echo $url; # gh pr create", NEW),
+        ("grep -rn 'gh pr create' docs", f"docs/a.md:12:run gh pr create then open {NEW}"),
+        ("echo run gh pr create", f"run gh pr create {NEW}"),
+        ("gh api -X GET repos/o/r/pulls -f state=open", f'[{{"html_url": "{NEW}"}}]'),
+        ("gh pr create --title x", f"a pull request already exists: {NEW}"),
+        ("gh pr create --fill", "GraphQL: No commits between main and b"),
+    ],
+)
+def test_a_url_in_a_result_without_a_pr_link_opens_no_pr(command, result):
+    assert _prs(_pr_session(command, result)) == []
+
+
+def test_a_new_pr_after_an_unrelated_already_exists_line_is_counted():
+    """Round-3 finding 2: `git branch` says "already exists", then the create prints a new PR's URL."""
+    new = "https://github.com/o/r/pull/13"
+    result = f"fatal: a branch named 'feat' already exists\n{new}"
+    assert _prs(_pr_session("git branch feat 2>&1 || true; gh pr create", result, links=[("10:00:06", new)])) == [new]
+
+
+def test_an_already_exists_pr_is_not_counted_but_the_one_made_beside_it_is():
+    chain = "for b in a b; do gh pr create --head $b; done"
+    twice = _pr_session(chain, f"{NEW}\n{EXISTS}", links=[("10:00:04", NEW), ("10:00:06", OLD)])
+    assert _prs(twice) == [NEW]
+
+
+def test_a_pr_this_session_opened_earlier_stays_when_a_later_create_says_it_exists():
+    made = _pr_session("gh pr create", NEW, links=[("10:00:05", OLD)])
+    again = _pr_session("gh pr create", EXISTS, result_at="10:30:00", links=[("10:30:01", OLD)], key="k2")
+    assert _prs(made, again) == [OLD]
+
+
+def test_one_pr_is_counted_once_and_dated_by_its_first_record():
+    """Claude Code records a PR again whenever the session returns to it, in the main and the agent transcripts."""
+    main = _pr_session("gh pr create", NEW, links=[("10:00:06", NEW), ("11:30:00", NEW), ("12:00:00", THIRD)])
+    agent = _pr_session("gh pr create", THIRD, links=[("10:40:00", THIRD)], key="a")
+    assert _prs(main, agent) == [NEW, THIRD]
+    assert _prs(main, agent, since=_at("10:30:00")) == [THIRD] and _prs(main, agent, until=_at("10:30:00")) == [NEW]
+    assert _prs(main, agent, since=_at("10:00:06"), until=_at("10:40:00")) == [NEW, THIRD]
+
+
+def test_a_session_without_pr_links_opened_no_pr():
+    assert _prs(_pr_session("make test", "ok")) == []
 def test_classify_cold_leaves_out_tools_that_wait_on_a_person():
     ask = _req("02:00:00", "02:00:10", [("AskUserQuestion", 30000.0)])  # asked at 20:00, answered next morning
     assert core.classify_cold(ask, _req("10:20:10", "10:20:11"), []) == core.HOURS
@@ -294,53 +335,6 @@ def test_window_last_return_is_the_latest_tool_return_of_any_tool():
     assert core.build_report([tr], since=_at("11:00:00"))["window"]["last_return"] is None
 
 
-def test_failed_chain_keeps_the_pr_it_opened_and_drops_the_one_that_exists():
-    made, old = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
-    red = _pr_session("gh pr create --fill && gh pr checks --watch", f"{made}\nSome checks failed", is_error=True)
-    assert core.build_report([red])["prs"] == [made]
-    loop = "for b in a b; do gh pr create --head $b; done"
-    twice = _pr_session(loop, f'{made}\na pull request for branch "b" already exists:\n{old}', is_error=True)
-    assert core.build_report([twice])["prs"] == [made]
-
-
-NEW, OLD = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
-EXISTS = f'a pull request for branch "b" into branch "main" already exists:\n{OLD}'
-
-
-@pytest.mark.parametrize(
-    "command,result,expected",
-    [
-        ('url="$(gh pr create --fill)"', NEW, [NEW]),
-        ("echo `gh pr create --fill`", NEW, [NEW]),
-        ("bash <<< 'gh pr create'", NEW, [NEW]),
-        ("x=$((1<<2)); gh pr create --fill", NEW, [NEW]),
-        ("nice -n 5 gh pr create", NEW, [NEW]),
-        ("sudo -u bot gh pr create", NEW, [NEW]),
-        ("timeout -s KILL 60 gh pr create", NEW, [NEW]),
-        ('bash -o pipefail -c "gh pr create"', NEW, [NEW]),
-        ("gh pr new --fill", NEW, [NEW]),
-        ("gh -R o/r pr create", NEW, [NEW]),
-        ("cat <<EOF | bash\ngh pr create --fill\nEOF", NEW, [NEW]),
-        ("&gh pr create", NEW, [NEW]),
-        ("echo '$(gh pr create)'", f"$(gh pr create) {NEW}", []),
-        ("cat <<< 'gh pr create'", f"gh pr create {NEW}", []),
-        # a create that failed inside a chain that still exits 0 opened nothing
-        ("gh pr create --fill || gh pr view --json url", f'{EXISTS}\n{{"url":"{OLD}"}}', []),
-        ("gh pr create --fill; echo done", f"{EXISTS}\ndone", []),
-        ("gh pr create --fill && gh pr checks --watch", f"{NEW}\nall checks passed", [NEW]),
-        # a form the tokenizer misses is counted only for a URL alone on its line
-        ("script -q /dev/null gh pr create --fill", f"Creating pull request\n{NEW}\n", [NEW]),
-        ("make pr GH='gh pr create --fill'", f"{NEW}\r\n", [NEW]),
-        ("tmux send-keys 'gh pr new' Enter", f"  {NEW}  ", [NEW]),
-        ("script -q /dev/null gh pr create --fill", EXISTS, []),
-        ("script -q /dev/null gh pr create --fill", f"see {NEW} for details\n{NEW}/files", []),
-        ("grep -rn 'gh pr create' docs", f"docs/a.md:12:run gh pr create then open {NEW}", []),
-        ("echo run gh pr create", f"run gh pr create {NEW}", []),
-        ("cat docs/a.md; grep -n 'gh pr create' docs/a.md", f"docs/a.md:12:gh pr create ({NEW})", []),
-    ],
-)
-def test_pr_counts_only_what_a_session_really_opened(command, result, expected):
-    assert core.build_report([_pr_session(command, result)])["prs"] == expected
 
 
 def test_a_call_that_ran_after_a_person_answered_is_not_charged_their_time():

@@ -6,8 +6,6 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from borg_core.spend.command import makes_pr, mentions_pr_create
-
 SYNTHETIC = "<synthetic>"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _WORKTREE = re.compile(r"/[^ ;\"]*/borg/worktrees/[^ ;\"]*")
@@ -19,9 +17,9 @@ _GIT = re.compile(
     r"|stash|reset|cherry-pick|show)"
 )
 _READ = re.compile(r"^(grep|rg|find|sed -n|cat|head|tail|ls|wc|jq) |\| *(grep|head|tail|jq)")
-# A create that finds an open PR prints `... already exists:` and the URL of the PR opened earlier, on that line or the
-# next. An unrelated line between the two is not that message.
-_EXISTS = re.compile(r"already exists(?:[^\n]*?|[^\n]*\n[ \t]*)(" + PR_URL.pattern + ")")
+# What `gh pr create` prints when the branch already has an open PR: `... already exists:` and the URL of that older PR,
+# alone after the colon. Other "already exists" lines (`git branch`, `mkdir`) carry no colon-then-URL.
+_EXISTS = re.compile(r"already exists:[ \t]*\r?\n?[ \t]*(" + PR_URL.pattern + ")")
 # Tools that wait on a person, not on work: their duration is not a reason the cache went cold.
 HUMAN_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 CI_WAIT_KIND = "Bash:wait-ci"
@@ -51,16 +49,10 @@ def bash_kind(command: str) -> str:
 
 @dataclass(frozen=True)
 class ToolUse:
-    """One tool_use block: its id, the classified kind, whether it creates a PR, and whether it might have.
-
-    `maybe` is the recall fallback: the tokenizer saw no PR-creating invocation, but the raw command has `gh` and
-    `pr create` or `pr new` as words, so a URL that stands alone on a line of the result still counts.
-    """
+    """One tool_use block: its id and the classified kind."""
 
     id: str
     kind: str
-    pr: bool = False
-    maybe: bool = False
 
 
 @dataclass
@@ -81,16 +73,18 @@ class Assist:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass
-class Transcript:
+# JUSTIFICATION: a flat record of what one transcript file holds; grouping the lists would just rename them
+class Transcript:  # pylint: disable=too-many-instance-attributes
     """Everything the report reads from one transcript file."""
 
     key: str
     agent: bool = False
     agent_type: str = ""
     assists: list[Assist] = field(default_factory=list)
-    results: dict[str, tuple[datetime, str]] = field(default_factory=dict)
+    results: dict[str, datetime] = field(default_factory=dict)
     boundaries: list[datetime] = field(default_factory=list)
     pr_links: list[tuple[datetime, str]] = field(default_factory=list)
+    exists: list[tuple[datetime, str]] = field(default_factory=list)
 
 
 class TranscriptError(ValueError):
@@ -125,9 +119,7 @@ def _tool(block: dict) -> ToolUse:
         return ToolUse(ident, name)
     args = block.get("input")
     command = args.get("command") if isinstance(args, dict) else ""
-    command = command if isinstance(command, str) else ""
-    creates = makes_pr(command)
-    return ToolUse(ident, bash_kind(command), creates, not creates and mentions_pr_create(command))
+    return ToolUse(ident, bash_kind(command if isinstance(command, str) else ""))
 
 
 def _assist(entry: dict, key: str) -> Assist | None:
@@ -135,8 +127,10 @@ def _assist(entry: dict, key: str) -> Assist | None:
     msg = msg if isinstance(msg, dict) else {}
     usage = msg.get("usage")
     model = msg.get("model") or ""
+    if usage is None or model == SYNTHETIC:
+        return None
     ts = _ts(entry, key)
-    if usage is None or model == SYNTHETIC or ts is None:
+    if ts is None:
         return None
     if not isinstance(usage, dict):
         raise TranscriptError(f"{key}: usage is not an object: {usage!r}")
@@ -169,28 +163,23 @@ def _result_text(block: dict) -> str:
     return ""
 
 
-def _pr_text(block: dict) -> str:
-    """The result text PR URLs are read from.
-
-    A create that found an open PR prints its URL after `already exists`, and a chain that carries on past the failure
-    (`|| gh pr view`, `; echo done`) still exits 0 and may print it again. So whatever `is_error` says, that PR is old:
-    every copy of its URL is dropped. A URL the same result opened stays.
-    """
-    text = _result_text(block)
-    for old in {match.group(1) for match in _EXISTS.finditer(text)}:
-        text = re.sub(re.escape(old) + r"(?!\d)", "", text)
-    return text if "/pull/" in text else ""
-
-
-def _results(entry: dict, out: dict[str, tuple[datetime, str]], key: str) -> None:
+def _results(entry: dict, out: Transcript) -> None:
+    """Each tool result's return time, and the older PRs a create reported with `already exists:`."""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    ts = _ts(entry, key)
-    if not isinstance(content, list) or ts is None:
+    blocks = [
+        b
+        for b in (content if isinstance(content, list) else [])
+        if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str)
+    ]
+    ts = _ts(entry, out.key) if blocks else None
+    if ts is None:
         return
-    for block in content:
-        if isinstance(block, dict) and block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str):
-            out[block["tool_use_id"]] = (ts, _pr_text(block))
+    for block in blocks:
+        out.results[block["tool_use_id"]] = ts
+        text = _result_text(block)
+        if "already exists:" in text:
+            out.exists.extend((ts, match.group(1)) for match in _EXISTS.finditer(text))
 
 
 def _on_assistant(entry: dict, out: Transcript) -> None:
@@ -200,21 +189,24 @@ def _on_assistant(entry: dict, out: Transcript) -> None:
 
 
 def _on_user(entry: dict, out: Transcript) -> None:
-    ts = _ts(entry, out.key)
-    if entry.get("isCompactSummary") and ts:
+    ts = _ts(entry, out.key) if entry.get("isCompactSummary") else None
+    if ts:
         out.boundaries.append(ts)
-    _results(entry, out.results, out.key)
+    _results(entry, out)
 
 
 def _on_pr_link(entry: dict, out: Transcript) -> None:
-    ts, url = _ts(entry, out.key), entry.get("prUrl")
-    if ts and isinstance(url, str) and PR_URL.match(url):
+    url = entry.get("prUrl")
+    if not (isinstance(url, str) and PR_URL.match(url)):
+        return
+    ts = _ts(entry, out.key)
+    if ts:
         out.pr_links.append((ts, url))
 
 
 def _on_system(entry: dict, out: Transcript) -> None:
-    ts = _ts(entry, out.key)
-    if entry.get("subtype") == "compact_boundary" and ts:
+    ts = _ts(entry, out.key) if entry.get("subtype") == "compact_boundary" else None
+    if ts:
         out.boundaries.append(ts)
 
 

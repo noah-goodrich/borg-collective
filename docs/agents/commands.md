@@ -77,19 +77,16 @@ borg spend --session <id>  Live cost report for one session read from
                          last tool return of any tool, widened by 5
                          minutes at each end for clock skew between
                          the transcript and GitHub's created_at).
-                         A PR opens from a `gh pr create` or `pr new`
-                         or a `gh api` POST to .../pulls that starts
-                         a command (past env/timeout/sudo/nice/exec/
-                         xargs/eval/run-in and their option values,
-                         by path, in `bash -c` past `-o x`/`-ec`, in
-                         `$(...)` or backticks, in a here-string or
-                         heredoc that feeds a shell, also by pipe).
-                         A create the parser misses (any other
-                         wrapper) still counts when the command has
-                         `gh` and `pr create` as words and the result
-                         has the PR URL alone on a line. A URL after
-                         "already exists" never counts, whatever the
-                         exit status.
+                         PRs opened come from the `pr-link` records
+                         Claude Code writes into the transcript when
+                         a session creates a PR, one per URL, dated
+                         by its first record. A command is never
+                         read. A URL a create printed after
+                         "already exists:" is dropped unless a record
+                         of it came first. A record can also name a
+                         PR the session only returned to (6 of 129
+                         URLs in one local sample), and a PR opened
+                         with no record shows only in --cross-check.
                          Cold-cause timing leaves out tools that wait
                          on a person (AskUserQuestion, ExitPlanMode)
                          and the person's time inside a later call
