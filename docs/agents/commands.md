@@ -83,10 +83,13 @@ borg spend --session <id>  Live cost report for one session read from
                          with no -X, or -X POST; past wrappers, in
                          `bash -c` after a shell, `eval`, `$(...)`,
                          backticks, `\` continuations, line by line,
-                         `#` comments dropped) returns its URL. A
+                         a multi-line quoted --body one line, `#`
+                         comments dropped) returns its URL. A
                          call counts at most as many PRs as it holds
                          creates (any number inside a loop, function,
-                         xargs), from the create's own output: a line
+                         xargs; read from command words, never from
+                         a comment, title or body), from the create's
+                         own output: a line
                          that is only the PR URL, or the top-level
                          html_url of the POST's JSON, never a link in
                          its body. A call that also runs another gh
@@ -98,13 +101,22 @@ borg spend --session <id>  Live cost report for one session read from
                          also name PRs a session only returned to. A
                          create hidden in one quoted word (`env -S`,
                          `printf | bash`, a here-string) is not seen;
-                         --cross-check lists it and the undercounts.
+                         so is a graphql createPullRequest;
+                         --cross-check lists them and the undercounts.
+                         A heredoc body line that names another gh
+                         command (gh pr view, gh api) makes the call
+                         count none; one that mentions gh pr create
+                         counts. A non-gh command that prints a PR URL
+                         (echo "$url", cat urls.txt) is capped only by
+                         the create count.
                          Cold-cause timing leaves out tools that wait
-                         on a person (AskUserQuestion, ExitPlanMode)
-                         and the person's time inside a later call
-                         that returned after the answer; a Bash call
-                         held at a permission prompt looks like a
-                         long command and still counts as one
+                         on a person (AskUserQuestion, ExitPlanMode),
+                         every call that returned before the person
+                         answered, and the person's time inside a
+                         later call that returned after the answer;
+                         a Bash call held at a permission prompt
+                         looks like a long command and still counts
+                         as one
 borg doctor              Environment/dependency health check
 borg setup               Install/refresh hooks, skills, agents, tmux keybinding
                          Adds BASH_MAX_OUTPUT_LENGTH=12000 and CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 to

@@ -138,10 +138,10 @@ def build_requests(tr: Transcript) -> list[Request]:
 def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]) -> str:
     """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls.
 
-    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is the time a
-    person took inside a later call's duration: a call that returned after the person answered keeps only the time
-    after the answer. A Bash call held at a permission prompt cannot be told apart from a long command, so it still
-    counts as a long tool call.
+    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is every call
+    that returned before the person answered (it ended inside their wait, which set the gap), and the person's time
+    inside a call that returned after the answer: such a call keeps only the time after the answer. A Bash call held
+    at a permission prompt cannot be told apart from a long command, so it still counts as a long tool call.
     """
     if prev is None:
         return FIRST
@@ -152,14 +152,13 @@ def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]
     # holds the time the person took: that part is theirs, not the tool's.
     waits = [dur for kind, dur in prev.calls if dur is not None and kind in HUMAN_TOOLS]
     human = max(waits, default=0.0)
+    # A call that returned before the person answered ended inside their wait: the wait set the gap, so it is no cause.
     timed = [
-        (dur - human if dur > human else dur, kind)
-        for kind, dur in prev.calls
-        if dur is not None and kind not in HUMAN_TOOLS
+        (dur - human, kind) for kind, dur in prev.calls if dur is not None and kind not in HUMAN_TOOLS and dur > human
     ]
     dur, kind = max(timed, default=(0.0, ""))
     # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
-    if gap - max(dur, 0.0) >= HOURS_S:
+    if gap - dur >= HOURS_S:
         return HOURS
     if dur >= LONG_TOOL_S:
         return CI if kind == CI_WAIT_KIND else f"{LONG_TOOL} ({kind})"

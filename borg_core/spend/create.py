@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from dataclasses import dataclass
 
 # Characters shlex hands back as tokens of their own: the shell's separators and redirections. Each ends a command;
 # after `<<` or `>` comes a word, not a command, which is harmless here.
@@ -16,15 +17,61 @@ _PRINTS = ("view", "edit", "list", "status")
 _BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
 _BODY_PREFIXES = ("--field=", "--raw-field=", "--input=")
 _SHELLS = frozenset({"bash", "sh", "zsh"})
-# A `#` that begins a word (after a space or an operator) starts a bash comment; `fix#563` does not.
-_COMMENT = re.compile(r"(?:^|(?<=[\s;&|()<>]))#")
-# A create that may run more than once: a loop body, a function, `xargs`, `parallel`, `find -exec`.
-_REPEAT = re.compile(r"(?:^|[\s;&|(])(?:do|xargs|parallel)(?:[\s;&|)]|$)|\(\)\s*\{|-exec\b")
-# When shlex cannot read a line (a quote opened on it and closed on a later line) there are no tokens to look at.
+# A `#` right after one of these (or at the start of the text) begins a bash comment; `fix#563` does not.
+_WORD_START = frozenset(" \t\r\n;&|()<>")
+# A create that may run more than once: a loop (`for`/`while`/`until`/`select` ... `do`), a function, `xargs`,
+# `parallel`, `find -exec`. Read from the command words of the parsed call, never from prose.
+_LOOP_HEADS = frozenset({"for", "while", "until", "select"})
+_FAN_OUT = frozenset({"xargs", "parallel"})
+_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_ASSIGNMENT = re.compile(r"\w+=")
+# When shlex cannot read a line (a quote opened on it and never closed) there are no tokens to look at, so the line is
+# searched for the same words, each held to where a command begins: the line start, or after `;`, `&`, `|`, `(`, a
+# backtick or `$(`. A word in the create's own arguments (`--title "Fix api retry"`) never begins a command.
 _RAW = re.compile(r"\bgh\b[^\n]*\bpr\s+(?:create|new)\b")
-_RAW_PRINT = re.compile(r"\bgh\b[^\n]*\b(?:pr\s+(?:view|edit|list|status)|api|search)\b")
+_START = r"(?:^|[;&|(`]|\$\()\s*"
+_RAW_GH = _START + r"(?:\S*/)?gh\s+(?:(?:-R|--repo)[ =]\S+\s+)*"
+_RAW_PRINT = re.compile(_RAW_GH + r"(?:pr\s+(?:view|edit|list|status)|api|search)\b", re.MULTILINE)
+_RAW_HEAD = re.compile(_START + r"(?:for|while|until|select)\s", re.MULTILINE)
+_RAW_DO = re.compile(_START + r"do\b", re.MULTILINE)
+_RAW_FAN = re.compile(
+    _START
+    + r"(?:\S*/)?(?:xargs|parallel)\b|\(\)\s*\{|"
+    + _START
+    + r"function\s+\w+|"
+    + _START
+    + r"find\s[^\n;&|]*\s-exec",
+    re.MULTILINE,
+)
 # What `pr_count` returns for a create that may repeat: every PR URL its output holds counts.
 UNBOUNDED = 1 << 20
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """What a scan found: creates, other URL printers, and the words that let a create repeat."""
+
+    creates: int = 0
+    prints: int = 0
+    head: bool = False
+    do: bool = False
+    fan: bool = False
+
+    @property
+    def repeats(self) -> bool:
+        """A loop (its head and its `do`), a function, `xargs`, `parallel` or `find -exec` was seen."""
+        return self.fan or (self.head and self.do)
+
+
+def _merge(*scans: _Seen) -> _Seen:
+    """The scans together: counts added, repeat words any-of."""
+    return _Seen(
+        sum(scan.creates for scan in scans),
+        sum(scan.prints for scan in scans),
+        any(scan.head for scan in scans),
+        any(scan.do for scan in scans),
+        any(scan.fan for scan in scans),
+    )
 
 
 def _words(command: str) -> list[str]:
@@ -34,17 +81,54 @@ def _words(command: str) -> list[str]:
     return list(lex)
 
 
-def _uncomment(line: str) -> str:
-    """The line up to a bash comment: a `#` that begins a word outside quotes (shlex says whether a quote is open)."""
-    if "#" not in line:
-        return line
-    for match in _COMMENT.finditer(line):
-        try:
-            _words(line[: match.start()])
-        except ValueError:
+def _uncomment(text: str) -> tuple[str, bool]:
+    """`text` without its bash comments, and whether a quote is still open at its end; one pass, quotes as shlex has.
+
+    A `#` begins a comment at the start of a word outside quotes and runs to the end of its line. A quote that opens
+    inside a comment never opens.
+    """
+    kept: list[str] = []
+    quote = ""
+    idx, size = 0, len(text)
+    while idx < size:
+        char = text[idx]
+        escapes = (not quote and char == "\\") or (
+            quote == '"' and char == "\\" and text[idx + 1 : idx + 2] in ('"', "\\")
+        )
+        if escapes and idx + 1 < size:
+            kept.append(char)
+            idx += 1
+            char = text[idx]
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (idx == 0 or text[idx - 1] in _WORD_START):
+            end = text.find("\n", idx)
+            idx = size if end < 0 else end
             continue
-        return line[: match.start()]
-    return line
+        kept.append(char)
+        idx += 1
+    return "".join(kept), bool(quote)
+
+
+def _logical_lines(text: str) -> list[str]:
+    """The lines of `text`; a `gh` line that opens a quote is joined with the lines up to the one that closes it.
+
+    A multi-line `--body "..."` is one command line, not several. A quote that never closes (a heredoc body's
+    apostrophe, a truncated command) leaves the lines apart, so one stray quote cannot swallow the commands after it.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        end = idx
+        if "gh" in lines[idx] and _uncomment(lines[idx])[1]:
+            joined = ((j, "\n".join(lines[idx : j + 1])) for j in range(idx + 1, len(lines)))
+            end = next((j for j, text_to_j in joined if not _uncomment(text_to_j)[1]), idx)
+        out.append("\n".join(lines[idx : end + 1]))
+        idx = end + 1
+    return out
 
 
 def _backticks(line: str) -> str:
@@ -89,10 +173,13 @@ def _after_pr(args: list[str], names: tuple[str, ...]) -> bool:
     return any(args[i] == "pr" and args[i + 1] in names for i in range(len(args) - 1))
 
 
-def _gh_args(run: list[str]) -> list[str] | None:
-    """The words after the first `gh` of one command, None when it has no `gh`."""
-    gh = [i for i, word in enumerate(run) if word.rsplit("/", 1)[-1] == "gh"]
-    return run[gh[0] + 1 :] if gh else None
+def _base(word: str) -> str:
+    return word.rsplit("/", 1)[-1]
+
+
+def _gh_index(run: list[str]) -> int | None:
+    """Where the first `gh` word of one command sits, None when it has none."""
+    return next((i for i, word in enumerate(run) if _base(word) == "gh"), None)
 
 
 def _commands(words: list[str]) -> list[list[str]]:
@@ -111,17 +198,31 @@ def _shell_flag(word: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and word.endswith("c")
 
 
-def _scan_run(run: list[str]) -> tuple[int, int]:
-    """(creates, URL printers) in one command, counting what `-c`, `eval` and `$(...)` strings hold."""
-    args = _gh_args(run)
-    creates = prints = 0
+def _loop_words(run: list[str], gh: int | None) -> _Seen:
+    """The repeat words one command starts with: a loop head or `do` as its command word, `xargs` before its `gh`."""
+    first = next((word for word in run if not _ASSIGNMENT.match(word)), "")
+    lead = run[:gh] if gh is not None else run[:1]
+    return _Seen(
+        head=first in _LOOP_HEADS,
+        do=first == "do",
+        fan=first == "function"
+        or any(_base(word) in _FAN_OUT for word in lead)
+        or (_base(first) == "find" and bool(_FIND_RUNS & set(run))),
+    )
+
+
+def _scan_run(run: list[str]) -> _Seen:
+    """What one command holds, counting what `-c`, `eval` and `$(...)` strings hold."""
+    gh = _gh_index(run)
+    seen = _loop_words(run, gh)
+    args = None if gh is None else run[gh + 1 :]
     if args is not None:
         if _posts_pull(args) or _after_pr(args, _CREATE):
-            creates = 1
+            seen = _merge(seen, _Seen(creates=1))
         elif "api" in args or "search" in args or _after_pr(args, _PRINTS):
-            prints = 1
+            seen = _merge(seen, _Seen(prints=1))
     # `bash -c 'gh pr create'`, `eval "..."`: the string after `-c` (only once a shell is named) or `eval` is a command.
-    shell = next((i for i, word in enumerate(run) if word.rsplit("/", 1)[-1] in _SHELLS), None)
+    shell = next((i for i, word in enumerate(run) if _base(word) in _SHELLS), None)
     texts = {
         i + 1
         for i, word in enumerate(run[:-1])
@@ -131,48 +232,56 @@ def _scan_run(run: list[str]) -> tuple[int, int]:
     inner = [run[i] for i in sorted(texts)]
     inner += [word.split("$(", 1)[1] for i, word in enumerate(run) if i not in texts and "$(" in word]
     for text in inner:
-        made, shown = _scan(text)
-        creates, prints = creates + made, prints + shown
-    return creates, prints
+        seen = _merge(seen, _scan(text))
+    return seen
 
 
-def _scan_line(line: str) -> tuple[int, int]:
-    line = _backticks(_uncomment(line))
+def _scan_raw(line: str) -> _Seen:
+    """A line shlex cannot read: the same words, found where a command begins."""
+    return _Seen(
+        creates=int(bool(_RAW.search(line))),
+        prints=int(bool(_RAW_PRINT.search(line))),
+        head=bool(_RAW_HEAD.search(line)),
+        do=bool(_RAW_DO.search(line)),
+        fan=bool(_RAW_FAN.search(line)),
+    )
+
+
+def _scan_line(line: str) -> _Seen:
+    line = _backticks(_uncomment(line)[0])
     try:
-        runs = _commands(_words(line))
+        words = _words(line)
     except ValueError:
-        return int(bool(_RAW.search(line))), int(bool(_RAW_PRINT.search(line)))
-    scans = [_scan_run(run) for run in runs]
-    return sum(made for made, _ in scans), sum(shown for _, shown in scans)
+        return _scan_raw(line)
+    seen = _Seen(fan=any(left == "()" and right == "{" for left, right in zip(words, words[1:])))
+    for run in _commands(words):
+        seen = _merge(seen, _scan_run(run))
+    return seen
 
 
-def _scan(command: str) -> tuple[int, int]:
-    """(creates, other commands that print a PR URL) in a command; each line is read on its own."""
+def _scan(command: str) -> _Seen:
+    """What a command holds. A `\\` continuation is joined, and so is a line that opens a quote on a `gh` command."""
     text = command.replace("\\\r\n", "").replace("\\\n", "")
+    seen = _Seen()
     if "gh" not in text:
-        return 0, 0
-    # JUSTIFICATION: stdlib str method on the joined text
-    scans = [_scan_line(line) for line in text.splitlines()]  # pylint: disable=clean-arch-demeter
-    return sum(made for made, _ in scans), sum(shown for _, shown in scans)
-
-
-def opens_pr(command: str) -> bool:
-    """True when a line of `command` runs `gh pr create`, `gh pr new` or a `gh api` POST to `.../pulls`.
-
-    Each line is read on its own, so a quote a heredoc body leaves open cannot swallow the lines after it. A line
-    shlex cannot read (a quote opened on it and closed on a later line) falls back to `gh` and `pr create` as words.
-    The caller still needs a PR URL in the result, so a mention of the words alone opens nothing.
-    """
-    return _scan(command)[0] > 0
+        return seen
+    for line in _logical_lines(text):
+        seen = _merge(seen, _scan_line(line))
+    return seen
 
 
 def pr_count(command: str) -> int:
     """How many PR URLs the call's result may count: one per create, any number for a create that may repeat.
 
-    0 when another command in the call prints a PR URL too (`gh pr view`, `gh pr edit`, `gh api`): its line cannot be
-    told from the create's, so the call counts nothing. That undercounts; `--cross-check` lists the PR.
+    A create is a `gh pr create`, `gh pr new` or `gh api` POST to `.../pulls` that shlex reads as a command. Each line
+    is read on its own (a `--body "..."` that spans lines is one line), so a quote a heredoc body leaves open cannot
+    swallow the lines after it. A line shlex cannot read falls back to the same words where a command begins.
+
+    0 when no create is found, or when another command in the call prints a PR URL too (`gh pr view`, `gh pr edit`,
+    `gh api`): its line cannot be told from the create's, so the call counts nothing. That undercounts; `--cross-check`
+    lists the PR.
     """
-    creates, prints = _scan(command)
-    if prints or not creates:
+    seen = _scan(command)
+    if seen.prints or not seen.creates:
         return 0
-    return UNBOUNDED if _REPEAT.search(command) else creates
+    return UNBOUNDED if seen.repeats else seen.creates

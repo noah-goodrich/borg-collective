@@ -411,4 +411,16 @@ def test_a_call_that_ran_after_a_person_answered_is_not_charged_their_time():
     long_after = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Bash:test", 2400.0 + 600)])
     assert core.classify_cold(long_after, _req("11:00:00", "11:00:01"), []) == "long tool call (Bash:test)"
     parallel = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Agent", 900.0)])  # ended first
-    assert core.classify_cold(parallel, _req("10:41:00", "10:41:01"), []) == "long tool call (Agent)"
+    assert core.classify_cold(parallel, _req("10:41:00", "10:41:01"), []) == core.IDLE
+
+
+def test_a_long_call_that_returned_before_the_person_answered_is_not_the_cause():
+    """Round-5 finding 4: the person's wait set the gap; a call that ended inside it never held the cache open."""
+    mixed = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("AskUserQuestion", 2400.0), ("Bash:test", 2405.0)])
+    assert core.classify_cold(mixed, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    agent_only = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("AskUserQuestion", 2400.0)])
+    assert core.classify_cold(agent_only, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    ci = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 600.0), ("ExitPlanMode", 1800.0)])
+    assert core.classify_cold(ci, _req("10:31:00", "10:31:01"), []) == core.IDLE
+    no_person = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("Bash:read", 3.0)])
+    assert core.classify_cold(no_person, _req("10:16:00", "10:16:01"), []) == "long tool call (Agent)"

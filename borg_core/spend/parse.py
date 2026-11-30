@@ -199,6 +199,8 @@ def _pr_urls(text: str) -> tuple[str, ...]:
     carries on past a failed create (`|| gh pr view`, `; echo done`) exits 0 and may print it again. A URL the same
     result opened stays.
     """
+    if "/pull/" not in text:
+        return ()
     old = {match.group(1) for match in _EXISTS.finditer(text)} if "already exists:" in text else set()
     lines = (PR_URL.fullmatch(line.strip()) for line in text.splitlines())
     found = [match.group(0) for match in lines if match] + _object_urls(text)

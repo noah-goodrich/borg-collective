@@ -1,10 +1,10 @@
-"""`opens_pr`: shlex finds `gh pr create` as a command; a quoted or echoed mention is not one."""
+"""`pr_count`: shlex finds `gh pr create` as a command; a quoted or echoed mention is not one."""
 
 from __future__ import annotations
 
 import pytest
 
-from borg_core.spend.create import UNBOUNDED, opens_pr, pr_count
+from borg_core.spend.create import UNBOUNDED, pr_count
 
 HEREDOC_BODY = 'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --title t --body "$BODY"'
 
@@ -63,7 +63,7 @@ HEREDOC_BODY = 'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --titl
     ],
 )
 def test_a_command_that_runs_gh_pr_create_opens_a_pr(command):
-    assert opens_pr(command) is True
+    assert pr_count(command) > 0
 
 
 @pytest.mark.parametrize(
@@ -97,25 +97,25 @@ def test_a_command_that_runs_gh_pr_create_opens_a_pr(command):
     ],
 )
 def test_a_command_that_only_mentions_it_or_reads_a_pr_opens_none(command):
-    assert opens_pr(command) is False
+    assert pr_count(command) == 0
 
 
 def test_an_apostrophe_in_a_heredoc_body_does_not_hide_the_create():
     """Round-3 finding 1: the quote the body opens never closes, so shlex gives up; the raw words still show it."""
-    assert opens_pr(HEREDOC_BODY) is True
-    assert opens_pr("cat <<'EOF'\nDon't gh pr view\nEOF") is False
+    assert pr_count(HEREDOC_BODY) > 0
+    assert pr_count("cat <<'EOF'\nDon't gh pr view\nEOF") == 0
 
 
 def test_a_quote_a_heredoc_body_leaves_odd_does_not_swallow_the_lines_after_it():
     """A line is read on its own: four quotes in all pair up across lines on a whole-text read and hide the create."""
     body = "python3 - <<'EOF'\ns = 'a'b'\nEOF\ngit push -q && gh pr create --title y'"
-    assert opens_pr(body) is True
-    assert opens_pr(body.replace("gh pr create", "gh pr view")) is False
+    assert pr_count(body) > 0
+    assert pr_count(body.replace("gh pr create", "gh pr view")) == 0
 
 
 def test_a_command_shlex_cannot_read_is_never_an_error():
-    assert opens_pr("echo 'unterminated") is False
-    assert opens_pr("gh pr create --title 'unterminated") is True
+    assert pr_count("echo 'unterminated") == 0
+    assert pr_count("gh pr create --title 'unterminated") > 0
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ def test_a_command_shlex_cannot_read_is_never_an_error():
 )
 def test_a_create_hidden_in_one_quoted_word_is_a_known_gap(command):
     """Round-3 finding 7, left open on purpose: reading it means telling `bash` from `grep`, which is the shell."""
-    assert opens_pr(command) is False
+    assert pr_count(command) == 0
 
 
 @pytest.mark.parametrize(
@@ -165,5 +165,98 @@ def test_a_call_holds_as_many_creates_as_it_runs(command, count):
 )
 def test_a_create_beside_another_command_that_prints_a_pr_url_counts_none(command):
     """The create's own line cannot be told from the other command's, so count none; --cross-check lists the PR."""
-    assert opens_pr(command) is True
     assert pr_count(command) == 0
+
+
+TITLE_WITH_API = 'gh pr create --title "Fix api retry" --body "$(cat <<\'EOF\'\nDon\'t drop the retry\nEOF\n)"'
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        TITLE_WITH_API,
+        'gh pr create --title "Fix api retry" --body "$(cat <<\'EOF\'',
+        'gh pr create --title "Search view list status" --body "x',
+        "gh pr create --title 'api search' --body 'x",
+        'git push -q && gh pr create --title "gh api" --body "$(cat <<\'EOF\'\nbody\nEOF\n',
+    ],
+)
+def test_a_create_title_that_names_another_gh_command_does_not_zero_the_count(command):
+    """Round-5 finding 1: the raw fallback read `api` in the create's own title as a second gh command."""
+    assert pr_count(command) == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh pr create --title "x" --body "$(cat <<\'EOF\'\n)" && gh pr view 5',
+        'gh pr create --title "x" --body "oops && gh api repos/o/r',
+        'echo "a" | gh pr create --title "x" --body "oops; gh pr list',
+        '(gh pr create --title "x" --body "oops $(gh search prs',
+        'gh pr create --title "x" --body "oops `gh pr status',
+    ],
+)
+def test_a_raw_line_still_counts_another_gh_command_that_starts_after_a_separator(command):
+    assert pr_count(command) == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh pr create --title "Do it" --body "x"  # do the thing',
+        'gh pr create --title "what to do" --body "y"',
+        "gh pr create --title t --body \"$(cat <<'EOF'\nWe do not xargs this\nEOF\n)\"",
+        'gh pr create --title "x" --body "to do\nfor later: do it"',
+        'gh pr create --title "xargs in the title" --body "x',
+        'gh pr create --title "the do word" --body "x',
+        "git push -q\n# for x in y; do\ngh pr create --fill",
+        "gh pr create --fill  # xargs\n# find . -exec x ()  {",
+        'echo "foo() {" && gh pr create --fill',
+    ],
+)
+def test_the_word_do_in_a_comment_title_or_body_does_not_uncap_a_create(command):
+    """Round-5 finding 2: `_REPEAT` searched the raw text, so `do`, `xargs` and `-exec` in prose removed the cap."""
+    assert pr_count(command) == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for b in a b; do gh pr create --head $b; done",
+        "for b in a b\ndo\n  gh pr create --head $b\ndone",
+        "while read b; do gh pr create --head $b; done < branches",
+        "until false; do gh pr create --fill; done",
+        "ls | xargs -n1 gh pr create --head",
+        "ls | /usr/bin/xargs -n1 gh pr create --head",
+        "ls | parallel gh pr create --head",
+        "find . -name b -exec gh pr create --head {} \\;",
+        "mk() { gh pr create --head $1; }; mk a; mk b",
+        "function mk { gh pr create --head $1; }; mk a",
+        "ls | xargs -n1 sh -c 'gh pr create --head \"$0\"'",
+        'for b in a b; do gh pr create --title "x" --body "y',
+        "ls | xargs -n1 gh pr create --title x --body 'y",
+    ],
+)
+def test_a_loop_function_or_xargs_command_word_still_uncaps_a_create(command):
+    assert pr_count(command) == UNBOUNDED
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh pr create --title t --body "intro\nsee gh api docs\nend"',
+        'gh pr create --title t --body "intro\nrun gh pr view 5 first\nend"',
+        "gh pr create --title t --body 'intro\nsee gh search docs\nend'",
+        'gh pr create --title t --body "a\n# gh api heading\nb"',
+        'git push -q\ngh pr create --title t --body "a\nsee gh api docs\nb" && echo done',
+    ],
+)
+def test_a_quoted_body_line_that_names_another_gh_command_is_not_a_command_line(command):
+    """Round-5 finding 3: the second line of a multi-line `--body` was read as a command line naming `gh api`."""
+    assert pr_count(command) == 1
+
+
+def test_a_comment_cuts_at_the_end_of_its_own_line_inside_a_joined_body():
+    command = 'gh pr create --title t --body "a\nb" # tail "quote\ngh pr view 5'
+    assert pr_count(command) == 0
+    assert pr_count('gh pr create --title t --body "a\nb" # tail\nls') == 1
