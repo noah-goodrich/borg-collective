@@ -14,8 +14,8 @@
 
 # The physical path of the in-flight directive for the repository root that owns <dir>, or nothing. The ONE
 # resolver is lib/plan-resolve.sh (_borg_plan_inflight); this only finds it. The hook inlines plan-resolve.sh
-# (build-plugin.sh inlines it); a skill must `source lib/plan-resolve.sh` first (borg-assimilate
-# Step 4c says so). Not loaded means nothing to exclude, which is the pre-#551 behaviour. No installed-copy
+# (build-plugin.sh inlines it); `borg plan next` (borg.zsh) sources both libs, so a skill never does. Not loaded means
+# nothing to exclude, which is the pre-#551 behaviour. No installed-copy
 # fallback here: this file is inlined into hooks, and a built hook must carry no lib-resolution lines.
 # Args: <directives_dir> [root]. The root defaults to the repository root when <dir> ends in docs/plans/directives.
 _borg_promote_inflight() {
@@ -32,8 +32,9 @@ _borg_promote_inflight() {
 }
 
 # List top-level directive candidate slugs in a directory: every `<dir>/*.md` file with no
-# line matching `^\*Parent plan:`, except the in-flight directive PROJECT_PLAN.md links to (#551: it stays in
-# directives/ now, so it would be promoted onto itself). Prints one slug (basename, no `.md`) per line. Silent
+# line matching `^\*Parent plan:`, except the in-flight directive PROJECT_PLAN.md links to. After archival nothing from
+# the shipped plan is left in directives/, so the exclusion only matters when this runs with the link still in flight
+# (the directive would be promoted onto itself). Prints one slug (basename, no `.md`) per line. Silent
 # no-op (prints nothing) when the directory doesn't exist or has no candidates.
 # Args: <directives_dir> [root]
 _borg_promote_next_candidates() {
