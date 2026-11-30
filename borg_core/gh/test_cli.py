@@ -30,14 +30,26 @@ def reply(table, key):
     sys.stderr.write(r.get("stderr", ""))
     sys.stdout.write(r.get("stdout", ""))
     sys.exit(r.get("rc", 0))
-if argv[:2] == ["pr", "view"]:
-    n = argv[2]
-    pos = os.path.join(d, "pos-" + n)
+def nth(table, n):
+    pos = os.path.join(d, table + "-pos-" + n)
     i = int(open(pos).read()) if os.path.exists(pos) else 0
-    seq = sc["views"][n]
+    seq = sc[table][n]
     open(pos, "w").write(str(i + 1))
-    print(json.dumps(seq[min(i, len(seq) - 1)]))
+    return seq[min(i, len(seq) - 1)]
+if argv[:2] == ["pr", "view"]:
+    print(json.dumps(nth("views", argv[2])))
     sys.exit(0)
+if argv[:2] == ["pr", "diff"]:
+    r = nth("diffs", argv[2])
+    sys.stderr.write(r.get("stderr", ""))
+    sys.stdout.write(r.get("stdout", ""))
+    sys.exit(r.get("rc", 0))
+if argv[:2] == ["pr", "checks"]:
+    reply("checks", argv[2])
+if argv[:2] == ["pr", "comment"]:
+    reply("comment", argv[2])
+if argv[:2] == ["repo", "view"]:
+    reply("repo_view", "settings")
 if argv[:2] == ["pr", "update-branch"]:
     reply("update_branch", argv[2])
 if argv[:2] == ["pr", "merge"]:
@@ -370,3 +382,282 @@ def test_help_says_merge_train_is_not_for_agents(capsys):
         cli.main(["merge-train", "--help"])
     assert e.value.code == 0
     assert "never" in capsys.readouterr().out.lower()
+# ---- gate: the empty-rollup grace on --wait, and --required -------------------------------------------------
+
+
+def test_gate_wait_empty_rollup_is_not_green_on_the_first_poll(fake, capsys):
+    fake.scenario(views={"7": [view([]), view([PEND]), view([OK])]})
+    rc, _, _ = run(capsys, "gate", "7", "--wait", *FAST)
+    assert rc == 0 and len([c for c in fake.calls() if c[:2] == ["pr", "view"]]) == 3
+
+
+def test_gate_wait_checks_that_register_failing_are_failing_not_green(fake, capsys):
+    fake.scenario(views={"7": [view([]), view([PEND]), view([FAIL])]})
+    assert run(capsys, "gate", "7", "--wait", *FAST)[0] == 1
+
+
+def test_gate_wait_empty_rollup_forever_goes_green_after_the_grace(fake, capsys):
+    fake.scenario(views={"7": [view([])]})
+    rc, _, _ = run(capsys, "gate", "7", "--wait", "--interval", "0.01", "--timeout", "5")
+    assert rc == 0 and len([c for c in fake.calls() if c[:2] == ["pr", "view"]]) == cli.EMPTY_ROLLUP_GRACE_POLLS + 1
+
+
+def test_gate_required_ignores_a_failing_optional_check(fake, capsys):
+    fake.scenario(views={"7": [view([OK, FAIL])]}, checks={"7": {"stdout": '[{"name": "ci"}]'}})
+    assert run(capsys, "gate", "7", "--required", "--json")[0] == 0
+    assert run(capsys, "gate", "7", "--json")[0] == 1
+
+
+def test_gate_required_fails_on_a_failing_required_check(fake, capsys):
+    fake.scenario(views={"7": [view([OK, FAIL])]}, checks={"7": {"stdout": '[{"name": "ci"}, {"name": "lint"}]'}})
+    rc, out, _ = run(capsys, "gate", "7", "--required", "--json")
+    assert rc == 1 and json.loads(out)["failing"] == ["lint"]
+
+
+def test_gate_required_still_reads_a_list_gh_prints_with_a_pending_exit(fake, capsys):
+    fake.scenario(views={"7": [view([PEND])]}, checks={"7": {"stdout": '[{"name": "ci"}]', "rc": 8}})
+    assert run(capsys, "gate", "7", "--required", "--json")[0] == 2
+
+
+def test_gate_required_with_no_required_checks_judges_nothing(fake, capsys):
+    msg = "no required checks reported on the 'main' branch"
+    fake.scenario(views={"7": [view([FAIL])]}, checks={"7": {"rc": 1, "stderr": msg}})
+    assert run(capsys, "gate", "7", "--required", "--json")[0] == 0
+
+
+def test_gate_required_gh_failure_is_exit_6(fake, capsys):
+    fake.scenario(views={"7": [view([OK])]}, checks={"7": {"rc": 1, "stderr": "HTTP 502"}})
+    assert run(capsys, "gate", "7", "--required", "--json")[0] == 6
+
+
+# ---- land --------------------------------------------------------------------------------------------------
+
+DIFF_A = "diff --git a/f.py b/f.py\nindex 111..222 100644\n--- a/f.py\n+++ b/f.py\n@@ -1,2 +1,2 @@\n x\n-a\n+b\n"
+DIFF_A_REBASED = DIFF_A.replace("index 111..222", "index 333..444").replace("@@ -1,2 +1,2 @@", "@@ -5,2 +5,2 @@")
+DIFF_B = DIFF_A.replace("+b", "+c")
+ALL = {"squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": True}
+
+
+def land_scenario(fake, views, diffs=None, settings=None, **extra):
+    fake.scenario(
+        views={"9": views},
+        diffs={"9": diffs or [{"stdout": DIFF_A}]},
+        repo_view={"settings": {"stdout": json.dumps(settings or ALL)}},
+        **extra,
+    )
+
+
+@pytest.fixture
+def saved(tmp_path):
+    path = tmp_path / "saved.diff"
+    path.write_text(DIFF_A)
+    return str(path)
+
+
+def land(capsys, saved_path, *extra):
+    rc, out, err = run(capsys, "land", "9", "--sha", "v", "--diff", saved_path, "--json", *extra)
+    return rc, (json.loads(out) if out.strip() else {}), err
+
+
+def merge_calls(fake):
+    return [c for c in fake.calls() if c[:2] == ["pr", "merge"]]
+
+
+def test_land_merges_pinned_to_the_verified_sha_and_never_admin(fake, capsys, saved):
+    land_scenario(fake, [view([OK], head="v")])
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 0 and doc["result"] == "merged" and doc["method"] == "squash"
+    assert merge_calls(fake) == [["pr", "merge", "9", "--squash", "--match-head-commit", "v"]]
+    assert not [c for c in fake.calls() if "--admin" in c]
+
+
+@pytest.mark.parametrize(
+    "settings, flag",
+    [
+        ({"squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": True}, "--squash"),
+        ({"squashMergeAllowed": False, "mergeCommitAllowed": True, "rebaseMergeAllowed": True}, "--merge"),
+        ({"squashMergeAllowed": False, "mergeCommitAllowed": False, "rebaseMergeAllowed": True}, "--rebase"),
+    ],
+)
+def test_land_uses_the_first_allowed_method_squash_then_merge_then_rebase(fake, capsys, saved, settings, flag):
+    land_scenario(fake, [view([OK], head="v")], settings=settings)
+    assert land(capsys, saved)[0] == 0
+    assert merge_calls(fake)[0][3] == flag
+
+
+def test_land_with_no_allowed_method_is_a_gh_error_and_never_merges(fake, capsys, saved):
+    none = {"squashMergeAllowed": False, "mergeCommitAllowed": False, "rebaseMergeAllowed": False}
+    land_scenario(fake, [view([OK], head="v")], settings=none)
+    assert land(capsys, saved)[0] == 6 and not merge_calls(fake)
+
+
+def test_land_head_moved_with_the_same_diff_is_exit_2_and_names_the_new_head(fake, capsys, saved):
+    land_scenario(fake, [view([OK], head="v2")], diffs=[{"stdout": DIFF_A_REBASED}])
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 2 and doc["result"] == "same-diff" and doc["head"] == "v2" and not merge_calls(fake)
+
+
+def test_land_head_moved_with_a_different_diff_is_exit_1(fake, capsys, saved):
+    land_scenario(fake, [view([OK], head="v2")], diffs=[{"stdout": DIFF_B}])
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 1 and doc["result"] == "new-diff" and not merge_calls(fake)
+
+
+def test_land_an_indentation_only_change_is_a_new_diff(fake, capsys, tmp_path):
+    spaced = DIFF_A.replace("+b", "+    b")
+    tabbed = DIFF_A.replace("+b", "+\tb")
+    path = tmp_path / "saved.diff"
+    path.write_text(spaced)
+    land_scenario(fake, [view([OK], head="v2")], diffs=[{"stdout": tabbed}])
+    assert land(capsys, str(path))[0] == 1
+
+
+@pytest.mark.parametrize("live", [{"stdout": ""}, {"stdout": "  \n"}, {"rc": 1, "stderr": "diff too large"}])
+def test_land_an_empty_or_failed_live_diff_is_exit_3_never_same(fake, capsys, saved, live):
+    land_scenario(fake, [view([OK], head="v2")], diffs=[live])
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 3 and doc["result"] == "unreadable" and not merge_calls(fake)
+
+
+def test_land_an_empty_or_missing_saved_diff_is_exit_3_even_when_the_head_matches(fake, capsys, tmp_path):
+    land_scenario(fake, [view([OK], head="v")])
+    empty = tmp_path / "empty.diff"
+    empty.write_text("")
+    assert land(capsys, str(empty))[0] == 3
+    assert land(capsys, str(tmp_path / "missing.diff"))[0] == 3
+    assert not merge_calls(fake)
+
+
+def test_land_a_head_that_keeps_moving_while_the_diff_is_read_is_exit_3(fake, capsys, saved):
+    heads = [view([OK], head=f"h{i}") for i in range(10)]
+    land_scenario(fake, heads)
+    assert land(capsys, saved)[0] == 3 and not merge_calls(fake)
+
+
+def test_land_refused_with_a_moved_head_goes_through_the_same_diff_rule_whatever_the_status(fake, capsys, saved):
+    refusal = {"merge": {"9": {"rc": 1, "stderr": "Head branch was modified"}}}
+    views = [view([OK], head="v"), view([OK], head="v2", merge_state="CLEAN")]
+    land_scenario(fake, views, diffs=[{"stdout": DIFF_A_REBASED}], **refusal)
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 2 and doc["head"] == "v2"
+    assert not [c for c in fake.calls() if c[:2] == ["pr", "update-branch"]]
+
+
+def test_land_refused_and_behind_updates_by_merge_then_reports_the_head_move(fake, capsys, saved):
+    refusal = {"merge": {"9": {"rc": 1, "stderr": "branch is behind"}}}
+    views = [view([OK], head="v"), view([OK], head="v", merge_state="BEHIND"), view([OK], head="v2")]
+    land_scenario(fake, views, diffs=[{"stdout": DIFF_A_REBASED}], **refusal)
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 2 and doc["head"] == "v2"
+    assert [c for c in fake.calls() if c[:2] == ["pr", "update-branch"]] == [["pr", "update-branch", "9"]]
+
+
+def test_land_behind_with_a_changed_diff_after_the_update_is_exit_1(fake, capsys, saved):
+    refusal = {"merge": {"9": {"rc": 1, "stderr": "branch is behind"}}}
+    views = [view([OK], head="v"), view([OK], head="v", merge_state="BEHIND"), view([OK], head="v2")]
+    land_scenario(fake, views, diffs=[{"stdout": DIFF_B}], **refusal)
+    assert land(capsys, saved)[0] == 1
+
+
+def test_land_update_branch_failure_is_exit_4_with_its_message(fake, capsys, saved):
+    extra = {"merge": {"9": {"rc": 1}}, "update_branch": {"9": {"rc": 1, "stderr": "merge conflict"}}}
+    land_scenario(fake, [view([OK], head="v"), view([OK], head="v", merge_state="BEHIND")], **extra)
+    rc, _, err = land(capsys, saved)
+    assert rc == 4 and "merge conflict" in err
+
+
+def test_land_update_branch_that_leaves_the_head_unchanged_is_not_a_head_move(fake, capsys, saved):
+    extra = {"merge": {"9": {"rc": 1}}}
+    land_scenario(fake, [view([OK], head="v", merge_state="BEHIND")], **extra)
+    assert land(capsys, saved)[0] == 4
+
+
+def test_land_any_other_refusal_exits_4_with_gh_s_message_and_no_admin_retry(fake, capsys, saved):
+    extra = {"merge": {"9": {"rc": 1, "stderr": "Required status check is expected"}}}
+    land_scenario(fake, [view([OK], head="v", merge_state="BLOCKED")], **extra)
+    rc, _, err = land(capsys, saved)
+    assert rc == 4 and "Required status check" in err
+    assert len(merge_calls(fake)) == 1 and not [c for c in fake.calls() if "--admin" in c]
+
+
+def test_land_requires_sha_and_diff(fake, capsys):
+    assert run(capsys, "land", "9", "--sha", "v")[0] == 64
+    assert run(capsys, "land", "9", "--diff", "x")[0] == 64
+
+
+# ---- tally -------------------------------------------------------------------------------------------------
+
+
+def counter(rounds, moves, fixes, sha="old"):
+    return f"borg-verify: counters rounds {rounds}/3, head moves {moves}/2, fix attempts {fixes}/2 at {sha}"
+
+
+def comments(*bodies):
+    return {"statusCheckRollup": [], "comments": [{"body": b} for b in bodies]}
+
+
+def posted(fake):
+    return [c[c.index("--body") + 1] for c in fake.calls() if c[:2] == ["pr", "comment"]]
+
+
+def test_tally_starts_from_zero_and_posts_the_new_counters(fake, capsys):
+    fake.scenario(views={"9": [comments("looks good")]})
+    rc, out, _ = run(capsys, "tally", "9", "--round", "--sha", "abc", "--json")
+    assert rc == 0 and json.loads(out)["rounds"] == 1
+    assert posted(fake) == [counter(1, 0, 0, "abc")]
+
+
+def test_tally_carries_the_latest_counter_comment_and_skips_other_borg_verify_comments(fake, capsys):
+    bodies = (counter(1, 0, 0), counter(2, 1, 1), "borg-verify: contract-macos local run passed at abc")
+    fake.scenario(views={"9": [comments(*bodies)]})
+    assert run(capsys, "tally", "9", "--head-move", "--sha", "abc", "--json")[0] == 0
+    assert posted(fake) == [counter(2, 2, 1, "abc")]
+
+
+def test_tally_counts_each_counter_per_pr_in_one_call(fake, capsys):
+    fake.scenario(views={"9": [comments(counter(0, 0, 0))]})
+    assert run(capsys, "tally", "9", "--round", "--fix", "--sha", "abc", "--json")[0] == 0
+    assert posted(fake) == [counter(1, 0, 1, "abc")]
+    assert all(c[2] == "9" for c in fake.calls())
+
+
+@pytest.mark.parametrize(
+    "state, flag, code, name",
+    [
+        (counter(3, 0, 0), "--round", 2, "rounds"),
+        (counter(0, 2, 0), "--head-move", 3, "head-moves"),
+        (counter(0, 0, 2), "--fix", 4, "fix-attempts"),
+        (counter(3, 0, 0), "--fix", 2, "rounds"),
+    ],
+)
+def test_tally_a_ceiling_exits_with_its_own_code_and_posts_nothing(fake, capsys, state, flag, code, name):
+    fake.scenario(views={"9": [comments(state)]})
+    rc, out, _ = run(capsys, "tally", "9", flag, "--sha", "abc", "--json")
+    assert rc == code and json.loads(out)["exceeded"] == name and not posted(fake)
+
+
+def test_tally_the_last_allowed_round_head_move_and_fix_still_record(fake, capsys):
+    fake.scenario(views={"9": [comments(counter(2, 1, 1))]})
+    assert run(capsys, "tally", "9", "--round", "--head-move", "--fix", "--sha", "abc", "--json")[0] == 0
+    assert posted(fake) == [counter(3, 2, 2, "abc")]
+
+
+def test_tally_without_a_flag_reads_and_posts_nothing(fake, capsys):
+    fake.scenario(views={"9": [comments(counter(2, 1, 0))]})
+    rc, out, _ = run(capsys, "tally", "9", "--json")
+    assert rc == 0 and json.loads(out) == {"n": 9, "rounds": 2, "head_moves": 1, "fix_attempts": 0}
+    assert not posted(fake)
+
+
+def test_tally_an_unreadable_counter_comment_is_exit_6_never_a_restart_at_zero(fake, capsys):
+    fake.scenario(views={"9": [comments("borg-verify: counters rounds many")]})
+    assert run(capsys, "tally", "9", "--round", "--sha", "abc", "--json")[0] == 6 and not posted(fake)
+
+
+def test_tally_a_failed_post_is_exit_6(fake, capsys):
+    fake.scenario(views={"9": [comments()]}, comment={"9": {"rc": 1, "stderr": "HTTP 403"}})
+    assert run(capsys, "tally", "9", "--round", "--sha", "abc", "--json")[0] == 6
+
+
+def test_tally_recording_without_a_sha_is_a_usage_error(fake, capsys):
+    assert run(capsys, "tally", "9", "--round")[0] == 64

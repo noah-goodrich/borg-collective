@@ -1,13 +1,22 @@
-"""`python3 -m borg_core.gh.cli` -- the engine behind `borg pr gate` and `borg pr merge-train`.
+"""`python3 -m borg_core.gh.cli` -- the engine behind `borg pr gate`, `land`, `tally` and `merge-train`.
 
-    gate <n> [--repo R] [--wait] [--timeout S] [--json]
+    gate <n> [--repo R] [--wait] [--required] [--timeout S] [--json]
         Exit 0 green, 1 failing, 2 pending (or --wait timeout), 3 cancelled without ever getting a runner.
+        --wait keeps an empty check list pending for a few polls (checks may not have registered yet).
+        --required judges only the checks branch protection requires.
+    land <n> --sha SHA --diff FILE [--repo R]
+        Merge pinned to the verified SHA, by the method the repository allows. Exit 0 merged, 1 head moved and
+        the diff changed, 2 head moved and the diff is the same, 3 diff or patch-id empty or unreadable,
+        4 gh declined the merge for another reason, 6 gh error. Never --admin.
+    tally <n> [--round] [--head-move] [--fix] [--sha SHA] [--repo R]
+        Add one to each counter named and post the PR comment that carries them. Exit 0 recorded, 2 rounds
+        ceiling (3), 3 head-move ceiling (2), 4 fix-attempt ceiling (2), 6 gh error.
     merge-train <n...> [--repo R] [--method squash] [--dry-run] [--yes]
         Per PR in order: update-branch if behind, wait for checks on the new head, rerun a runner-less cancel
         once, merge pinned to the gated head. Stops at the first problem: 1 failing, 2 timeout (one deadline
         for the whole train), 3 runner-less twice, 4 conflict, 5 head moved or unknown (re-gate), 6 gh error,
         7 PR closed or not mergeable.
-    Usage errors exit 64 for both verbs.
+    Usage errors exit 64 for every verb.
 
 merge-train MERGES. Only a human or the orchestrator main loop may run it; workflow agents and nanoprobes
 must never call it. Nothing in this code can tell an agent from a human (no agent-context marker exists, and
@@ -23,11 +32,11 @@ import sys
 import time
 from typing import NoReturn
 
-from borg_core.gh import core, shell
+from borg_core.gh import core, land, shell
 
 USAGE = 64
 CONFLICT, HEAD_MOVED, GH_ERROR, NOT_MERGEABLE = 4, 5, 6, 7
-EMPTY_ROLLUP_GRACE_POLLS = 3
+EMPTY_ROLLUP_GRACE_POLLS = core.EMPTY_ROLLUP_GRACE_POLLS
 
 
 def _say(msg: str) -> None:
@@ -40,12 +49,19 @@ def _emit(doc, args: argparse.Namespace) -> None:
         print(json.dumps(doc, indent=2))
 
 
+def _fetcher(n: int, args: argparse.Namespace):
+    """The gate's view source: the whole rollup, or only the required checks with --required."""
+    if not getattr(args, "required", False):
+        return lambda: shell.view(n, args.repo)
+    return lambda: core.only_required(shell.view(n, args.repo), shell.required_names(n, args.repo))
+
+
 # JUSTIFICATION: independent keyword-passed knobs of the poll loop; a config object would just rename them
 def _waiter(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     n: int, args: argparse.Namespace, deadline: float, on_no_runner=None, stale_head: str = "", empty_grace: int = 0
 ) -> dict:
     return core.wait_for_verdict(
-        lambda: shell.view(n, args.repo),
+        _fetcher(n, args),
         lambda: time.sleep(args.interval),
         lambda: time.monotonic() >= deadline,
         on_no_runner,
@@ -57,9 +73,9 @@ def _waiter(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 def _gate(args: argparse.Namespace) -> int:
     n = args.pr
     if args.wait:
-        doc = _waiter(n, args, time.monotonic() + args.timeout)
+        doc = _waiter(n, args, time.monotonic() + args.timeout, empty_grace=EMPTY_ROLLUP_GRACE_POLLS)
     else:
-        doc = core.classify(shell.view(n, args.repo))
+        doc = core.classify(_fetcher(n, args)())
     out = {
         "n": n,
         "head": doc["head"],
@@ -193,6 +209,35 @@ class _Train:
         return self.stop(GH_ERROR, f"#{n} merge failed ({now.get('mergeStateStatus') or 'state unknown'}): {msg}")
 
 
+def _one_pr(verb: str, args: argparse.Namespace) -> int | None:
+    """Check that the verb got exactly one PR number and store it as args.pr; None when it did, else USAGE."""
+    if len(args.prs) != 1:
+        _say(f"borg pr {verb}: takes exactly one PR number")
+        return USAGE
+    args.pr = args.prs[0]
+    return None
+
+
+def _land(args: argparse.Namespace) -> int:
+    if not args.sha or not args.diff:
+        _say("borg pr land: --sha and --diff are required")
+        return USAGE
+    code, doc, message = land.land(args.pr, args.repo, args.sha, args.diff)
+    _say(message)
+    _emit(doc, args)
+    return code
+
+
+def _tally(args: argparse.Namespace) -> int:
+    if (args.round or args.head_move or args.fix) and not args.sha:
+        _say('borg pr tally: --sha is required to record a counter')
+        return USAGE
+    code, doc, message = land.tally(args.pr, args.repo, args.sha, core.Counts(args.round, args.head_move, args.fix))
+    _say(message)
+    _emit(doc, args)
+    return code
+
+
 def _merge_train(args: argparse.Namespace) -> int:
     # JUSTIFICATION: stdlib stream/regex/method access is a two-step chain by design
     if not args.dry_run and not args.yes and not sys.stdin.isatty():  # pylint: disable=clean-arch-demeter
@@ -235,11 +280,17 @@ def _seconds(minimum_exclusive: bool):
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="borg pr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=("gate", "merge-train"))
-    parser.add_argument("prs", nargs="+", type=int, metavar="n", help="PR number(s); gate takes exactly one")
+    parser.add_argument("verb", choices=("gate", "land", "tally", "merge-train"))
+    parser.add_argument("prs", nargs="+", type=int, metavar="n", help="PR number(s); only merge-train takes several")
     parser.add_argument("--repo", default="", help="owner/name (default: the current checkout's repo)")
     parser.add_argument("--json", action="store_true", help="JSON on stdout (automatic when not a TTY)")
     parser.add_argument("--wait", action="store_true", help="gate: poll until a terminal verdict")
+    parser.add_argument("--required", action="store_true", help="gate: judge only the required checks")
+    parser.add_argument("--sha", default="", help="land: the verified head SHA; tally: the SHA to record")
+    parser.add_argument("--diff", default="", help="land: the saved gh pr diff of the verified head")
+    parser.add_argument("--round", action="store_true", help="tally: a /code-review round ran")
+    parser.add_argument("--head-move", action="store_true", help="tally: the head moved after the verified head")
+    parser.add_argument("--fix", action="store_true", help="tally: a fix attempt is starting")
     parser.add_argument(
         "--timeout",
         type=_seconds(False),
@@ -257,12 +308,11 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point for `borg pr`; return the process exit code."""
     args = _build_parser().parse_args(argv)
     try:
-        if args.verb == "gate":
-            if len(args.prs) != 1:
-                _say("borg pr gate: takes exactly one PR number")
-                return USAGE
-            args.pr = args.prs[0]
-            return _gate(args)
+        if args.verb != "merge-train":
+            bad = _one_pr(args.verb, args)
+            if bad:
+                return bad
+            return {"gate": _gate, "land": _land, "tally": _tally}[args.verb](args)
         return _merge_train(args)
     except shell.GhError as exc:
         _say(f"borg pr {args.verb}: {exc}")

@@ -6,13 +6,14 @@ No subprocess, no clock of its own, no environment. `cli.py` supplies the I/O ca
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import Callable, NamedTuple
 
 GREEN, FAILING, PENDING, NO_RUNNER = "green", "failing", "pending", "cancelled-no-runner"
 EXIT = {GREEN: 0, FAILING: 1, PENDING: 2, NO_RUNNER: 3}
 _ZERO_TIME = "0001-01-01T00:00:00Z"
 _GOOD = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
+EMPTY_ROLLUP_GRACE_POLLS = 3
 
 
 def _bucket(check: dict) -> str:
@@ -119,3 +120,80 @@ def wait_for_verdict(  # pylint: disable=too-many-arguments,too-many-positional-
             doc["timed_out"] = True
             return doc
         sleep()
+
+
+def only_required(view: dict, required: set[str]) -> dict:
+    """Return `view` with its rollup cut to the checks named in `required` (a failing optional check drops out)."""
+    kept = [check for check in view.get("statusCheckRollup") or [] if _name(check) in required]
+    return {**view, "statusCheckRollup": kept}
+
+
+# The merge methods in the order land tries them: the first one the repository allows wins.
+METHOD_ORDER = (("squash", "squashMergeAllowed"), ("merge", "mergeCommitAllowed"), ("rebase", "rebaseMergeAllowed"))
+SAME_DIFF, NEW_DIFF, UNREADABLE = "same-diff", "new-diff", "unreadable"
+
+
+def merge_method(settings: dict) -> str:
+    """Return the first method of `METHOD_ORDER` that `gh repo view --json ...Allowed` says is allowed, or ''."""
+    for method, key in METHOD_ORDER:
+        if settings.get(key) is True:
+            return method
+    return ""
+
+
+def compare_diffs(saved_id: str, live_id: str) -> str:
+    """Compare two `git patch-id` values; an empty id on either side is UNREADABLE, never a match."""
+    if not saved_id or not live_id:
+        return UNREADABLE
+    return SAME_DIFF if saved_id == live_id else NEW_DIFF
+
+
+MAX_ROUNDS, MAX_HEAD_MOVES, MAX_FIXES = 3, 2, 2
+ROUNDS, HEAD_MOVES, FIXES = "rounds", "head-moves", "fix-attempts"
+COUNTER_PREFIX = "borg-verify: counters "
+_COUNTER = re.compile(r"^borg-verify: counters rounds (\d+)/\d+, head moves (\d+)/\d+, fix attempts (\d+)/\d+")
+
+
+class Counts(NamedTuple):
+    """The three per-PR ceilings' running totals."""
+
+    rounds: int = 0
+    head_moves: int = 0
+    fixes: int = 0
+
+
+def latest_counts(bodies: list[str]) -> Counts:
+    """Read the counters from the latest comment that starts `COUNTER_PREFIX`; none yet means all zero.
+
+    Raises ValueError when that comment does not parse: a counter nobody can read must not restart at zero.
+    """
+    mine = [body for body in bodies if body.startswith(COUNTER_PREFIX)]
+    if not mine:
+        return Counts()
+    for numbers in _COUNTER.findall(mine[-1]):
+        return Counts(*(int(number) for number in numbers))
+    raise ValueError(f"unreadable counter comment: {mine[-1][:120]!r}")
+
+
+def bump(counts: Counts, add: Counts) -> tuple[Counts, str]:
+    """Add `add` (0 or 1 per counter) to `counts`. Return (new counts, "") or (unchanged counts, ceiling named).
+
+    A fix needs a re-run and a re-run is a `/code-review` round, so a fix with the rounds spent is a rounds ceiling.
+    """
+    if add.rounds and counts.rounds + 1 > MAX_ROUNDS:
+        return counts, ROUNDS
+    if add.head_moves and counts.head_moves + 1 > MAX_HEAD_MOVES:
+        return counts, HEAD_MOVES
+    if add.fixes and counts.fixes + 1 > MAX_FIXES:
+        return counts, FIXES
+    if add.fixes and counts.rounds >= MAX_ROUNDS:
+        return counts, ROUNDS
+    return Counts(counts.rounds + add.rounds, counts.head_moves + add.head_moves, counts.fixes + add.fixes), ""
+
+
+def counter_comment(counts: Counts, sha: str) -> str:
+    """The PR comment body that carries `counts` to a later session."""
+    return (
+        f"{COUNTER_PREFIX}rounds {counts.rounds}/{MAX_ROUNDS}, head moves {counts.head_moves}/{MAX_HEAD_MOVES}, "
+        f"fix attempts {counts.fixes}/{MAX_FIXES} at {sha}"
+    )
