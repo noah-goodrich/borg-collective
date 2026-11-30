@@ -955,7 +955,8 @@ _dirty_repo() {
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"docs/plans/PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
-    [[ "$output" == *"git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md, commit, then borg start <date>-<slug>"* ]] || false
+    local want="git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md,"
+    [[ "$output" == *"${want} commit, then borg start <date>-<slug>"* ]] || false
 }
 
 @test "start hook names the full borg start stem of a tracked root link to a directive" {
@@ -968,7 +969,8 @@ _dirty_repo() {
     run bash "$BORG_START" <<< "$(_start_input)"
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"A directive already exists: git rm --cached PROJECT_PLAN.md, commit, then borg start 2026-11-29-my-slug)"* ]] || false
+    local want="A directive already exists: git rm --cached PROJECT_PLAN.md,"
+    [[ "$output" == *"${want} commit, then borg start 2026-11-29-my-slug)"* ]] || false
     [[ "$output" != *"git mv"* ]] || false
 }
 

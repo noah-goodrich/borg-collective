@@ -292,7 +292,8 @@ if [[ -n "$CWD" && -L "$CWD/PROJECT_PLAN.md" && ! -e "$CWD/PROJECT_PLAN.md" ]]; 
     _pm+="so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <date>-<slug> "
     _pm+="for the directive you are working on, or /borg-plan for a new one."
     CONTEXT_PARTS+=("$_pm")
-elif [[ -n "$CWD" && -z "$_plan_lib_missing" ]] && { _plan_file=$(_borg_plan_resolve "$CWD") || _plan_file=""; [[ ! -f "$_plan_file" ]]; }; then
+elif [[ -n "$CWD" && -z "$_plan_lib_missing" ]] \
+    && { _plan_file=$(_borg_plan_resolve "$CWD") || _plan_file=""; [[ ! -f "$_plan_file" ]]; }; then
     CONTEXT_PARTS+=("WORKFLOW REQUIREMENT — NO PROJECT_PLAN.md FOUND
 
 Before writing any code this session:

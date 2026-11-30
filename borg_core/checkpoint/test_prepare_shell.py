@@ -462,7 +462,9 @@ def test_main_returns_zero_on_a_closed_pipe(monkeypatch, tmp_path):
 
 
 def test_the_docs_give_the_same_migration_as_the_hint():
-    """One procedure: `git mv` into the directives directory, commit, `borg start`. The docs say it or defer to the line."""
+    """One procedure: `git mv` into the directives directory, commit, `borg start`.
+
+    The docs say it or defer to the line."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(root, "docs", "upgrading.md"), encoding="utf-8") as handle:
         upgrading = handle.read()

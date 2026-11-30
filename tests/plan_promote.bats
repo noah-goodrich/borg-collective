@@ -553,7 +553,7 @@ _cortex_accepted() {
     ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
 }
 
-@test "plan_promote cortex: a declared directive that already exists is kept, the plan is written beside it and linked" {
+@test "plan_promote cortex: an existing declared directive is kept, the plan is written beside it and linked" {
     mkdir -p "${FAKE_REPO}/.cortex/plans" "${FAKE_REPO}/docs/plans/directives"
     printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
     printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md"

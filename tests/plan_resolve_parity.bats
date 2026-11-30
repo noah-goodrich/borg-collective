@@ -38,7 +38,8 @@ print("I:" + plan_resolve.inflight_directive(sys.argv[1]))
 
 _sh() {
     local shell="$1" root="$2"
-    "$shell" -c "source '$LIB'; r=\$(_borg_plan_resolve '$root') || r=''; i=\$(_borg_plan_inflight '$root'); printf 'R:%s\nI:%s\n' \"\$r\" \"\$i\""
+    "$shell" -c "source '$LIB'; r=\$(_borg_plan_resolve '$root') || r=''; i=\$(_borg_plan_inflight '$root'); \
+        printf 'R:%s\nI:%s\n' \"\$r\" \"\$i\""
 }
 
 # Assert bash, zsh and Python agree on `root`, and that the answer is `want_r` (relative to root, "" for none)

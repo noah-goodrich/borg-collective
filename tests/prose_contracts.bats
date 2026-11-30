@@ -642,7 +642,8 @@ _names_foreign_skill() {
 # PROJECT_PLAN.md is an untracked link, and a worktree made by anything but `borg start` or `drone` has none of its own,
 # so a skill that opens <root>/PROJECT_PLAN.md reads nothing there. `borg checkpoint-prepare --plan-path` is the door.
 
-PLAN_DIRECT_READ_RE='Read `PROJECT_PLAN\.md|PROJECT_PLAN\.md (exists|if present|if it exists)|[Ww]hen `?PROJECT_PLAN\.md`? exists'
+PLAN_DIRECT_READ_RE='Read `PROJECT_PLAN\.md|PROJECT_PLAN\.md (exists|if present|if it exists)'
+PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|[Ww]hen \`?PROJECT_PLAN\\.md\`? exists"
 PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLAN|exists in the repository root"
 
 @test "plan readers: no skill or agent opens the root PROJECT_PLAN.md directly" {
