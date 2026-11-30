@@ -31,7 +31,7 @@ shellcheck_uses() {
 # A scratch dir holding a copy of the Makefile, so `make lint` runs with no borg_core/ (lint-py then only prints
 # its "nothing to lint" line) and with whatever shellcheck the test puts on PATH.
 scratch() {
-    SCRATCH="$(mktemp -d)"
+    SCRATCH="$BATS_TEST_TMPDIR"
     cp "$MAKEFILE" "$SCRATCH/Makefile"
     mkdir -p "$SCRATCH/hooks" "$SCRATCH/lib" "$SCRATCH/evals/x" "$SCRATCH/bin"
     touch "$SCRATCH/hooks/a.sh" "$SCRATCH/lib/a.sh" "$SCRATCH/evals/x/run.sh"
