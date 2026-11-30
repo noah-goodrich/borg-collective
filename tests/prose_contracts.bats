@@ -672,7 +672,7 @@ PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLA
 
 @test "step4c: the documented decide command passes the shipped plan as the second argument" {
     local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md" n bare
-    grep -q '_borg_promote_next_decide docs/plans/directives PROJECT_PLAN.md' "$skill"
+    grep -q '_borg_promote_next_decide docs/plans/directives docs/plans/assimilated/<slug>.md' "$skill"
     bare=$(grep -n '_borg_promote_next_decide docs/plans/directives\([^ ]\| *$\|`\)' "$skill" || true)
     [ -z "$bare" ] || { echo "a decide call without the shipped plan: $bare"; false; }
     n=$(grep -c '_borg_promote_next_decide docs/plans/directives' "$skill")
@@ -683,4 +683,45 @@ PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLA
     local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
     grep -q '_borg_plan_unlink_shipped' "$skill"
     grep -q 'main checkout' "$skill"
+}
+
+# Every step after archival reads the archived directive by the slug captured in Step 1: after the `git mv` the link
+# points into docs/plans/assimilated/, which the resolver and --plan-path call no plan.
+_assimilate_section() {
+    awk -v pat="$1" '/^#+ / { p = ($0 ~ pat) } p' "${REPO_ROOT}/skills/borg-assimilate/SKILL.md" \
+        | tr -s '[:space:]' ' '
+}
+
+@test "assimilate: Step 1 captures the plan and slug before archival and says why" {
+    local sec
+    sec=$(_assimilate_section '^## Step 1')
+    [[ "$sec" == *'Capture that path as `plan`'* ]] || { echo "no capture rule"; false; }
+    [[ "$sec" == *'before anything is archived'* ]] || { echo "not before archival"; false; }
+    [[ "$sec" == *'docs/plans/assimilated/<slug>.md'* ]] || { echo "archived path not named"; false; }
+}
+
+@test "assimilate: the archival and Step 4c steps read the archived path, not PROJECT_PLAN.md" {
+    local arch c4
+    arch=$(_assimilate_section '^### Plan Archival Format')
+    c4=$(_assimilate_section '^### Step 4c')
+    [[ "$arch" == *'reads `docs/plans/assimilated/<slug>.md` by the `slug` captured in Step 1'* ]] \
+        || { echo "archival does not read the archived path"; false; }
+    [[ "$c4" == *'at its archived path by the `slug` captured in Step 1'* ]] || { echo "4c reads the link"; false; }
+    [[ "$c4" != *'still read `PROJECT_PLAN.md`'* ]]
+}
+
+@test "assimilate: the checklist removes the link in this checkout and the main checkout" {
+    local sec
+    sec=$(_assimilate_section '^#### Shipping Actions')
+    [[ "$sec" == *'link in this checkout and in the main checkout'* ]] || { echo "stale link-removal line"; false; }
+    [[ "$sec" != *'Remove the local `PROJECT_PLAN.md` link'* ]]
+}
+
+@test "assimilate: Step 1 is one unwrapped paragraph" {
+    grep -q '^Find the plan with `borg checkpoint-prepare --plan-path --cwd <repository root>`.*Never open ' \
+        "${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+}
+
+@test "assimilate: Step 0.75 says 'no plan found' when --plan-path found none" {
+    grep -q 'no plan found' "${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
 }
