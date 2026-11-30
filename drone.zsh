@@ -869,20 +869,15 @@ cmd_cortex() {
 # ── drone feature ──────────────────────────────────────────────────────────────
 
 # PROJECT_PLAN.md is an untracked relative link to the in-flight directive (#538), so a fresh worktree does not
-# have it. When the main checkout has an IN-FLIGHT one (the shared resolver decides: not finished, not a plain file)
-# whose target exists on the new branch, make the same link here. A link into docs/plans/assimilated/, an absolute
-# target and one that climbs out with .. are never copied. .git/info/exclude is in the common git dir, so it already
-# covers linked worktrees.
+# have it. When the main checkout has an IN-FLIGHT one whose target exists on the new branch, make the same link here.
+# `_borg_plan_link_target` (lib/plan-resolve.sh) is the one place that decides what may be copied: a link into
+# docs/plans/assimilated/, an absolute target, one outside docs/plans/ and one that climbs out with .. are never
+# copied. .git/info/exclude is in the common git dir, so it already covers linked worktrees.
 _drone_link_plan() {
     local repository_dir="$1" work_dir="$2" target
-    [[ -L "$repository_dir/PROJECT_PLAN.md" ]] || return 0
     [[ -e "$work_dir/PROJECT_PLAN.md" || -L "$work_dir/PROJECT_PLAN.md" ]] && return 0
-    [[ -n "$(_borg_plan_inflight "$repository_dir")" ]] || return 0
-    target=$(readlink "$repository_dir/PROJECT_PLAN.md" 2>/dev/null || true)
-    target="${target#./}"
-    [[ -n "$target" && "$target" != /* && "$target" != *..* ]] || return 0
-    _borg_plan_is_finished "$target" && return 0
-    [[ -e "$work_dir/$target" ]] || return 0
+    target=$(_borg_plan_link_target "$repository_dir")
+    [[ -n "$target" && -e "$work_dir/$target" ]] || return 0
     ln -s "$target" "$work_dir/PROJECT_PLAN.md" || return 0
     info "Plan linked: PROJECT_PLAN.md -> $target"
 }

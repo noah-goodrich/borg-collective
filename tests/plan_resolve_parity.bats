@@ -159,3 +159,48 @@ print(plan_resolve.physical_path(sys.argv[1]), end="")' "$given")
     printf 'gitdir:\t  %s  \n' "${line#gitdir: }" > "$wt/.git"
     _agree "$wt" "$DIRECTIVE" "$(_phys "$wt")/$DIRECTIVE"
 }
+
+# The copyable-target rule (what `drone feature` may link into a new worktree, and the resolver's linked-worktree
+# fallback) lives in `_borg_plan_copy_target` / `copyable_target`: one row per raw target, all three must agree.
+_copy_py() {
+    PYTHONSAFEPATH=1 PYTHONPATH="$CORE_ROOT" python3 -c '
+import sys
+from borg_core import plan_resolve
+print(plan_resolve.copyable_target(sys.argv[1]), end="")
+' "$1"
+}
+
+_copy_sh() {
+    "$1" -c "source '$LIB'; if _borg_plan_copy_target \"\$1\"; then printf '%s' \"\$_borg_plan_copied\"; fi" _ "$2"
+}
+
+@test "parity: the copyable link target rule agrees in bash, zsh and Python" {
+    local raw want sh got
+    while IFS='|' read -r raw want; do
+        got=$(_copy_py "$raw")
+        [ "$got" = "$want" ] || { echo "python: [$raw] -> [$got] want [$want]"; return 1; }
+        for sh in bash zsh; do
+            got=$(_copy_sh "$sh" "$raw")
+            [ "$got" = "$want" ] || { echo "$sh: [$raw] -> [$got] want [$want]"; return 1; }
+        done
+    done <<'ROWS'
+docs/plans/directives/a.md|docs/plans/directives/a.md
+./docs/plans/directives/a.md|docs/plans/directives/a.md
+docs/plans/assimilated/a.md|
+/abs/docs/plans/directives/a.md|
+docs/plans/../../etc/x.md|
+README.md|
+docs/other/a.md|
+|
+ROWS
+}
+
+@test "drone feature's link helper uses the shared rule: a target outside docs/plans/ is not copied" {
+    ln -s README.md "$MAIN/PROJECT_PLAN.md"
+    run bash -c "source '$LIB'; _borg_plan_link_target '$MAIN'"
+    [ -z "$output" ]
+    rm "$MAIN/PROJECT_PLAN.md"
+    ln -s "$DIRECTIVE" "$MAIN/PROJECT_PLAN.md"
+    run bash -c "source '$LIB'; _borg_plan_link_target '$MAIN'"
+    [ "$output" = "$DIRECTIVE" ]
+}

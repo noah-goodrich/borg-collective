@@ -30,6 +30,16 @@ def _is_finished(target: str) -> bool:
     return _FINISHED_DIR in target.replace("\\", "/")
 
 
+def copyable_target(raw: str) -> str:
+    """`raw`, a link target read from some checkout's `PROJECT_PLAN.md`, as the relative path another worktree of the
+    same repository can use, or "". Only a relative path under `docs/plans/` that does not climb out with `..` and is
+    not a finished plan qualifies; a leading `./` is dropped. The shell twin is `_borg_plan_copy_target`."""
+    target = raw[2:] if raw.startswith("./") else raw
+    if not target or target.startswith("/") or ".." in target or target.split("/", 2)[:2] != _PLANS_DIR.split("/"):
+        return ""
+    return "" if _is_finished(target) else target
+
+
 def physical_path(path: str | Path) -> str:
     """`path` with its directory resolved physically, so an absolute link, `./docs/...` and `/var` vs `/private/var`
     spellings of one file compare equal. A missing directory leaves the path as given."""
@@ -77,12 +87,8 @@ def resolve_plan(root: str | Path) -> Path | None:
         if plan.is_symlink() and plan.exists() and _is_finished(os.readlink(plan)):
             return None
         return plan
-    target = _main_link_target(top)
-    if target.startswith("./"):
-        target = target[2:]
-    if not target or target.startswith("/") or ".." in target or target.split("/", 2)[:2] != _PLANS_DIR.split("/"):
-        return None
-    if _is_finished(target) or not (top / target).is_file():
+    target = copyable_target(_main_link_target(top))
+    if not target or not (top / target).is_file():
         return None
     return top / target
 

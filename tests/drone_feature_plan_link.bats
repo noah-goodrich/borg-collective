@@ -105,3 +105,15 @@ MOCK
     [ ! -L "$WORK/PROJECT_PLAN.md" ]
     [[ "$output" != *"Plan linked"* ]]
 }
+
+@test "feature does not copy a link whose target is outside docs/plans/" {
+    printf '# readme\n' > "$PROJ/README.md"
+    git -C "$PROJ" add README.md
+    git -C "$PROJ" commit -q -m readme
+    ln -s README.md "$PROJ/PROJECT_PLAN.md"
+
+    run "$DRONE" feature amber-fox-labs topic
+    [ "$status" -eq 0 ]
+    [ ! -L "$WORK/PROJECT_PLAN.md" ]
+    [[ "$output" != *"Plan linked"* ]]
+}
