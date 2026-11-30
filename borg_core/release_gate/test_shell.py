@@ -1,0 +1,100 @@
+"""The git layer against a throwaway repository: facts out, named GateErrors on every failure."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from borg_core.release_gate import core, shell
+
+BUILD = '_b "$HOOKS_SRC/bash-guard.sh" "$HOOKS_DST/bash-guard.sh" 0\n'
+
+
+def _git(root: Path, *args: str) -> None:
+    ident = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "-C", str(root), *ident, *args], check=True, capture_output=True)
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path, "scripts/build-plugin.sh", BUILD)
+    _write(tmp_path, "VERSION", "0.9.14\n")
+    _write(tmp_path, "hooks/bash-guard.sh", "a\n")
+    _write(tmp_path, "skills/x/SKILL.md", "a\n")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    _git(tmp_path, "tag", "v0.9.14")
+    _git(tmp_path, "checkout", "-q", "-b", "pr")
+    return tmp_path
+
+
+def test_repo_root_prefers_the_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("RELEASE_GATE_ROOT", str(tmp_path))
+    assert shell.repo_root() == tmp_path
+
+
+def test_repo_root_outside_a_work_tree_fails_closed(monkeypatch, tmp_path):
+    monkeypatch.delenv("RELEASE_GATE_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    with pytest.raises(core.GateError, match="find the repository"):
+        shell.repo_root()
+
+
+def test_plugin_paths_from_the_working_tree_and_from_a_ref(repo):
+    assert "hooks/bash-guard.sh" in shell.plugin_paths(repo)
+    assert "hooks/bash-guard.sh" in shell.plugin_paths(repo, "main")
+
+
+def test_plugin_paths_missing_script_and_bad_ref_fail_closed(repo):
+    with pytest.raises(core.GateError, match=r"derive plugin paths: .*could not read nope:scripts/build-plugin.sh"):
+        shell.plugin_paths(repo, "nope")
+    (repo / "scripts/build-plugin.sh").unlink()
+    with pytest.raises(core.GateError, match="build-plugin.sh is missing"):
+        shell.plugin_paths(repo)
+
+
+def test_diff_names_and_skill_manifest_lookup(repo):
+    _write(repo, "hooks/bash-guard.sh", "b\n")
+    _write(repo, "skills/x/references/deep.md", "b\n")
+    _write(repo, "skills/draft/notes.md", "b\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    raw = shell.diff_names(repo, "main", "pr", shell.plugin_paths(repo))
+    assert sorted(raw) == ["hooks/bash-guard.sh", "skills/draft/notes.md", "skills/x/references/deep.md"]
+    names = shell.skills_with_manifest(repo, "main", "pr", raw)
+    assert names == {"x"}
+    assert core.classify_changed(raw, names) == ["hooks/bash-guard.sh", "skills/x/references/deep.md"]
+
+
+def test_a_deleted_skill_still_counts_through_the_base(repo):
+    _git(repo, "rm", "-q", "-r", "skills/x")
+    _git(repo, "commit", "-q", "-m", "delete")
+    raw = shell.diff_names(repo, "main", "pr", shell.plugin_paths(repo))
+    assert raw == ["skills/x/SKILL.md"]
+    assert shell.skills_with_manifest(repo, "main", "pr", raw) == {"x"}
+
+
+def test_diff_with_an_unreachable_base_fails_closed(repo):
+    with pytest.raises(core.GateError, match="could not diff deadbeef...pr"):
+        shell.diff_names(repo, "deadbeef", "pr", ["hooks/bash-guard.sh"])
+
+
+def test_read_version_and_tags(repo):
+    assert shell.read_version(repo, "main") == "0.9.14\n"
+    assert shell.version_tags(repo) == ["v0.9.14"]
+    with pytest.raises(core.GateError, match="could not read VERSION at nope"):
+        shell.read_version(repo, "nope")
+
+
+def test_version_tags_failure_fails_closed(tmp_path):
+    with pytest.raises(core.GateError, match="could not list tags"):
+        shell.version_tags(tmp_path / "not-a-repo")

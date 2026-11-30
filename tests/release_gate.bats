@@ -105,12 +105,6 @@ set_base() { # <version> [tag]
     [ "$status" -eq 0 ]
 }
 
-@test "a label that merely contains the word does not count" {
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr "not-unreleased"
-    [ "$status" -eq 1 ]
-}
-
 @test "a VERSION bump past the tag passes" {
     commit_file hooks/bash-guard.sh b
     commit_file VERSION 0.9.15
@@ -195,43 +189,6 @@ set_base() { # <version> [tag]
     [[ "$output" == *"v0.9.15-rc1 is already tagged"* ]]
 }
 
-@test "an rc lower than its release fails (0.9.14-rc1 under base 0.9.14)" {
-    commit_file VERSION 0.9.14-rc1
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"head VERSION 0.9.14-rc1 is not greater than base VERSION 0.9.14"* ]]
-}
-
-@test "the release is greater than its rc (base 0.9.15-rc1, head 0.9.15) and passes" {
-    set_base 0.9.15-rc1
-    commit_file VERSION 0.9.15
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 0 ]
-}
-
-@test "versions compare numerically per field, not as text (0.9.10 over 0.9.9)" {
-    set_base 0.9.9 tag
-    commit_file VERSION 0.9.10
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 0 ]
-}
-
-@test "rc identifiers compare per semver (rc.10 over rc.2, alpha under rc1)" {
-    set_base 0.9.15-rc.2
-    commit_file VERSION 0.9.15-rc.10
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 0 ]
-    set_base 0.9.15-rc1
-    commit_file VERSION 0.9.15-alpha
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 1 ]
-}
-
 @test "the unreleased label passes whatever the versions and tags say" {
     commit_file VERSION 0.9.13
     commit_file hooks/bash-guard.sh b
@@ -283,19 +240,6 @@ set_base() { # <version> [tag]
     [[ "$output" == *"derive plugin paths"* ]]
 }
 
-@test "comment lines in build-plugin.sh add no paths" {
-    {
-        echo '# old: _build_self_contained_hook "$HOOKS_SRC/old.sh" "$HOOKS_DST/old.sh" 0'
-        echo '    # and "$LIB_SRC/gone.sh"'
-        echo '_build_self_contained_hook "$HOOKS_SRC/bash-guard.sh" "$HOOKS_DST/bash-guard.sh" 0'
-    } > "$R/scripts/build-plugin.sh"
-    run "$GATE" paths
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
-    [[ "$output" != *"old.sh"* ]] || false
-    [[ "$output" != *"gone.sh"* ]]
-}
-
 @test "an unreachable BASE_SHA fails closed, naming the step" {
     commit_file hooks/bash-guard.sh b
     run "$GATE" check deadbeefdeadbeefdeadbeefdeadbeefdeadbeef pr ""
@@ -323,18 +267,6 @@ set_base() { # <version> [tag]
     commit_file VERSION 0.9.x
     commit_file hooks/bash-guard.sh b
     run "$GATE" check main pr "unreleased"
-    [ "$status" -eq 0 ]
-}
-
-@test "semver build metadata is accepted and ignored for precedence" {
-    set_base 0.10.0+build.1
-    commit_file VERSION 0.10.0+build.2
-    commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"not greater than base VERSION 0.10.0+build.1"* ]] || false
-    commit_file VERSION 0.10.1+build.1
-    run "$GATE" check main pr ""
     [ "$status" -eq 0 ]
 }
 
@@ -379,19 +311,6 @@ set_base() { # <version> [tag]
     [[ "$output" == *"hooks/bash-guard.sh"* ]]
 }
 
-@test "braced HOOKS_SRC and LIB_SRC references are listed" {
-    {
-        echo '_b "${HOOKS_SRC}/bash-guard.sh" "${HOOKS_DST}/bash-guard.sh" 0'
-        echo 'x="${LIB_SRC}/newlib.sh"'
-        echo 'y="$LIB_SRC/plain.sh"'
-    } > "$R/scripts/build-plugin.sh"
-    run "$GATE" paths
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
-    [[ "$output" == *"lib/newlib.sh"* ]] || false
-    [[ "$output" == *"lib/plain.sh"* ]]
-}
-
 @test "paths: every lib file inlined into a real build is listed" {
     export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
     out="${BATS_TEST_TMPDIR}/built-lib"
@@ -418,6 +337,13 @@ set_base() { # <version> [tag]
     run "$GATE" check main
     [ "$status" -eq 2 ]
     [[ "$output" == *"usage:"* ]]
+}
+
+@test "the workflow runs only on PRs into main (a stacked PR is not judged against its parent's VERSION)" {
+    wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml"
+    run grep -E '^  pull_request:$' -A3 "$wf"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"    branches: [main]"* ]]
 }
 
 @test "release-gate.sh and its test keep every line within 120 columns" {

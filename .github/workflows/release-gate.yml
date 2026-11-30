@@ -4,6 +4,7 @@ name: release-gate
 # bills ~10x). The job id and name stay `release-gate` so the check context is `release-gate`.
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
@@ -17,7 +18,9 @@ concurrency:
 jobs:
   release-gate:
     # #536: plugin content may not change under an already-released VERSION unless the PR carries the
-    # `unreleased` label. Logic and message live in scripts/release-gate.sh (tests/release_gate.bats).
+    # `unreleased` label. Logic and message live in borg_core/release_gate, run through scripts/release-gate.sh
+    # (tests: borg_core/release_gate/test_*.py and tests/release_gate.bats). Only PRs into main run it: a PR stacked on
+    # a feature branch would otherwise be judged against that branch's VERSION, not main's.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
