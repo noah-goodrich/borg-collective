@@ -16,13 +16,14 @@
 
 set -u
 # One spelling of a path: no doubled slash (a URL's `://` is kept) and no /private prefix on /var or /tmp, stripped
-# only where a path STARTS (start of the string, or after whitespace, a quote, a backtick, `=`, `(`, `[`, `<`, `,` or
-# `:`), so /Users/u/private/tmp/x is left alone. macOS /var and /tmp are symlinks into /private, and the model may
+# only where a path STARTS (the string start, or after any character that cannot end a path component: whitespace, a
+# quote, `=`, `(`, `*`, `>`, `|`, `;` and the rest; not a word character, `.`, `~`, `%`, `+`, `@` or `-`), so
+# /Users/u/private/tmp/x is left alone. macOS /var and /tmp are symlinks into /private, and the model may
 # write either spelling of the sandbox the harness recorded by its physical path. check.py's _canon_path is the same
 # rule; evals/orchestrator-skills/canon-cases.tsv drives both, so they cannot drift.
 # `allow-write.sh --canon <text>` prints the canon of its argument.
 canon() {
-    printf '%s' "$1" | sed -E -e 's#(^|[^:])//+#\1/#g' -e "s#(^|[[:space:]\"'=(:\`[<,])/private/(var|tmp)/#\1/\2/#g"
+    printf '%s' "$1" | sed -E -e 's#(^|[^:])//+#\1/#g' -e 's#(^|[^[:alnum:]_.~%+@-])/private/(var|tmp)/#\1/\2/#g'
 }
 if [ "${1:-}" = "--canon" ]; then
     canon "${2:-}"

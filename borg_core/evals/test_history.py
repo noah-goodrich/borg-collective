@@ -252,3 +252,40 @@ def test_a_relative_or_non_executable_flag_gives_null_and_never_falls_back(tmp_p
         store = tmp_path / f"{abs(hash(bad))}.jsonl"
         history.main(_record_args(store, "pass", "--claude-bin", bad))
         assert _version_of(store) is None, bad
+
+
+def test_the_launch_time_version_is_recorded_without_asking_any_binary(tmp_path, monkeypatch):
+    def boom(_binary):
+        raise AssertionError("the version was read at launch; nothing is asked at record time")
+
+    monkeypatch.setattr(history, "_cli_version", boom)
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--cli-version", "6.6.6"))
+    assert _version_of(store) == "6.6.6"
+
+
+def test_the_launch_time_version_beats_the_binary_as_it_is_now(tmp_path):
+    store = tmp_path / "h.jsonl"
+    updated = _fake_claude(tmp_path / "claude-a", "7.7.7")
+    history.main(_record_args(store, "pass", "--cli-version", "6.6.6", "--claude-bin", updated))
+    assert _version_of(store) == "6.6.6"
+
+
+def test_the_version_the_stream_observed_wins_over_the_launch_time_one(tmp_path):
+    store = tmp_path / "h.jsonl"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
+    history.main(_record_args(store, "pass", "--result", stream, "--cli-version", "6.6.6"))
+    assert _version_of(store) == "2.1.300"
+
+
+def test_a_launch_that_read_no_version_with_a_silent_stream_records_null(tmp_path):
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, "error", "--reason", "r", "--cli-version", ""))
+    assert _version_of(store) is None
+
+
+def test_a_rerecord_keeps_the_version_its_stored_stream_observed(tmp_path):
+    store = tmp_path / "h.jsonl"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
+    history.main(_record_args(store, "pass", "--result", stream, "--cli-version", "2.1.300"))
+    assert _version_of(store) == "2.1.300"

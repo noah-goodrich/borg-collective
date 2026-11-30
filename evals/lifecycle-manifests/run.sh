@@ -69,10 +69,9 @@ source "$HERE/fixtures.sh"
 PYTHON="$(_eval_python "$REPO")"
 # shellcheck source=../../lib/borg/claude-bin.sh
 . "$HERE/../../lib/borg/claude-bin.sh"
-# CLAUDE_BIN is the one absolute path of the claude this run probes and launches (set once, below). CLAUDE_RAN is that
-# path once a case's claude process has started, and is empty before: _rec stamps it on the case's record and clears it.
-CLAUDE_BIN=""
-CLAUDE_RAN=""
+# The claude is resolved once below (CLAUDE_BIN) and launched through borg_claude_launch, which reads its version before
+# the run. CLAUDE_RAN is set by that launch and is empty before it: _rec stamps the launch-time version on the case's
+# record and clears it.
 
 # GUARD BEFORE THE rm -rf. A mis-derived or mis-overridden REPO must not be able to point the
 # cleanup at an arbitrary directory. `borg.zsh` is the marker because it is TRACKED and sits at the
@@ -125,11 +124,11 @@ _rec() {
     fi
     # CLAUDE_RAN is set by _run_skill only after its launch, so a refused prompt, a skip and an unavailable claude
     # name no binary. A case writes one record, so it is cleared once read.
-    local ran="$CLAUDE_RAN"
-    CLAUDE_RAN=""
+    local ran="$CLAUDE_RAN" ran_version="$CLAUDE_RAN_VERSION"
+    CLAUDE_RAN=""; CLAUDE_RAN_VERSION=""
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness lifecycle-manifests \
         --case "$case_id" --verdict "$verdict" --reason "$reason" --repo "$REPO" ${result:+--result "$result"} \
-        ${ran:+--claude-bin "$ran"} \
+        ${ran:+--cli-version="$ran_version"} \
         || echo "warning: could not append to the eval history" >&2
 }
 
@@ -186,9 +185,12 @@ EVAL_EFFORT="${EVAL_EFFORT:-xhigh}"
 # unrelated to the skill's text. Narrow prefixes, not a blanket `Bash`: the sandbox PATH already restricts
 # which binaries exist, and this restricts which of them may run unattended.
 EVAL_ALLOWED_TOOLS='Bash(PYTHONPATH=*) Bash(BORG_PLANSTATE_SUITE_TIMEOUT=*) Bash(borg:*) Bash(python3:*) Bash(command:*) Bash(xargs:*) Bash(readlink:*) Bash(dirname:*) Bash(git:*) Bash(gh:*) Bash(test:*) Bash(ls:*) Bash(cat:*) Bash(mkdir:*)'
+# The readiness probe is not an eval run, so it does not go through borg_claude_launch: that would stamp a version on a
+# record written before any case launched. CLAUDE_BIN is set by borg_claude_resolve in the sourced claude-bin.sh.
+# shellcheck disable=SC2153
 if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
-elif ! CLAUDE_BIN="$(borg_abs_bin claude)"; then
+elif ! borg_claude_resolve claude; then
     model_off="claude unavailable"
 elif ! probe="$("$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
         --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
@@ -275,13 +277,12 @@ _run_skill() {
     # startup (so a non-interactive shebang run has one), which put the REAL `gh` ahead of the sandbox's
     # stub whenever a skill ran `borg checkpoint-prepare`: the prepare step then asked real GitHub about a
     # temp-dir repository and reported "no pull request for this branch". Measured 2026-10-30.
-    CLAUDE_RAN="$CLAUDE_BIN"
-    ( cd "$dir" && PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
-        "$CLAUDE_BIN" -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" --permission-mode acceptEdits \
-            --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
+    PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
+        borg_claude_launch --cwd "$dir" -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
+            --permission-mode acceptEdits --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
             ${EVAL_PLUGIN_DIR:+--plugin-dir "$EVAL_PLUGIN_DIR"} \
             ${EVAL_MAX_BUDGET_USD:+--max-budget-usd "$EVAL_MAX_BUDGET_USD"} \
-            >"$OUT/${dir##*/}.json" 2>"$OUT/${dir##*/}.err" )
+            >"$OUT/${dir##*/}.json" 2>"$OUT/${dir##*/}.err"
     rc=$?
     _report_run "${dir##*/}"
     return "$rc"

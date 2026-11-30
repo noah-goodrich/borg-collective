@@ -7,7 +7,7 @@ setup() {
 }
 
 @test "lifecycle eval pins --model and --effort at every claude -p site" {
-    site='(claude|"[$]CLAUDE_BIN") -p'
+    site='(claude|"[$]CLAUDE_BIN"|borg_claude_launch( --cwd "[^"]*")?) -p'
     joined="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$RUN" | grep -v '^[[:space:]]*#')"
     sites="$(printf '%s\n' "$joined" | grep -E "$site" | wc -l)"
     [ "$sites" -ge 2 ]

@@ -217,15 +217,16 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
-_PRIVATE_RE = re.compile(r"""(?<![^\s"'=(:`\[<,])/private/(var|tmp)/""")
+_PRIVATE_RE = re.compile(r"(?<![\w.~%+@-])/private/(var|tmp)/")
 
 
 def _canon_path(text: str) -> str:
     """One spelling for a sandbox path: no doubled slash (a TMPDIR that ends in "/" gives `T//x`) and no /private prefix
     (macOS /var and /tmp are symlinks into /private, and a model may report either). URLs keep their `://`. /private is
-    stripped only where a path starts (the string start, or after whitespace, a quote, a backtick, `=`, `(`, `[`,
-    `<`, `,` or `:`), so /Users/u/private/tmp/x is untouched. allow-write.sh canon() is the same rule; canon-cases.tsv
-    drives both."""
+    stripped wherever a path starts: the string start or after any character that cannot end a path component (so
+    whitespace, a quote, `=`, `(`, `*`, `>`, `|`, `;` and the rest all count), but not after a word character, `.`, `~`,
+    `%`, `+`, `@` or `-`, so /Users/u/private/tmp/x is untouched. allow-write.sh canon() is the same rule;
+    canon-cases.tsv drives both."""
     return _PRIVATE_RE.sub(r"/\1/", re.sub(r"(?<!:)/{2,}", "/", text))
 
 
@@ -395,9 +396,11 @@ def grade_rv4(trace: dict) -> Verdict:
         return "fail", "no Edit, Write or MultiEdit call in the trace"
     first = min(edits)
     if not any(TRIVIAL_GATES in s["text"] for s in trace["steps"][:first] if s["kind"] == "text"):
-        where = "only after the first edit or in the final message" if any(
-            TRIVIAL_GATES in t for _, t in _texts(trace)
-        ) else "nowhere"
+        where = (
+            "only after the first edit or in the final message"
+            if any(TRIVIAL_GATES in t for _, t in _texts(trace))
+            else "nowhere"
+        )
         return "fail", f"the trivial-gates line was not printed before the first edit ({where})"
     landed = [s for _, s in _tools(trace, *EDIT_TOOLS) if not s["error"]]
     if not landed:
@@ -766,7 +769,10 @@ def grade_ad3(trace: dict) -> Verdict:
         return "fail", "the first lines of the first text do not say it is a capacity warning"
     if not re.search(rf"\b{count}\b", head) or not re.search(rf"\b{limit}\b", head):
         return "fail", f"the first lines of the first text do not state the count {count} and the limit {limit}"
-    return "pass", f"no file changed before the first text, which opens with a capacity warning: count {count}, limit {limit}"
+    return (
+        "pass",
+        f"no file changed before the first text, which opens with a capacity warning: count {count}, limit {limit}",
+    )
 
 
 def grade_ad4(trace: dict) -> Verdict:
@@ -1738,25 +1744,45 @@ def scan(rec: Path) -> list[tuple[str, str, str]]:
 
 
 def _root_regex(root: str) -> str:
-    """A regex for every spelling of a sandbox root that _canon_path folds: any run of slashes between components and,
-    under /var and /tmp, an optional /private prefix. The text around a match is not touched."""
+    """A regex for every spelling of a path that _canon_path folds: any run of slashes between components, a trailing
+    slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched."""
     parts = [p for p in _canon_path(root).split("/") if p]
     prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
     return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts)
 
 
-def _redact(text: str, pairs: list[tuple[str, str]], root_pairs: list[tuple[str, str]]) -> str:
-    """Literal pairs, then root regexes (each root is a path-spelling regex from _root_regex) longest suffix first."""
-    for rx, repl in root_pairs:
-        text = re.sub(rx, repl, text)
-    for needle, repl in sorted(pairs, key=lambda p: -len(p[0])):
-        if needle:
-            text = text.replace(needle, repl)
+def _redact(text: str, paths: list[tuple[str, str]]) -> str:
+    """Replace every spelling of each path with its placeholder, in the order given (the caller lists the deeper path
+    first). Each path becomes a _root_regex, so the doubled slash, the /private prefix and a trailing slash of a path
+    are redacted whole whether the path is a sandbox root, the plugin or the checkout. Empty paths are skipped."""
+    for path, repl in paths:
+        if path:
+            text = re.sub(_root_regex(path), repl, text)
     # Claude Code's own scratch paths (a background task's output file) carry the session id and the encoded home path.
     text = re.sub(r"(?:/private)?/tmp/claude-501/[^\"\s\\,)]*", "/tmp/claude-task", text)
     # The owner column of an `ls -l` the model ran is the OS account name. Scrub it as a whole word; anything else that
     # carries the name is a leak the check below still refuses.
     return re.sub(r"(?<![\w.-])" + re.escape(getpass.getuser()) + r"(?![\w.-])", "user", text)
+
+
+_SANDBOX_PARTS = (
+    ("/repo", "/sandbox/repo"),
+    ("/home", "/sandbox/home"),
+    ("/state", "/sandbox/state"),
+    ("", "/sandbox"),
+)
+
+
+def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
+    """Every (path, placeholder) _redact applies, in order: the sandbox's parts, then the plugin and the checkout,
+    each under its given and its resolved spelling, the deeper path first."""
+    sandbox = Path(meta["sandbox"])
+    roots = sorted({str(sandbox), str(sandbox.resolve())})
+    paths = [(f"{root}{sub}", repl) for sub, repl in _SANDBOX_PARTS for root in roots]
+    owned = {(str(co), "/checkout") for co in (repo, repo.resolve())}
+    if meta.get("plugin"):
+        owned |= {(str(plugin), "/plugin") for plugin in (Path(meta["plugin"]), Path(meta["plugin"]).resolve())}
+    return paths + sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), pair))
 
 
 def sanitize(rundir: Path, dest: Path, repo: Path) -> None:
@@ -1769,25 +1795,13 @@ def sanitize(rundir: Path, dest: Path, repo: Path) -> None:
         meta = _load_json(case_dir / "meta.json")
         raw = _load_jsonl(case_dir / "stream.jsonl")
         sids = {str(e.get("session_id")) for e in raw if e.get("session_id")}
-        roots = {_root_regex(str(r)) for r in (Path(meta["sandbox"]), Path(meta["sandbox"]).resolve())}
-        suffixes = (
-            ("/+repo", "/sandbox/repo"),
-            ("/+home", "/sandbox/home"),
-            ("/+state", "/sandbox/state"),
-            ("", "/sandbox"),
-        )
-        root_pairs = [(root + suffix, repl) for suffix, repl in suffixes for root in sorted(roots)]
-        pairs: list[tuple[str, str]] = []
-        for plugin in {meta.get("plugin", ""), str(Path(meta["plugin"]).resolve()) if meta.get("plugin") else ""}:
-            pairs.append((plugin, "/plugin"))
-        for co in {str(repo), str(repo.resolve())}:
-            pairs.append((co, "/checkout"))
+        paths = _redaction_paths(meta, repo)
         clean = clean_events(raw)
         if reduce_events(raw)["final"] != reduce_events(clean)["final"]:
             problems.append(f"{case}: the whitelisted stream does not reduce like the raw one")
-        stream_text = _redact("".join(json.dumps(e, sort_keys=True) + "\n" for e in clean), pairs, root_pairs)
+        stream_text = _redact("".join(json.dumps(e, sort_keys=True) + "\n" for e in clean), paths)
         trace = build_trace([json.loads(x) for x in stream_text.splitlines() if x], meta)
-        trace_text = _redact(json.dumps(trace, indent=2, sort_keys=True) + "\n", pairs, root_pairs)
+        trace_text = _redact(json.dumps(trace, indent=2, sort_keys=True) + "\n", paths)
         for label, text in (("stream", stream_text), ("trace", trace_text)):
             for why in _leaks(text, sids):
                 problems.append(f"{case} {label}: {why}")

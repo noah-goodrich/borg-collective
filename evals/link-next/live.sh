@@ -37,22 +37,20 @@ done
 # Cost is the runner's aggregate-result.json `costUsd` (one number for the whole invocation, judge calls included),
 # read by the core's parser from the file named in $4; a missing, unreadable or unrecognized file records null,
 # which the sweep then charges at the per-case ceiling.
-# CLAUDE_BIN is the one absolute path of the claude this script launches. CLAUDE_RAN is that path once the case's claude
-# process has started (empty until then): a record written after the launch (an interrupt or an auth failure included)
-# names that binary, and one written before it (the preflight abort, a failed sandbox) names none, so its cli_version
-# is null. The core never resolves a binary itself.
+# The claude launches through borg_claude_launch (lib/borg/claude-bin.sh), which resolves the binary once and reads its
+# version before the run. CLAUDE_RAN is set from the launch (empty until then): a record written after it (an interrupt
+# or an auth failure included) carries the version read at that launch, and one written before it (the preflight abort,
+# a failed sandbox) carries none, so its cli_version is null.
 # shellcheck source=../../lib/borg/claude-bin.sh
 . "$HERE/../../lib/borg/claude-bin.sh"
-CLAUDE_BIN=""
-CLAUDE_RAN=""
 _rec() {
     command -v python3 >/dev/null 2>&1 || return 0
     PYTHONPATH="$REPO" python3 -m borg_core.evals.history --record --harness link-next --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--plugin-eval-result "$4"} \
-        ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
+        ${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"} \
         || echo "warning: could not append to the eval history" >&2
 }
-CLAUDE_BIN="$(borg_abs_bin claude)" || {
+borg_claude_resolve claude || {
     _rec preflight error "claude CLI not found on PATH"
     echo "claude CLI not found on PATH; the live run cannot start" >&2; exit 2
 }
@@ -72,13 +70,12 @@ echo "live run: model=$MODEL runs=$RUNS ceiling=\$$CEILING per case, $(date -u +
 
 rc=0
 for casedir in "$HERE"/cases/*/; do
-    c="${casedir%/}"; c="${c##*/}"; CLAUDE_RAN=""
+    c="${casedir%/}"; c="${c##*/}"; CLAUDE_RAN=""; CLAUDE_RAN_VERSION=""
     [ -z "$ONLY" ] || [ "$ONLY" = "$c" ] || continue
     bash "$HERE/sandbox.sh" "$c" "$OUT/$c/plugin" || { _rec "$c" error "sandbox build failed"; echo "sandbox failed: $c" >&2; rc=1; continue; }
     allow="$(sed -n 's/^allow_tools=//p' "$casedir/sandbox.conf")"
     allow="${allow//@STUB@/$OUT/$c/plugin/bin/borg}"
-    CLAUDE_RAN="$CLAUDE_BIN"
-    ANTHROPIC_API_KEY= "$CLAUDE_BIN" plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
+    ANTHROPIC_API_KEY= borg_claude_launch plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
         --model "$MODEL" --runs "$RUNS" --ablation none \
         --max-cost-usd "$CEILING" --trust-plugin --no-publish --output-dir "$OUT/$c/result" \
         --report "$OUT/$c/report.html" --keep-temp > "$OUT/$c/stdout.txt" 2>&1

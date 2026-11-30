@@ -22,12 +22,16 @@ RECORD SCHEMA, one JSON object per line::
     case           the case id within that harness, e.g. "P1"
     git_sha        the build under review (`git rev-parse HEAD` of the checkout), or null
     model          the model id(s) the run REPORTED (modelUsage keys, else init `model`), or null
-    cli_version    the Claude Code version of the binary the harness says it RAN (`--claude-bin`), or null. With the
-                   flag: the stream init's `claude_code_version` when present, else that binary's `--version`. Without
-                   it (a preflight abort, a Cortex run, a harness that never launched the CLI): null, even when the
-                   stream carries a version, and never another binary's. Optional: records written before 2026-11-25
-                   lack it. A CLI update changes live eval behavior, so a trend across a version change is not one
-                   population.
+    cli_version    the Claude Code version of the run, or null. The harness says whether it launched the CLI by passing
+                   `--cli-version V`, V being the version it read from the resolved binary immediately BEFORE the launch
+                   (lib/borg/claude-bin.sh borg_claude_launch; V may be empty), or, for a re-record of a stored stream,
+                   the version that stream was observed with. With the flag: the stream init's `claude_code_version`
+                   when present, else V. Without it (a preflight abort, a Cortex run, a harness that never launched the
+                   CLI): null, even when the stream carries a version. `--claude-bin ABSOLUTE_PATH` is the older way
+                   to the same answer for a hand run: it asks that binary's `--version` NOW, so a CLI updated since
+                   the run reads wrong, which is why the harnesses no longer use it. Optional: records written before
+                   2026-11-25 lack it. A CLI update changes live eval behavior, so a trend across a version change is
+                   not one population.
     cost_usd       result.total_cost_usd, or null
     turns          result.num_turns, or null
     input_tokens   result.usage.input_tokens (else summed modelUsage inputTokens), or null
@@ -42,7 +46,7 @@ CLI::
 
     python3 -m borg_core.evals.history --record --harness H --case C --verdict V [--reason R]
                                        [--result FILE] [--plugin-eval-result FILE] [--repo DIR] [--sha SHA]
-                                       [--claude-bin ABSOLUTE_PATH] [--path FILE]
+                                       [--cli-version V | --claude-bin ABSOLUTE_PATH] [--path FILE]
     python3 -m borg_core.evals.history --report [--path FILE]
 
 `--result FILE` is a `claude -p --output-format json` result object or a stream-json file (one event per line).
@@ -104,16 +108,17 @@ def _cli_version(binary: str) -> str | None:
     return words[0] if words and words[0][:1].isdigit() else None
 
 
-def _stamp_cli_version(record: dict[str, Any], claude_bin: str | None) -> None:
-    """Set `cli_version` from the harness's own claim of which Claude Code binary it ran.
+def _stamp_cli_version(record: dict[str, Any], cli_version: str | None, claude_bin: str | None) -> None:
+    """Set `cli_version` from the harness's own claim of which Claude Code it ran.
 
-    No `claude_bin`: the harness did not launch Claude Code for this record (preflight abort, Cortex), so the field
-    is null even if the stream carries a version. With it: keep the stream's version, else ask that exact binary.
+    Neither argument: the harness did not launch Claude Code for this record (preflight abort, Cortex), so the field is
+    null even if the stream carries a version. Otherwise the stream's own version wins; failing that, `cli_version`
+    (read at launch; "" is none), failing that, what `claude_bin` says now.
     """
-    if not claude_bin:
+    if cli_version is None and not claude_bin:
         record["cli_version"] = None
     elif record.get("cli_version") is None:
-        record["cli_version"] = _cli_version(claude_bin)
+        record["cli_version"] = cli_version or (_cli_version(claude_bin) if claude_bin else None)
 
 
 def _git_sha(repo: str | None) -> str | None:
@@ -141,9 +146,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", help="checkout whose HEAD is the build under review (default: cwd)")
     p.add_argument("--sha", help="override the git sha")
     p.add_argument(
+        "--cli-version",
+        help="the Claude Code version read from the binary immediately before the launch (may be empty); pass it on "
+        "every record written AFTER the harness launched the CLI (errors and skips included) and never otherwise",
+    )
+    p.add_argument(
         "--claude-bin",
-        help="absolute path of the Claude Code binary this harness ran; pass it on every record written AFTER it "
-        "launched the CLI (errors and skips included) and never otherwise: it is the only source of cli_version",
+        help="absolute path of the Claude Code binary a hand run used; its `--version` is read at record time, so "
+        "prefer --cli-version",
     )
     p.add_argument("--path", help="history file (default: $BORG_EVAL_HISTORY or the state root)")
     return p
@@ -177,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         result_text=text,
         ts=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
-    _stamp_cli_version(record, args.claude_bin)
+    _stamp_cli_version(record, args.cli_version, args.claude_bin)
     if args.plugin_eval_result:
         try:
             cost, _reason = parse_plugin_eval(Path(args.plugin_eval_result).read_text(encoding="utf-8"))

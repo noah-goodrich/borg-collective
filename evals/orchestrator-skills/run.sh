@@ -399,9 +399,10 @@ _env_fixtures_3b() {
 # A tiny raw run (a real-shaped stream with an init event carrying a session id), with one planted leak per call.
 # Args: <dir> <leak-text> [sandbox path recorded in meta.json, default $OUT/plant]
 _plant_run() {
-    local dir="$1" leak="$2" sb="${3:-$OUT/plant}" sid="11111111-2222-4333-8444-555555555555"
+    local dir="$1" leak="$2" sb="${3:-$OUT/plant}" plugin="${4:-${3:-$OUT/plant}/plugin}"
+    local sid="11111111-2222-4333-8444-555555555555"
     mkdir -p "$dir/RS1"
-    printf '{"case":"RS1","sandbox":"%s","plugin":"%s/plugin","expect":{},"before":{},"after":{}}\n' "$sb" "$sb" \
+    printf '{"case":"RS1","sandbox":"%s","plugin":"%s","expect":{},"before":{},"after":{}}\n' "$sb" "$plugin" \
         > "$dir/RS1/meta.json"
     {
         printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"/x"}\n' "$sid"
@@ -511,6 +512,21 @@ _sanitize_cases() {
             ok "sanitize redacts the spelling $spelling of the physical sandbox $physical"
         else
             bad "sanitize failed on the spelling $spelling of $physical -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    # The plugin and the checkout are redacted in every spelling too (/private prefix, doubled or trailing slash), not
+    # only the literal string the harness recorded.
+    local plug=/private/var/folders/zz/T/plgplant co=/var/folders/zz/T/coplant text
+    for spelling in /var/folders/zz/T/ /var/folders/zz/T// /private/var/folders/zz/T/; do
+        text="a ${spelling}plgplant/x b ${spelling}coplant/y c ${spelling}/plgplant d ${spelling}coplant/"
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "$text" "$OUT/plant" "$plug"
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$co" > "$OUT/plant-alias.txt" 2>&1 \
+            && ! grep -q -e plgplant -e coplant "$OUT/plant-out/RS1.stream.jsonl" \
+            && grep -q 'a /plugin/x b /checkout/y c /plugin d /checkout/' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts the plugin and the checkout spelled ${spelling}name"
+        else
+            bad "sanitize left a plugin or checkout spelled ${spelling}name -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
 }

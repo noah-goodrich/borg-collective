@@ -102,17 +102,21 @@ _stub_claude_bin() {
 }
 
 # A copy of the checkout for a harness that rm -rf's its own evals/*/out, and a stub claude that answers the probe, a
-# plain `-p` (one result object) and --version.
+# plain `-p` (one result object) and --version. The version is 6.6.6 unless a `version` file beside the stub says
+# otherwise, and a `bump` file beside it makes a plain `-p` run rewrite that file to 7.7.7: an auto-update in mid-run.
+# __pycache__ is excluded because a .pyc that vanishes mid-copy makes rsync exit 24.
 _checkout_copy() {
     SANDBOX="$BATS_TEST_TMPDIR/checkout"
     mkdir -p "$SANDBOX" "$BATS_TEST_TMPDIR/stubbin"
-    rsync -a --exclude=.git --exclude=.venv --exclude=node_modules --exclude='evals/*/out' "$BORG_HOME/" "$SANDBOX/"
+    rsync -a --exclude=.git --exclude=.venv --exclude=node_modules --exclude=__pycache__ --exclude='evals/*/out' \
+        "$BORG_HOME/" "$SANDBOX/"
     cat > "$BATS_TEST_TMPDIR/stubbin/claude" <<'STUB'
 #!/bin/sh
 case "$*" in
-  --version*) echo "6.6.6 (Claude Code)"; exit 0 ;;
+  --version*) echo "$(cat "${0%/*}/version" 2>/dev/null || echo 6.6.6) (Claude Code)"; exit 0 ;;
   *"reply with the single word READY"*) echo READY; exit 0 ;;
 esac
+[ -e "${0%/*}/bump" ] && echo 7.7.7 > "${0%/*}/version"
 printf '{"type":"result","subtype":"success","total_cost_usd":0.1,"num_turns":1,"usage":{},"modelUsage":{}}\n'
 STUB
     chmod +x "$BATS_TEST_TMPDIR/stubbin/claude"
@@ -158,4 +162,71 @@ STUB
     run env BORG_EVAL_CLAUDE=rel/claude BORG_EVAL_REPO="$SANDBOX" bash "$SANDBOX/evals/session-load/run.sh"
     run jq -r '.cli_version' "$BORG_EVAL_HISTORY"
     [ "${lines[0]}" = "6.6.6" ]
+}
+
+@test "link-next live.sh: an update during the run records the version read at the launch, not the one on disk now" {
+    mkdir -p "$BATS_TEST_TMPDIR/ran"
+    echo 6.6.6 > "$BATS_TEST_TMPDIR/ran/version"
+    cat > "$BATS_TEST_TMPDIR/ran/claude" <<'STUB'
+#!/bin/sh
+case "$1" in
+    --version) echo "$(cat "${0%/*}/version") (Claude Code)" ;;
+    plugin) echo 7.7.7 > "${0%/*}/version"; exit 1 ;;
+esac
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/ran/claude"
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" \
+        bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
+    [ "$(cat "$BATS_TEST_TMPDIR/ran/version")" = 7.7.7 ]
+    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "fail:6.6.6" ]
+}
+
+@test "agent-gates live.sh: an update during the run records the version read at the last launch, not the one now" {
+    _checkout_copy
+    touch "$BATS_TEST_TMPDIR/stubbin/bump"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" BORG_EVAL_REPO="$SANDBOX" \
+        bash "$SANDBOX/evals/agent-gates/live.sh" --case NP1
+    [ "$(cat "$BATS_TEST_TMPDIR/stubbin/version")" = 7.7.7 ]
+    run jq -r 'select(.case == "NP1") | .cli_version' "$BORG_EVAL_HISTORY"
+    [ "$output" = "6.6.6" ]
+}
+
+# The triggers worker with only the environment its header documents: a hand run. A stub that answers --version and
+# nothing else, and a stored stream that answered under the stub's version.
+_triggers_worker_env() {
+    _checkout_copy
+    TRG_OUT="$BATS_TEST_TMPDIR/trg"
+    mkdir -p "$TRG_OUT/streams" "$BATS_TEST_TMPDIR/sbx"
+    printf 'borg-collective\n' > "$TRG_OUT/expected-plugins.txt"
+    TRG_SKILL="$(ls "$SANDBOX/evals/triggers"/*.json | head -n 1)"
+    TRG_ID="$(jq -r '.[0].id' "$TRG_SKILL")"
+    TRG_SKILL="$(basename "$TRG_SKILL" .json)"
+}
+
+@test "triggers live.sh --worker: a RERECORD of a stored stream keeps the version that stream observed" {
+    _triggers_worker_env
+    printf '{"type":"system","subtype":"init","claude_code_version":"6.6.6","model":"m","plugins":[]}\n' \
+        > "$TRG_OUT/streams/isolated-$TRG_ID.jsonl"
+    printf '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01,"num_turns":1}\n' \
+        >> "$TRG_OUT/streams/isolated-$TRG_ID.jsonl"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" BORG_EVAL_REPO="$SANDBOX" PLUGIN="$TRG_OUT/plugin" OUT="$TRG_OUT" \
+        EXPECT="$TRG_OUT/expected-plugins.txt" MODEL=sonnet BUDGET=1 RECORD=1 SBX_ROOT="$BATS_TEST_TMPDIR/sbx" \
+        RERECORD=1 \
+        CLAUDE_BIN="$BATS_TEST_TMPDIR/stubbin/claude" CLIVER=6.6.6 \
+        bash "$SANDBOX/evals/triggers/live.sh" --worker isolated "$TRG_SKILL" "$TRG_ID"
+    [ "$status" -eq 0 ]
+    run jq -r '.cli_version' "$BORG_EVAL_HISTORY"
+    [ "$output" = "6.6.6" ]
+}
+
+@test "triggers live.sh --worker: a hand run without CLAUDE_BIN or CLIVER resolves both instead of aborting" {
+    _triggers_worker_env
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" BORG_EVAL_REPO="$SANDBOX" PLUGIN="$TRG_OUT/plugin" OUT="$TRG_OUT" \
+        EXPECT="$TRG_OUT/expected-plugins.txt" MODEL=sonnet BUDGET=1 RECORD=1 SBX_ROOT="$BATS_TEST_TMPDIR/sbx" \
+        bash "$SANDBOX/evals/triggers/live.sh" --worker isolated "$TRG_SKILL" "$TRG_ID"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"unbound variable"* ]] || false
+    run jq -r '.cli_version' "$BORG_EVAL_HISTORY"
+    [ "$output" = "6.6.6" ]
 }

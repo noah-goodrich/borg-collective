@@ -54,3 +54,67 @@ borg_abs_bin() {
     _d="$(cd "$_d" 2>/dev/null && pwd -P)" || return 1
     printf '%s/%s\n' "${_d%/}" "${_p##*/}"
 }
+
+# ── the eval harnesses' ONE launch path ──────────────────────────────────────────────────────────────────────────────
+# Every harness that spends a model run launches claude through borg_claude_launch, so the binary and its version are
+# decided once, at the launch, in one place:
+#   CLAUDE_BIN          the one absolute physical path of the claude to launch (borg_claude_resolve sets it once).
+#   CLAUDE_RAN          that path once a launch has started, else empty: a record written before any launch (a
+#                       preflight abort, a failed sandbox) names no binary and so carries no version.
+#   CLAUDE_RAN_VERSION  `--version` of CLAUDE_BIN, read from the resolved binary immediately BEFORE the launch. An
+#                       auto-update during a sweep changes what `claude --version` says later, never what this says
+#                       about the run that already started. Empty when the binary printed no version.
+# A record then passes `${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"}` (one word: bash 3.2 drops an empty quoted
+# argument inside ${:+ }): the flag is present exactly when claude was launched, and its value is the launch-time
+# version. These are initialised here so a script under `set -u` that
+# reads $CLAUDE_BIN before resolving anything (a hand-run worker) sees an empty string, not an unbound variable.
+CLAUDE_BIN="${CLAUDE_BIN:-}"
+CLAUDE_RAN=""
+CLAUDE_RAN_VERSION=""
+
+# borg_claude_resolve [NAME_OR_PATH] -- set CLAUDE_BIN to the absolute physical path of NAME_OR_PATH (default claude)
+# and return 0, or return 1 and leave CLAUDE_BIN empty when nothing executable is found. Called without an argument it
+# keeps a CLAUDE_BIN that is already an executable absolute path (a parent harness resolved it once and exported it).
+borg_claude_resolve() {
+    if [ $# -eq 0 ] && [ -n "$CLAUDE_BIN" ] && [ "${CLAUDE_BIN#/}" != "$CLAUDE_BIN" ] && [ -x "$CLAUDE_BIN" ]; then
+        return 0
+    fi
+    CLAUDE_BIN="$(borg_abs_bin "${1:-claude}")" || { CLAUDE_BIN=""; return 1; }
+}
+
+# borg_claude_version [BINARY] -- print the first `--version` token (e.g. 2.1.300) of BINARY (default CLAUDE_BIN), or
+# nothing when it prints no version. Returns 0 either way. Builtins only: a launch may run under a PATH of a few
+# directories (the lifecycle harness's sandbox PATH has no head or awk), and a version that silently came back empty
+# would record null.
+borg_claude_version() {
+    local _out
+    _out="$("${1:-$CLAUDE_BIN}" --version 2>/dev/null)" || true
+    _out="${_out%%$'\n'*}"
+    _out="${_out%% *}"
+    case "$_out" in [0-9]*) printf '%s\n' "$_out" ;; esac
+    return 0
+}
+
+# borg_claude_launch [--cwd DIR] [--env ARG]... ARGS... -- run `$CLAUDE_BIN ARGS...` (resolving it first when no one
+# has), recording CLAUDE_RAN and CLAUDE_RAN_VERSION in THIS shell before the run starts. Returns claude's exit status, 127
+# when no claude is found. Environment prefixes and redirections on the call apply to claude. Call it in the main
+# shell, never inside $( ) or a pipeline or ( ): those would drop the state this function exists to record. --cwd runs
+# claude from DIR (the helper does the cd in its own subshell). Each --env ARG is one word of an `env` command line put
+# in front of claude (NAME=VALUE, or `-u` then `--env NAME` to unset one), for a harness that scrubs or sets the
+# environment of the run; the version is read before any of it applies.
+borg_claude_launch() {
+    local _cwd="" _env=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --cwd) _cwd="$2"; shift 2 ;;
+            --env) _env+=("$2"); shift 2 ;;
+            *) break ;;
+        esac
+    done
+    borg_claude_resolve || return 127
+    CLAUDE_RAN_VERSION="$(borg_claude_version "$CLAUDE_BIN")"
+    CLAUDE_RAN="$CLAUDE_BIN"
+    ( [ -z "$_cwd" ] || cd "$_cwd" || exit 127
+      if [ ${#_env[@]} -gt 0 ]; then exec env "${_env[@]}" "$CLAUDE_BIN" "$@"; fi
+      exec "$CLAUDE_BIN" "$@" )
+}

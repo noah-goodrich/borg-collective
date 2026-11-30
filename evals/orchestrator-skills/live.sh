@@ -336,21 +336,20 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 # ── preflight ────────────────────────────────────────────────────────────────────────────────────────────────────
-# CLAUDE_BIN is the one absolute path of the claude this script launches. CLAUDE_RAN is that path once _run_case has
-# started the case's claude (empty until then): a record written after the launch names that binary, one written before
-# it names none. The core never resolves a binary itself.
+# The claude launches through borg_claude_launch (lib/borg/claude-bin.sh), which resolves the binary once and reads its
+# version before the run. CLAUDE_RAN is set by that launch (empty until _run_case reaches it): a record written after
+# it carries the version read at that launch, one written before it carries none.
 # shellcheck source=../../lib/borg/claude-bin.sh
 . "$HERE/../../lib/borg/claude-bin.sh"
-CLAUDE_BIN=""
-CLAUDE_RAN=""
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness orchestrator-skills --case "$1" \
-        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
+        --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        ${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"} \
         || echo "warning: could not append to the eval history" >&2
 }
 _abort() { echo "$1" >&2; exit 2; }
 
-CLAUDE_BIN="$(borg_abs_bin claude)" || _abort "claude not found on PATH; the live run cannot start"
+borg_claude_resolve claude || _abort "claude not found on PATH; the live run cannot start"
 for tool in jq git zsh; do
     command -v "$tool" >/dev/null 2>&1 || _abort "$tool not found on PATH; the live run cannot start"
 done
@@ -392,10 +391,10 @@ _pair() {
     return 0
 }
 _run_case() {
-    local c="$1" sb="$OUT/$1" prompt pct cost verdict line envargs=() unsets=() bin stublog
+    local c="$1" sb="$OUT/$1" prompt pct cost verdict line envargs=() unsets=() launch_env=() bin stublog
     rm -rf "$sb"
     mkdir -p "$sb"
-    CLAUDE_RAN=""
+    CLAUDE_RAN=""; CLAUDE_RAN_VERSION=""
     pct="$(_session_pct)"
     if [ "${pct%.*}" -ge 85 ]; then
         echo "STOP: the usage guardian reads session_pct=$pct, not starting $c" >&2
@@ -422,9 +421,11 @@ _run_case() {
 
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/before.json"
     # BORG_PATH_PREFIX keeps the sandbox bin in front if a skill reaches borg.zsh, which rebuilds PATH at startup.
-    CLAUDE_RAN="$CLAUDE_BIN"
-    ( cd "$sb/repo" && env ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin" \
-        "$CLAUDE_BIN" "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt" )
+    launch_env=()
+    for line in ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin"; do
+        launch_env+=(--env "$line")
+    done
+    borg_claude_launch --cwd "$sb/repo" "${launch_env[@]}" "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt"
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/after.json"
 
     jq -nc --arg case "$c" --arg sandbox "$sb" --arg plugin "$PLUGIN" --argjson expect "$(_expect "$c" "$sb")" \

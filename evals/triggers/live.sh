@@ -27,7 +27,11 @@ PYTHON="${BORG_EVAL_PYTHON:-python3}"
 cli() { PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.triggers_cli "$@"; }
 
 if [ "${1:-}" = "--worker" ]; then
-    # live.sh --worker MODE SKILL ID  (environment: PLUGIN OUT EXPECT MODEL BUDGET RECORD SBX_ROOT)
+    # live.sh --worker MODE SKILL ID  (environment: PLUGIN OUT EXPECT MODEL BUDGET RECORD SBX_ROOT; optional: CLAUDE_BIN,
+    # the absolute claude to launch, and CLIVER, the CLI version a stored stream must carry to be reused: both are
+    # resolved here from PATH when unset, which is what a hand run does; RERECORD=1 records the reused streams again)
+    borg_claude_resolve || { echo "SKIP: claude not found"; exit 0; }
+    CLIVER="${CLIVER:-$(borg_claude_version)}"
     mode="$2"; skill="$3"; id="$4"
     stream="$OUT/streams/$mode-$id.jsonl"
     sandbox="$SBX_ROOT/$mode-$id"; mkdir -p "$sandbox"
@@ -36,13 +40,12 @@ if [ "${1:-}" = "--worker" ]; then
         --max-turns 1 --max-budget-usd "$BUDGET" --no-session-persistence)
     [ "$mode" = "isolated" ] && args+=(--setting-sources project)
     expect=(); [ "$mode" = "in-situ" ] && expect=(--expect-file "$EXPECT")
-    cached=0; CLAUDE_STARTED=""
+    cached=0
     if [ -s "$stream" ] && jq -e --arg v "$CLIVER" 'select(.type == "system" and .subtype == "init" and .claude_code_version == $v)' "$stream" > /dev/null 2>&1 \
         && jq -e 'select(.type == "result" and ((.is_error | not) or .subtype == "error_max_turns"))' "$stream" > /dev/null 2>&1; then
         cached=1
     else
-        CLAUDE_STARTED=1
-        (cd "$sandbox" && BORG_NO_SESSION_HOOKS=1 "$CLAUDE_BIN" "${args[@]}" > "$stream" 2> "$stream.err")
+        BORG_NO_SESSION_HOOKS=1 borg_claude_launch --cwd "$sandbox" "${args[@]}" > "$stream" 2> "$stream.err"
     fi
     out="$(cli grade --suite "$HERE/$skill.json" --id "$id" --stream "$stream" --mode "$mode" --plugin-dir "$PLUGIN" \
         --verdicts "$OUT/verdicts.jsonl" ${expect[@]+"${expect[@]}"} 2>&1)"
@@ -54,10 +57,12 @@ if [ "${1:-}" = "--worker" ]; then
     esac
     echo "$mode $id $verdict $reason"
     if [ "$RECORD" = 1 ] && { [ "$cached" = 0 ] || [ -n "${RERECORD:-}" ]; }; then
-        # Only a case that started claude names the binary: a cached answer re-recorded under RERECORD ran none.
+        # A case that started claude carries the version read at its launch. A cached stream re-recorded under RERECORD
+        # started none, but it answered under exactly CLIVER (the cache check above), so it keeps the version it
+        # observed instead of nulling it.
+        seen="$CLIVER"; [ -z "$CLAUDE_RAN" ] || seen="$CLAUDE_RAN_VERSION"
         PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness triggers --case "$id:$mode" \
-            --verdict "$verdict" --reason "$reason" --result "$stream" --repo "$REPO" \
-            ${CLAUDE_STARTED:+--claude-bin "$CLAUDE_BIN"}
+            --verdict "$verdict" --reason "$reason" --result "$stream" --repo "$REPO" --cli-version="$seen"
     fi
     rm -rf "$sandbox"
     exit 0
@@ -78,7 +83,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-CLAUDE_BIN="$(borg_abs_bin claude)" || { echo "SKIP: claude not found"; exit 0; }
+borg_claude_resolve claude || { echo "SKIP: claude not found"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not found"; exit 0; }
 export CLAUDE_BIN
 [ "$MODE" = both ] && MODES="isolated in-situ" || MODES="$MODE"
@@ -87,7 +92,7 @@ mkdir -p "$OUT/streams"
 OUT="$(cd "$OUT" && pwd)"
 SBX_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/borg-triggers-sbx.XXXXXX")"
 PLUGIN="$OUT/plugin"
-CLIVER="$("$CLAUDE_BIN" --version | awk '{print $1}')"
+CLIVER="$(borg_claude_version)"
 rm -f "$OUT/verdicts.jsonl" "$OUT/results.txt"
 PLUGIN_DIR_OVERRIDE="$PLUGIN" bash "$REPO/scripts/build-plugin.sh" > "$OUT/build.log" 2>&1 || { echo "ERROR: plugin build failed, see $OUT/build.log"; exit 1; }
 EXPECT="$OUT/expected-plugins.txt"

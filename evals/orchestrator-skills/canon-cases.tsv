@@ -24,3 +24,10 @@ see [/private/var/x] ok	see [/var/x] ok
 a </private/tmp/x> b	a </tmp/x> b
 a,/private/var/x,b	a,/var/x,b
 /Users/u/x`/private/tmp/y`	/Users/u/x`/tmp/y`
+a */private/tmp/x	a */tmp/x
+a>/private/var/x	a>/var/x
+a|/private/tmp/x	a|/tmp/x
+a;/private/var/x	a;/var/x
+a&/private/tmp/x	a&/tmp/x
+a{/private/tmp/x}	a{/tmp/x}
+a"/private/tmp/x	a"/tmp/x
