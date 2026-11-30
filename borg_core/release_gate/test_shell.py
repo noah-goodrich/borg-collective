@@ -98,3 +98,47 @@ def test_read_version_and_tags(repo):
 def test_version_tags_failure_fails_closed(tmp_path):
     with pytest.raises(core.GateError, match="could not list tags"):
         shell.version_tags(tmp_path / "not-a-repo")
+
+
+def test_a_moved_reference_file_reports_both_paths(repo):
+    _write(repo, "skills/x/references/a.md", "same text\n" * 20)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "ref")
+    _git(repo, "checkout", "-q", "-b", "pr2")
+    (repo / "skills/archive").mkdir()
+    _git(repo, "mv", "skills/x/references/a.md", "skills/archive/a.md")
+    _git(repo, "commit", "-q", "-m", "archive")
+    raw = shell.diff_names(repo, "pr", "pr2", shell.plugin_paths(repo))
+    assert sorted(raw) == ["skills/archive/a.md", "skills/x/references/a.md"]
+    assert core.classify_changed(raw, shell.skills_with_manifest(repo, "pr", "pr2", raw)) == [
+        "skills/x/references/a.md"
+    ]
+
+
+def test_retiring_a_whole_skill_by_rename_is_still_a_change(repo):
+    _git(repo, "mv", "skills/x", "skills/_retired_x")
+    _git(repo, "commit", "-q", "-m", "retire")
+    raw = shell.diff_names(repo, "main", "pr", shell.plugin_paths(repo))
+    assert "skills/x/SKILL.md" in raw
+
+
+def test_repo_root_never_falls_back_to_the_working_directory(monkeypatch, repo):
+    monkeypatch.delenv("RELEASE_GATE_ROOT", raising=False)
+    monkeypatch.chdir(repo)
+    with pytest.raises(core.GateError, match="RELEASE_GATE_ROOT"):
+        shell.repo_root()
+
+
+def test_a_missing_git_binary_is_a_named_gate_error(monkeypatch, repo):
+    monkeypatch.setenv("PATH", str(repo / "no-such-dir"))
+    with pytest.raises(core.GateError, match="git tag: could not run git"):
+        shell.version_tags(repo)
+
+
+def test_non_utf8_git_output_is_a_named_gate_error(monkeypatch, repo):
+    def undecodable(*args, **kwargs):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(shell.subprocess, "run", undecodable)
+    with pytest.raises(core.GateError, match="git diff: output is not UTF-8"):
+        shell.diff_names(repo, "main", "pr", ["hooks/bash-guard.sh"])

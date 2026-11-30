@@ -351,3 +351,49 @@ set_base() { # <version> [tag]
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
+
+@test "a file moved out of a skill (rename) still trips the gate, through the source path" {
+    git -C "$R" checkout -q main
+    commit_file skills/x/references/a.md "$(printf "same text %s\n" 1 2 3 4 5 6 7 8)"
+    git -C "$R" checkout -q -B pr main
+    mkdir -p "$R/skills/archive"
+    git -C "$R" mv skills/x/references/a.md skills/archive/a.md
+    git -C "$R" commit -q -m archive
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"skills/x/references/a.md"* ]]
+}
+
+@test "retiring a whole skill by rename trips the gate" {
+    git -C "$R" mv skills/x skills/_retired_x
+    git -C "$R" commit -q -m retire
+    run "$GATE" check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"skills/x/SKILL.md"* ]]
+}
+
+@test "run from inside another repository it still judges its own repository" {
+    unset RELEASE_GATE_ROOT
+    other="${BATS_TEST_TMPDIR}/other"
+    mkdir -p "$other"
+    git -C "$other" init -q -b main
+    cd "$other"
+    run "$GATE" paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]]
+}
+
+@test "bash release-gate.sh from inside scripts/ finds the repository (no slash in the script path)" {
+    unset RELEASE_GATE_ROOT
+    cd "${BATS_TEST_DIRNAME}/../scripts"
+    run bash release-gate.sh paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]]
+}
+
+@test "the workflow also runs when a PR is retargeted (edited), so a base change gets a run" {
+    wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml"
+    run grep -E "^    types: " "$wf"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"edited"* ]]
+}

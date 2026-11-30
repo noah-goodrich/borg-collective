@@ -35,7 +35,7 @@ class Verdict:
 
 
 def _scrape_sources(var: str, directory: str, code: str) -> list[str]:
-    pattern = re.compile(rf"\${{?{var}}}?/([A-Za-z0-9._-]+\.sh)")
+    pattern = re.compile(rf"\${{?{var}}}?\"?/([A-Za-z0-9._-]+\.sh)")  # $V/x, ${{V}}/x, "$V"/x and "${{V}}"/x
     return [f"{directory}/{name}" for name in re.findall(pattern, code)]
 
 
@@ -135,6 +135,15 @@ def has_label(labels: str, wanted: str = UNRELEASED_LABEL) -> bool:
     return wanted in labels.split(",")
 
 
+def _is_tagged(version: str, tags: list[str]) -> bool:
+    """True when a v* tag has the same precedence as `version` (build metadata ignored on both sides)."""
+    for tag in tags:
+        candidate = tag[1:]
+        if SEMVER_RE.fullmatch(candidate) and compare_semver(candidate, version) == 0:
+            return True
+    return False
+
+
 def _failure(changed: list[str], reason: str, base_version: str) -> Verdict:
     return Verdict(
         False,
@@ -176,7 +185,7 @@ def decide(
         raise GateError("no v* tags in this clone; fetch tags (actions/checkout with fetch-depth: 0 does).")
     if compare_semver(head, base) != 1:
         reason = f"head VERSION {head} is not greater than base VERSION {base}"
-    elif f"v{head}" in tags:
+    elif _is_tagged(head, tags):
         reason = f"head VERSION {head} is greater than base VERSION {base}, but v{head} is already tagged"
     else:
         return Verdict(

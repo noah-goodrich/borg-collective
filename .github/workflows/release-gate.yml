@@ -5,7 +5,9 @@ name: release-gate
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # `edited` fires on a base change (a PR retargeted from a feature branch to main, which the branches filter
+    # skipped at open) and also on title and body edits, which just re-run this cheap gate.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read

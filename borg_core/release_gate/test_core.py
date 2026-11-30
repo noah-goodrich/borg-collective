@@ -176,3 +176,26 @@ def test_read_errors_propagate():
 
     with pytest.raises(core.GateError, match="could not read VERSION at h"):
         core.decide(["hooks/a.sh"], "", ("h", "b"), unreadable, lambda: ["v1.0.0"])
+
+
+def test_derive_plugin_paths_accepts_the_quoted_variable_forms():
+    text = (
+        "_b \"$HOOKS_SRC\"/quoted.sh x\n"
+        "_b \"${HOOKS_SRC}\"/bracequoted.sh x\n"
+        "y=\"$LIB_SRC\"/qlib.sh\n"
+        "z=\"${LIB_SRC}\"/bqlib.sh\n"
+    )
+    paths = core.derive_plugin_paths(text, "X")
+    for want in ("hooks/quoted.sh", "hooks/bracequoted.sh", "lib/qlib.sh", "lib/bqlib.sh"):
+        assert want in paths
+
+
+def test_build_metadata_on_head_does_not_dodge_the_tag_check():
+    verdict = _gate(["hooks/a.sh"], head="0.9.15+hotfix", tags=("v0.9.14", "v0.9.15"))
+    assert not verdict.passed
+    assert "already tagged" in verdict.lines[0]
+    assert not _gate(["hooks/a.sh"], head="0.9.15", tags=("v0.9.14", "v0.9.15+build.7")).passed
+
+
+def test_a_tag_that_is_not_semver_is_ignored_by_the_tag_check():
+    assert _gate(["hooks/a.sh"], tags=("v0.9.14", "vnext", "v0.9.x")).passed

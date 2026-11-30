@@ -8,5 +8,7 @@
 #   release-gate.sh check BASE HEAD [LABELS]   LABELS is comma separated; exit 0 pass, 1 gate failed, 2 usage
 set -u
 
-here="${BASH_SOURCE[0]%/*}"
-PYTHONPATH="$here/..${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m borg_core.release_gate.cli "$@"
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+root="${here%/*}"
+RELEASE_GATE_ROOT="${RELEASE_GATE_ROOT:-$root}" PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" \
+    exec python3 -m borg_core.release_gate.cli "$@"
