@@ -30,8 +30,8 @@ jobs:
       # that no linter checked, and it had been dead on arrival for its whole life -- a hardcoded
       # /Users/noah prefix, and no `set -e`, so the failing prologue was invisible and every case
       # reported FAIL for never having run. Verified rc=0 over hooks + lib + evals before landing.
-      - name: shellcheck (hooks, lib, evals, scripts/release-gate.sh)
-        run: shellcheck hooks/*.sh lib/*.sh evals/*/run.sh scripts/release-gate.sh
+      - name: Lint portable sh (hooks + lib + evals)
+        run: make lint-sh
 
   test:
     runs-on: ubuntu-latest
@@ -83,8 +83,8 @@ jobs:
   python:
     # T4 (python-core-and-toolchain directive, Part 1): pinned to the Python version installed on
     # both of Noah's machines (3.14.x), single version deliberately — borg ships to nobody and runs
-    # on two known machines, not a matrix. Runs the exact `make lint`/`make test` targets used
-    # locally so CI and local can never drift the way the 161-assertion bats bug did.
+    # on two known machines, not a matrix. Runs the same `make lint-py`/`make test` targets used
+    # locally, so the commands cannot drift the way the 161-assertion bats bug did (tool versions still can).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,8 +94,10 @@ jobs:
           python-version: '3.14'
       - name: Install dev toolchain
         run: pip install --group dev
+      # `make lint-py`, not `make lint`: shellcheck is the lint job's,
+      # so a shellcheck failure never hides these results.
       - name: Lint (ruff + mypy + pylint w/ clean-architecture plugin)
-        run: make lint
+        run: make lint-py
       - name: Test + coverage baseline
         run: make test
 

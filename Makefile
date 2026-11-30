@@ -1,4 +1,5 @@
-.PHONY: clean test test-bats lint format test-viz lint-viz format-viz eval eval-live eval-changed eval-live-changed
+.PHONY: clean test test-bats lint lint-sh lint-py format test-viz lint-viz format-viz \
+        eval eval-live eval-changed eval-live-changed
 
 # TWO Python surfaces, deliberately separate — do not merge them.
 #
@@ -44,7 +45,24 @@ test:
 test-bats:
 	bats tests/*.bats < /dev/null
 
+# The shellcheck COMMAND is defined once, here: CI's lint job runs `make lint-sh` and `make lint` runs it too
+# (PR 551 was red for 9 heads while every local run said clean). The shellcheck VERSION is not shared: CI gets
+# apt's, a laptop gets brew's, and the two can disagree on a new warning. shellcheck cannot read .zsh, so only
+# the portable sh is checked.
+# shellcheck missing is a FAILURE, not a skip: `make lint` has to cover what CI's lint job covers.
+lint-sh:
+	@command -v shellcheck > /dev/null 2>&1 || { echo "shellcheck is not installed: brew install shellcheck" >&2; exit 1; }
+	shellcheck hooks/*.sh lib/*.sh evals/*/run.sh scripts/release-gate.sh
+
+# Both halves always run, so a shellcheck warning never hides the ruff, mypy and pylint results (CI splits them into
+# two jobs for the same reason); the target exits non-zero if either half failed.
 lint:
+	@rc=0; \
+	$(MAKE) --no-print-directory lint-sh || rc=1; \
+	$(MAKE) --no-print-directory lint-py || rc=1; \
+	exit $$rc
+
+lint-py:
 	@if [ -d borg_core ]; then \
 		set -e; \
 		ruff check borg_core/; \
