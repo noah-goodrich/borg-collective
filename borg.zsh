@@ -2970,6 +2970,33 @@ cmd_start() {
     info "in-flight: PROJECT_PLAN.md -> $rel"
 }
 
+# cmd_plan: the plan-lifecycle helpers a skill needs, as one named command so a skill never sources a lib by a
+# repository-relative path (only borg-collective has lib/) and never needs a command substitution to feed one helper
+# into another. Each verb prints its answer on stdout and keeps the helper's exit status.
+cmd_plan() {
+    local verb="${1:-}"
+    source "$BORG_HOME/lib/promote-next.sh"
+    case "$verb" in
+        slug)
+            [[ -n "${2:-}" ]] || die "usage: borg plan slug <plan-file>"
+            _borg_plan_declared_slug "$2" ;;
+        children)
+            [[ -n "${2:-}" ]] || die "usage: borg plan children <directives-dir> <slug>"
+            _borg_child_directives "$2" "${3:-}" ;;
+        directive)
+            [[ -n "${2:-}" ]] || die "usage: borg plan directive <repository-root>"
+            _borg_plan_inflight "$2" ;;
+        next)
+            [[ -n "${2:-}" ]] || die "usage: borg plan next <directives-dir> [<shipped-plan-file> [<root>]]"
+            _borg_promote_next_decide "$2" "${3:-}" "${4:-}" ;;
+        unlink-shipped)
+            [[ -n "${2:-}" && -n "${3:-}" ]] || die "usage: borg plan unlink-shipped <repository-root> <slug>"
+            _borg_plan_unlink_shipped "$2" "$3" ;;
+        *)
+            die "usage: borg plan slug|children|directive|next|unlink-shipped ..." ;;
+    esac
+}
+
 # cmd_store_secret: store a secret in macOS Keychain and wire it to secrets.zsh.
 # Edits ~/.config/dotfiles/zsh/secrets.zsh (a separate repo) — see
 # _borg_patch_secrets_file in lib/secrets.zsh for the expected file structure.
@@ -3959,6 +3986,7 @@ cmd_help() {
     down                Tear down everything: containers, windows, session
     regenerate          Archive stale repositories (idle >48h)
     start <slug>        Link PROJECT_PLAN.md to a directive (one in-flight per repository)
+    plan <verb>         Plan helpers for skills: slug <file> | children <dir> <slug> | directive <root> | next <dir> [shipped] | unlink-shipped <root> <slug>
     setup               Register Claude Code hooks, skills, and config
     checkpoint-name     Print the collision-proof filename stem for a new checkpoint
     checkpoint-prepare  Print every input /borg-link-up needs in one call (read-only, always exit 0)
@@ -4630,6 +4658,7 @@ case "${1:-help}" in
     setup)    _borg_setup_route "${@:2}" ;;
     store-secret) cmd_store_secret "${@:2}" ;;
     start)    cmd_start "${@:2}" ;;
+    plan)     cmd_plan "${@:2}" ;;
     focus)    cmd_focus "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;

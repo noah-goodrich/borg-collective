@@ -673,17 +673,59 @@ PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLA
 
 @test "step4c: the documented decide command passes the shipped plan as the second argument" {
     local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md" n bare
-    grep -q '_borg_promote_next_decide docs/plans/directives docs/plans/assimilated/<slug>.md' "$skill"
-    bare=$(grep -n '_borg_promote_next_decide docs/plans/directives\([^ ]\| *$\|`\)' "$skill" || true)
+    grep -q 'borg plan next docs/plans/directives docs/plans/assimilated/<slug>.md' "$skill"
+    bare=$(grep -n 'borg plan next docs/plans/directives\([^ ]\| *$\|`\)' "$skill" || true)
     [ -z "$bare" ] || { echo "a decide call without the shipped plan: $bare"; false; }
-    n=$(grep -c '_borg_promote_next_decide docs/plans/directives' "$skill")
+    n=$(grep -c 'borg plan next docs/plans/directives' "$skill")
     [ "$n" -ge 1 ]
 }
 
 @test "step4b: the final step removes the main checkout's link through the helper" {
     local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
-    grep -q '_borg_plan_unlink_shipped' "$skill"
+    grep -q 'borg plan unlink-shipped' "$skill"
     grep -q 'main checkout' "$skill"
+}
+
+@test "assimilate: archival moves the directive captured in Step 1, never the link's readlink" {
+    local arch
+    arch=$(_assimilate_section '^### Plan Archival Format')
+    [[ "$arch" == *'`git mv` the `directive` captured in Step 1'* ]] || { echo "does not use the captured path"; false; }
+    [[ "$arch" != *'git mv` the directive the link points at'* ]] || { echo "readlink move is back"; false; }
+    [[ "$arch" == *'only when this checkout has its own'* ]] || { echo "ln -sfn is unconditional"; false; }
+}
+
+# Skills and agents reach the plan helpers through a named `borg` command: only borg-collective has a lib/ of its own,
+# and a skill that sources a repository-relative lib silently does nothing in every other repository (and on Cortex).
+@test "skills: no skill or agent sources a repository-relative lib/" {
+    local hits
+    hits=$(grep -rnE '(^|[;&|[:space:]`])(source|\.) +(\./)?lib/' "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a skill sources lib/:"; echo "$hits"; false; }
+}
+
+@test "skills: no skill or agent calls a lib helper by its function name" {
+    local hits
+    hits=$(grep -rnE '_borg_(plan_|promote_|child_)[a-z_]+ ' "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a skill calls a lib function:"; echo "$hits"; false; }
+}
+
+# A fenced Bash snippet in a skill this branch changed must carry no command substitution: it prompts or is denied in
+# a subagent. The prose may SAY `$(...)` (the rule); a fenced line may not USE it.
+@test "skills: no fenced snippet of a changed skill uses command substitution" {
+    local f hits=""
+    for f in skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md skills/borg-plan/references/follow-up-directives.md \
+        skills/borg-plan/references/output.md skills/borg-verify/SKILL.md skills/borg-review/SKILL.md \
+        skills/borg-link-up/SKILL.md skills/borg-link-up/references/criteria.md skills/borg-link-up/references/fallback.md \
+        skills/borg-link/references/recon.md skills/adhd-guardrails/SKILL.md skills/borg-collective-review/SKILL.md; do
+        hits+=$(awk -v f="$f" '/^```/ { fence = !fence; next } fence && /\$\(/ { print f ":" NR ": " $0 }' \
+            "${REPO_ROOT}/${f}")
+    done
+    [ -z "$hits" ] || { echo "command substitution in a fenced snippet:"; echo "$hits"; false; }
+}
+
+@test "skills: the fenced-substitution pin catches a planted one" {
+    printf '%s\n' '```' 'plan=$(borg checkpoint-prepare --plan-path --cwd .)' '```' > "${BATS_TEST_TMPDIR}/planted.md"
+    run awk '/^```/ { fence = !fence; next } fence && /\$\(/ { print }' "${BATS_TEST_TMPDIR}/planted.md"
+    [ -n "$output" ]
 }
 
 # Every step after archival reads the archived directive by the slug captured in Step 1: after the `git mv` the link
