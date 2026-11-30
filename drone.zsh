@@ -44,6 +44,8 @@ source "$DRONE_SCRIPT_DIR/lib/state-root.zsh"
 source "$DRONE_SCRIPT_DIR/lib/reaper.sh"
 # borg-resume ledger layout (borg_resume_dir, borg_resume_valid_sid): the same definitions the hooks use.
 source "$DRONE_SCRIPT_DIR/lib/borg/resume-paths.sh"
+# The shared plan resolver (_borg_plan_inflight, _borg_plan_is_finished): what a PROJECT_PLAN.md link means.
+source "$DRONE_SCRIPT_DIR/lib/plan-resolve.sh"
 
 _run_pre_up()    { run_borg_hook "$1" "$2" pre-up.sh strict || die "pre-up.sh failed for $2"; }
 _run_post_down() { run_borg_hook "$1" "$2" post-down.sh lenient; }
@@ -867,14 +869,20 @@ cmd_cortex() {
 # ── drone feature ──────────────────────────────────────────────────────────────
 
 # PROJECT_PLAN.md is an untracked relative link to the in-flight directive (#538), so a fresh worktree does not
-# have it. When the main checkout has one whose target exists on the new branch, make the same link here.
-# .git/info/exclude is in the common git dir, so it already covers linked worktrees.
+# have it. When the main checkout has an IN-FLIGHT one (the shared resolver decides: not finished, not a plain file)
+# whose target exists on the new branch, make the same link here. A link into docs/plans/assimilated/, an absolute
+# target and one that climbs out with .. are never copied. .git/info/exclude is in the common git dir, so it already
+# covers linked worktrees.
 _drone_link_plan() {
     local repository_dir="$1" work_dir="$2" target
     [[ -L "$repository_dir/PROJECT_PLAN.md" ]] || return 0
     [[ -e "$work_dir/PROJECT_PLAN.md" || -L "$work_dir/PROJECT_PLAN.md" ]] && return 0
+    [[ -n "$(_borg_plan_inflight "$repository_dir")" ]] || return 0
     target=$(readlink "$repository_dir/PROJECT_PLAN.md" 2>/dev/null || true)
-    [[ -n "$target" && "$target" != /* && -e "$work_dir/$target" ]] || return 0
+    target="${target#./}"
+    [[ -n "$target" && "$target" != /* && "$target" != *..* ]] || return 0
+    _borg_plan_is_finished "$target" && return 0
+    [[ -e "$work_dir/$target" ]] || return 0
     ln -s "$target" "$work_dir/PROJECT_PLAN.md" || return 0
     info "Plan linked: PROJECT_PLAN.md -> $target"
 }

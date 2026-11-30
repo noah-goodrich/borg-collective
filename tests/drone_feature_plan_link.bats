@@ -82,3 +82,26 @@ MOCK
     [ "$(git -C "$WORK" rev-parse --git-path info/exclude)" != "" ]
     [ "$(cd "$WORK" && realpath "$(git rev-parse --git-path info/exclude)")" = "$(realpath "$PROJ/.git/info/exclude")" ]
 }
+
+@test "feature does not copy a link into docs/plans/assimilated/ (a finished plan)" {
+    mkdir -p "$PROJ/docs/plans/assimilated"
+    printf '# Done\n' > "$PROJ/docs/plans/assimilated/2026-01-01-done.md"
+    git -C "$PROJ" add -A
+    git -C "$PROJ" commit -q -m done
+    ln -s docs/plans/assimilated/2026-01-01-done.md "$PROJ/PROJECT_PLAN.md"
+
+    run "$DRONE" feature amber-fox-labs topic
+    [ "$status" -eq 0 ]
+    [ ! -L "$WORK/PROJECT_PLAN.md" ]
+    [[ "$output" != *"Plan linked"* ]]
+}
+
+@test "feature does not copy a link whose target climbs out with .." {
+    printf '# Out\n' > "$BATS_TEST_TMPDIR/dev/outside.md"
+    ln -s docs/plans/directives/../../../../outside.md "$PROJ/PROJECT_PLAN.md"
+
+    run "$DRONE" feature amber-fox-labs topic
+    [ "$status" -eq 0 ]
+    [ ! -L "$WORK/PROJECT_PLAN.md" ]
+    [[ "$output" != *"Plan linked"* ]]
+}
