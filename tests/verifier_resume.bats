@@ -33,6 +33,95 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     [ "$status" -ne 0 ]
 }
 
+@test "borg-verify: /code-review is a blocking gate and a bug is never a follow-up" {
+    grep -q 'Skill `code-review`' "$VERIFY"
+    grep -q 'high <PR-number>' "$VERIFY"
+    grep -q 'blocked by review' "$VERIFY"
+    grep -q 'pr-<number>-review' "$VERIFY"
+    grep -qi 'never filed as a PR follow-up' "$VERIFY"
+}
+
+@test "borg-verify: PASS no longer opens the gate before Step 4" {
+    [ -z "$(grep 'Proceed to `gh pr merge`' "$VERIFY")" ]
+    grep -q 'Proceed to Step 4' "$VERIFY"
+}
+
+@test "borg-verify: skip rules never skip Step 4 and never treat skill, agent, hook or rule markdown as docs" {
+    grep -q 'Code paths are never docs-only' "$VERIFY"
+    grep -q 'skills/\*/SKILL.md' "$VERIFY"
+    grep -q 'agents/\*.md' "$VERIFY"
+    grep -q 'A skip never skips the merge conditions' "$VERIFY"
+    [ -z "$(grep -i 'skip gate entirely' "$VERIFY")" ]
+    [ -z "$(grep -i 'proceed to merge' "$VERIFY")" ]
+}
+
+@test "borg-verify: CI buckets are read, bounded, and pass/skipping/fail/cancel are all decided" {
+    grep -q 'gh pr checks <PR-number> --json name,bucket' "$VERIFY"
+    grep -qi 'Never use the exit code' "$VERIFY"
+    grep -q '`pass` and `skipping` do not block' "$VERIFY"
+    grep -q '`fail` and `cancel` block' "$VERIFY"
+    grep -q 'at most 30 minutes' "$VERIFY"
+    grep -q 'escalate to the user' "$VERIFY"
+}
+
+@test "borg-verify: the merge is pinned to the verified head" {
+    grep -q 'gh pr view <PR-number> --json headRefOid' "$VERIFY"
+    grep -q -- '--match-head-commit <verified-sha>' "$VERIFY"
+    grep -q 'Compare `gh pr diff <PR-number>`' "$VERIFY"
+    grep -q 'Identical diff: re-check the buckets at the new head' "$VERIFY"
+}
+
+@test "borg-verify: one fix counter covers reviewer FAILs and review bugs" {
+    grep -q 'one counter for the whole gate' "$VERIFY"
+    grep -q 'no separate review ceiling' "$VERIFY"
+    grep -q 'Iterations: <n of 2 fix attempts used>' "$VERIFY"
+    grep -q 'CEILING: 2 fix attempts maximum' "$VERIFY"
+    grep -q '3rd blocking verdict: STOP' "$VERIFY"
+    [ -z "$(grep 'Iterations: <n of 2>' "$VERIFY")" ]
+}
+
+@test "borg-verify: the run-count bound is the true one, and a changed-diff head move is not a fix attempt" {
+    grep -q 'at most 5 reviewer runs and 5 `/code-review` runs' "$VERIFY"
+    grep -q 'a changed diff you did not write is not a fix attempt' "$VERIFY"
+    [ -z "$(grep 'at most 3 reviewer runs' "$VERIFY")" ]
+}
+
+@test "borg-verify: the merge command names the squash method, everywhere it is spelled out" {
+    grep -q 'gh pr merge <PR-number> --squash --match-head-commit <verified-sha>' "$VERIFY"
+    [ -z "$(grep -o 'gh pr merge [<-][^ ]*[^`]*' "$VERIFY" | grep -v -e '--squash')" ]
+}
+
+@test "borg-verify: a skip row still saves the gh pr diff and records the head SHA" {
+    grep -q 'skip Step 2, Step 3 and Step 4 items 1-3' "$VERIFY"
+    grep -q 'still runs Step 1 items 1 and 5' "$VERIFY"
+    grep -q 'Items 1 and 5 run even when a skip row applies' "$VERIFY"
+    [ -z "$(grep -i 'Skip Steps 1-3' "$VERIFY")" ]
+}
+
+@test "borg-verify: the saved diff always comes from gh pr diff, the same source as the head-moved check" {
+    grep -q '`gh pr diff <PR-number>`, always, never `git diff`' "$VERIFY"
+    [ -z "$(grep 'git -C <repo> diff main' "$VERIFY")" ]
+}
+
+@test "borg-verify: a CI fail or cancel has a path: it spends a fix attempt, cancel gets one re-run, then escalation" {
+    grep -q 'A CI `fail` is a blocking verdict' "$VERIFY"
+    grep -q 'uses one of the 2 fix attempts' "$VERIFY"
+    grep -q 'gets one re-run of that job' "$VERIFY"
+    grep -q 'if it does not then pass, it counts as `fail`' "$VERIFY"
+    grep -q '3 blocking verdicts (reviewer FAIL, review bugs or CI failure)' "$VERIFY"
+}
+
+@test "borg-verify: no table row is wider than 72 columns" {
+    [ -z "$(grep '^|' "$VERIFY" | awk 'length($0) > 72')" ]
+}
+
+@test "borg-verify: a host without /code-review fails closed, not skipped" {
+    grep -q 'the gate fails closed' "$VERIFY"
+    grep -q 'code-review: NOT RUN' "$VERIFY"
+    grep -q 'explicit go' "$VERIFY"
+    grep -q 'Never write "skipped" and continue' "$VERIFY"
+}
+
 @test "borg-resume: status --json runs first, before any CronCreate" {
     grep -q 'borg-resume status --all --json' "$RESUME"
     local s c
