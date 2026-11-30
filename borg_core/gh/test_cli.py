@@ -661,3 +661,9 @@ def test_tally_a_failed_post_is_exit_6(fake, capsys):
 
 def test_tally_recording_without_a_sha_is_a_usage_error(fake, capsys):
     assert run(capsys, "tally", "9", "--round")[0] == 64
+
+
+def test_gate_json_names_the_runs_to_rerun_for_a_runnerless_cancel(fake, capsys):
+    fake.scenario(views={"7": [view([NORUNNER, OK])]})
+    rc, out, _ = run(capsys, "gate", "7", "--json")
+    assert rc == 3 and json.loads(out)["rerun_run_ids"] == ["555"]

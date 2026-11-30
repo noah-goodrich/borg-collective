@@ -83,6 +83,7 @@ def _gate(args: argparse.Namespace) -> int:
         "verdict": doc["verdict"],
         "checks": doc["checks"],
         "failing": doc["failing"],
+        "rerun_run_ids": doc["rerun_run_ids"],
     }
     c = doc["checks"]
     failing = f" (failing: {', '.join(doc['failing'])})" if doc["failing"] else ""
