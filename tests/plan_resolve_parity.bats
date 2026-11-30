@@ -149,3 +149,12 @@ print(plan_resolve.physical_path(sys.argv[1]), end="")' "$given")
         done
     done
 }
+
+@test "parity: whitespace around the gitdir value in a linked worktree's .git file is ignored by all three" {
+    git -C "$MAIN" worktree add -q -b with "${BATS_TEST_TMPDIR}/with" main
+    ln -s "$DIRECTIVE" "$MAIN/PROJECT_PLAN.md"
+    local wt="${BATS_TEST_TMPDIR}/with" line
+    IFS= read -r line < "$wt/.git"
+    printf 'gitdir:\t  %s  \n' "${line#gitdir: }" > "$wt/.git"
+    _agree "$wt" "$DIRECTIVE" "$(_phys "$wt")/$DIRECTIVE"
+}

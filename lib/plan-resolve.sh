@@ -42,6 +42,24 @@ _borg_phys_path() {
     fi
 }
 
+# `$1` without leading and trailing whitespace (spaces and tabs), like Python's str.strip() in the twin.
+_borg_plan_trim() {
+    local v="$1"
+    while :; do
+        case "$v" in
+            " "* | "	"*) v="${v#?}" ;;
+            *) break ;;
+        esac
+    done
+    while :; do
+        case "$v" in
+            *" " | *"	") v="${v%?}" ;;
+            *) break ;;
+        esac
+    done
+    printf '%s' "$v"
+}
+
 # True (0) when `$1` is a link target that names a finished plan.
 _borg_plan_is_finished() {
     case "$1" in
@@ -58,13 +76,14 @@ _borg_plan_main_target() {
     local root="$1" line gdir common main
     [ -f "$root/.git" ] || return 0
     IFS= read -r line < "$root/.git" || [ -n "$line" ] || return 0
+    line=$(_borg_plan_trim "$line")
     case "$line" in gitdir:*) ;; *) return 0 ;; esac
-    gdir="${line#gitdir:}"
-    gdir="${gdir# }"
+    gdir=$(_borg_plan_trim "${line#gitdir:}")
     case "$gdir" in /*) ;; *) gdir="$root/$gdir" ;; esac
     [ -f "$gdir/commondir" ] || return 0
     common=""
     IFS= read -r common < "$gdir/commondir" || [ -n "$common" ] || return 0
+    common=$(_borg_plan_trim "$common")
     [ -n "$common" ] || return 0
     case "$common" in /*) ;; *) common="$gdir/$common" ;; esac
     common=$(_borg_phys_path "$common/x")
