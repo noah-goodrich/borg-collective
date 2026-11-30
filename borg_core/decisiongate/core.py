@@ -47,7 +47,14 @@ _PHRASE = (
 )
 _AFTER = r"(?P<after>[:—–].*|\s[-—–]\s.*|\.|\?)?"
 _LABEL = re.compile(_MARKUP + _PHRASE + _COUNT + r"\s*" + _AFTER + r"\s*$", re.IGNORECASE)
-_INLINE_LABEL = re.compile(r"[.!?]\s+" + _PHRASE + _COUNT + r"\s*(?P<after>:.*)$", re.IGNORECASE)
+_INLINE_LABEL = re.compile(r"[.!?]\s+(?P<label>" + _PHRASE + _COUNT + r"\s*(?P<after>:.*))$", re.IGNORECASE)
+# "Decide whether to merge #12 or close it." / "You should decide whether ...": the Decisions rule's own example, a
+# request with no label and no colon. It opens a line or a sentence; "I decided whether" and "we decide which" do not.
+_DECIDE_SENTENCE = re.compile(
+    r"(?:" + _MARKUP + r"|[.!?]\s+)(?P<ask>(?:please\s+)?(?:you\s+(?:should|need\s+to|must|have\s+to|can)\s+)?"
+    r"decide\s+(?:whether|if|which|what|how|between|on)\b.*)$",
+    re.IGNORECASE,
+)
 _NOTHING = (
     r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input)"
     r"|no(?=[\s.!]*$)|not\s+(?:needed|required))"
@@ -58,15 +65,51 @@ _CUE = re.compile(
     r"\?(?=[\s)\]}\"'”’*_`]|$)|\bor\b|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)\b",
     re.IGNORECASE,
 )
-_FIRST_WORD = re.compile(r"^[\s*_`>\"'(\[-]*(?P<word>[A-Za-z]+)")
+# What follows a none-word after a `;`, `,` or dash is judged by a narrower cue: a bare ` or ` there is a list ("none,
+# all merged or closed"), a `?` or a decision verb is a question ("none; merge now or wait?").
+_LATER_CUE = re.compile(
+    r"\?(?=[\s)\]}\"'”’*_`]|$)|\b(?:decide|choose|pick|approve|go/no-go|say\s+go|whether|confirm)\b", re.IGNORECASE
+)
+_CLAUSE_BREAK = re.compile(r"[;,—–]|\s-\s")
 _PAST_IRREGULAR = frozenset(
     "chose made went took ran gave found built kept sent wrote did had was were said got left began brought bought "
     "came held lost met paid saw sold told thought won".split()
 )
 _NOT_PAST = frozenset({"embed", "shred", "hundred", "sacred", "naked", "wicked", "kindred"})
+# -ed words that ask rather than report: "Recommended option is to merge #12" is a request, not a past-tense report.
+_REQUEST_WORDS = frozenset(
+    {"recommended", "proposed", "suggested", "needed", "required", "requested", "desired", "preferred", "expected"}
+)
+# Content that says the matter is closed, so a label over it reports and does not ask. Checked only when no choice cue
+# is present: "already handled in #12", "all resolved", "zero", "only if CI fails again".
+_CLOSED_WORDS = frozenset(
+    {
+        "already",
+        "resolved",
+        "settled",
+        "answered",
+        "handled",
+        "done",
+        "complete",
+        "completed",
+        "finished",
+        "zero",
+        "moot",
+    }
+)
+_CLOSED_OPEN = re.compile(r"^[\s*_`\"'(]*(?:only\s+if|if|unless|once|when|no)\b", re.IGNORECASE)
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-_QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
+_QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?(?=[\s)\]}\"'”’*_`]|$)")
+_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*")
+# Words a decision line shares with every other, so they say nothing about which decision it is.
+_STOP = frozenset(
+    "needs need noah you your yours waits waiting wait blocked awaiting decide decision decisions needed required call "
+    "open question questions whether which should would could with this that have then than them what when where "
+    "from into about also just only still will been being were does done some more most much many such".split()
+)
+# A decision line that points back at the ask ("the question above, pending") covers nothing new.
+_POINTER = re.compile(r"\b(?:above|below|pending|asked|the\s+(?:question|card|prompt|ask)s?)\b", re.IGNORECASE)
 # A list of questions the person asked ("What you asked:", "Your questions:") is a recap, not a request.
 _RECAP_HEAD = re.compile(
     r"\b(?:you\s+(?:asked|raised|wondered)|your\s+questions?|asked\s+by\s+you|questions?\s+(?:from|by)\s+you)\b",
@@ -76,12 +119,22 @@ _REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)")
 
 
 def _prose_lines(text: str) -> list[str]:
-    """The lines of `text` outside fenced code, indented code and block quotes.
+    return _split_prose(text)[0]
+
+
+def has_fence(text: str) -> bool:
+    """True when `text` holds a fenced code block (an opener on a line of its own, so not inline ```text```)."""
+    return _split_prose(text)[1]
+
+
+def _split_prose(text: str) -> tuple[list[str], bool]:
+    """The lines of `text` outside fenced code, indented code and block quotes, and whether it holds a fenced block.
 
     An indented code block (CommonMark) starts after a blank line, or at the start of the text, with a line indented 4+
     columns, and runs while lines stay indented. It cannot interrupt a paragraph, and inside a list item the 4 columns
     count from the item's content, so a nested list item or a continuation paragraph is prose."""
     kept: list[str] = []
+    fenced = False
     opener = ""
     state = {"blank": True, "code": False, "column": 0}
     for line in text.splitlines():
@@ -93,6 +146,7 @@ def _prose_lines(text: str) -> list[str]:
                 state["blank"] = False
                 continue
             opener = run
+            fenced = True
             state["code"] = False
             continue
         if found:
@@ -105,7 +159,7 @@ def _prose_lines(text: str) -> list[str]:
             continue
         if not _QUOTE.match(line):
             kept.append(line)
-    return kept
+    return kept, fenced
 
 
 def _in_indented_code(state: dict[str, Any], line: str) -> bool:
@@ -127,32 +181,52 @@ def _in_indented_code(state: dict[str, Any], line: str) -> bool:
     return bool(state["code"])
 
 
-def has_fence(text: str) -> bool:
-    """True when `text` holds a fenced code block opener on a line of its own."""
-    return any(_FENCE.match(line) for line in text.splitlines())
-
-
 def _says_none(content: str) -> bool:
-    """True when `content` opens with a none-word and does not go on to a contrast that carries a request.
+    """True when `content` opens with a none-word and does not go on to a request.
 
-    "none yet", "nothing right now" and "none, all merged" mean none. "None of these block it, but pick A or B" does
-    not: `none of` is not a none-word, and a `but`/`except`/`however` clause with a choice cue is a request."""
+    "none yet", "nothing right now" and "none, all merged or closed" mean none. "None of these block it, but pick A or
+    B" does not: `none of` is not a none-word, and a `but`/`except`/`however` clause with a choice cue is a request.
+    Neither is "Nothing else blocks #12; merge now or wait for review?": a clause after a `;`, `,` or dash that asks
+    (a `?` or a decision verb) is a request."""
     found = _NONE.match(_MARKER_PREFIX.sub("", content.strip()))
     if not found:
         return False
     contrast = _CONTRAST.search(found["rest"])
-    return not (contrast and _CUE.search(contrast["carries"]))
+    if contrast and _CUE.search(contrast["carries"]):
+        return False
+    later = _CLAUSE_BREAK.split(found["rest"], maxsplit=1)
+    return not (len(later) > 1 and _LATER_CUE.search(later[1]))
 
 
-def _opens_past_tense(content: str) -> bool:
-    """True when `content` opens with a past-tense verb ("shipped option A last week"): a report, not a request.
-
-    A word ending in -ed (not -eed, not a few nouns and adjectives that end that way) or a common irregular verb."""
-    found = _FIRST_WORD.match(content)
-    word = found["word"].lower() if found else ""
+def _is_past_word(word: str) -> bool:
+    """True for a past-tense verb: an -ed word (not -eed, not a few nouns and adjectives, not a request word such as
+    "Recommended") or a common irregular verb."""
+    word = word.lower()
     if word in _PAST_IRREGULAR:
         return True
-    return len(word) > 4 and word.endswith("ed") and not word.endswith("eed") and word not in _NOT_PAST
+    return (
+        len(word) > 4
+        and word.endswith("ed")
+        and not word.endswith("eed")
+        and word not in _NOT_PAST
+        and word not in _REQUEST_WORDS
+    )
+
+
+def _is_closed(content: str) -> bool:
+    """True when `content` reports a closed matter, so a label over it is no request: a none-word ("none yet"), or
+    content with no choice cue that opens with a condition ("only if CI fails again") or names something done: a
+    past-tense verb anywhere ("the team picked option A in #12 last week") or a closed word ("all resolved", "already
+    handled in #12", "zero"). A `?`, ` or ` or decision verb always makes it a request ("Shipped A, roll back or
+    keep?")."""
+    if _says_none(content):
+        return True
+    if _CUE.search(content):
+        return False
+    text = _MARKER_PREFIX.sub("", content.strip())
+    if _CLOSED_OPEN.match(text):
+        return True
+    return any(word.lower() in _CLOSED_WORDS or _is_past_word(word) for word in _WORD.findall(text))
 
 
 def _plain(line: str) -> str:
@@ -163,7 +237,7 @@ def _plain(line: str) -> str:
 
 def _starts_label(line: str) -> bool:
     line = _plain(line)
-    return bool(_LABEL.match(line) or _INLINE_LABEL.search(line))
+    return bool(_LABEL.match(line) or _INLINE_LABEL.search(line) or _DECIDE_SENTENCE.search(line))
 
 
 def _block_after(lines: list[str], index: int) -> list[str]:
@@ -186,73 +260,131 @@ def _block_after(lines: list[str], index: int) -> list[str]:
     return block
 
 
-def _is_label(lines: list[str], index: int) -> bool:
-    """True for a request label at `lines[index]`.
+def _request_text(lines: list[str], index: int, page: bool = False) -> str:
+    """The request a label at `lines[index]` makes (the label from its phrase on, and the block under a bare label), or
+    '' when the line is no request.
 
     A label phrase must be followed by `:`, a dash, a spaced dash or the end of the line ("call-site" is not a label).
-    A bare label (nothing after it) is judged by the block under it, its list items or paragraph: none lines are
-    dropped, and it is a request when a remaining line carries a choice cue, or when it is a decision label (not a
-    chore label) over list items. A bare label over no block at all (`Your call.`) is a request. A label with inline
-    content is a request when it is a decision label (`Decide`, `Open questions`, `Awaiting your decision`, ...) whose
-    content is not a past-tense report without a choice cue ("Decide: shipped A last week." passes, "Your call: Shipped
-    A, roll back or keep?" blocks), or, for a chore label (`Needs
-    you`, `Waits on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits
-    on you: rotate the demo token." is a chore, a one-line bullet that is never asked."""
+    A bare label (nothing after it) is judged by the block under it, its list items or paragraph: closed lines
+    (`_is_closed`) are dropped, and it is a request when a decision label (`Decide`, `Open questions`, ...) has a line
+    left, or when a chore label (`Needs you`, `Waits on you`) has a line left that carries a choice cue. A bare label
+    over no block at all (`Your call.`) is a request. A label with inline content is a request when it is a decision
+    label whose content is not closed ("Decide: shipped A last week." and "Open questions: all resolved." pass, "Your
+    call: Shipped A, roll back or keep?" blocks), or, for a chore label, when that content carries a choice cue: a `?`,
+    an ` or `, or a decision verb. "Waits on you: rotate the demo token." is a chore, a one-line bullet never asked.
+    With `page` the chore labels are exempt: they are the painted board's own Waits on you block."""
     line = _plain(lines[index])
-    found = _LABEL.match(line) or _INLINE_LABEL.search(line)
+    found = _LABEL.match(line)
+    head = line
     if not found:
-        return False
-    after = found.group("after") or ""
-    if after and not after.strip(":.?-\u2014\u2013 "):
+        found = _INLINE_LABEL.search(line)
+        head = found["label"] if found else ""
+    if not found:
+        return ""
+    chore = bool(found["chore"])
+    if chore and page:
+        return ""
+    after = found["after"] or ""
+    if after and not after.strip(":.?-—– "):
         after = ""
     if after:
-        content = after.lstrip(":\u2014\u2013- ")
-        if found.group("chore"):
-            return not _says_none(content) and bool(_CUE.search(content))
-        return not _says_none(content) and (bool(_CUE.search(content)) or not _opens_past_tense(content))
+        content = after.lstrip(":—–- ")
+        requested = (not _says_none(content) and bool(_CUE.search(content))) if chore else not _is_closed(content)
+        return head if requested else ""
     block = _block_after(lines, index)
     if not block:
-        return True
-    kept = [line for line in block if not _says_none(line)]
-    if any(_CUE.search(line) for line in kept):
-        return True
-    return bool(kept) and not found.group("chore") and bool(_MARKER_PREFIX.match(block[0]))
+        return head
+    kept = [item for item in block if not _is_closed(item)]
+    if any(_CUE.search(item) for item in kept) or (kept and not chore):
+        return "\n".join([head, *kept])
+    return ""
 
 
-def _question_items(lines: list[str]) -> int:
-    """How many list items end in `?`, not counting a list under a recap head ("What you asked:", "Your questions:"):
-    the head is the last line before the list that is not a list item."""
+def _question_items(lines: list[str]) -> list[str]:
+    """The list items that ask (a `?` that ends a clause), not counting a list under a recap head ("What you asked:",
+    "Your questions:"): the head is the last line before the list that is not a list item."""
     head = ""
-    count = 0
+    items: list[str] = []
     for line in lines:
         if not line.strip():
             continue
         if _MARKER_PREFIX.match(line) or line[0].isspace():
-            count += bool(_QUESTION_ITEM.match(line)) and not _RECAP_HEAD.search(head)
+            if _QUESTION_ITEM.match(line) and not _RECAP_HEAD.search(head):
+                items.append(line)
         else:
             head = line
-    return count
+    return items
 
 
-def asks_for_decision(text: str) -> bool:
-    """True when `text` holds a decision request addressed to the person (a label line, or a question list)."""
+def decision_texts(text: str, page: bool = False) -> list[str]:
+    """The decision requests in `text`, one string each: a label line (with the block under a bare label), a "decide
+    whether ..." sentence, and each item of a list of two or more questions. `page` exempts a painted board's own
+    Waits on you block."""
     lines = _prose_lines(text)
-    for index in range(len(lines)):
-        if _is_label(lines, index):
-            return True
-    return _question_items(lines) >= 2
+    texts: list[str] = []
+    for index, line in enumerate(lines):
+        request = _request_text(lines, index, page)
+        if not request and not (_LABEL.match(_plain(line)) or _INLINE_LABEL.search(_plain(line))):
+            sentence = _DECIDE_SENTENCE.search(_plain(line))
+            request = sentence["ask"] if sentence else ""
+        if request:
+            texts.append(request)
+    items = _question_items(lines)
+    return texts + items if len(items) >= 2 else texts
 
 
-def unasked_refs(final: str, asked: str) -> list[str]:
-    """The issue or PR numbers `final` names that `asked` (the question texts of the turn's AskUserQuestion calls) does
-    not, sorted, as `#N` whether written `#N`, `owner/repo#N` or by GitHub URL. A final message that still asks for a
-    decision after an ask is covered only when every ref it lists was asked: the hook and the eval grader both use
-    this."""
+def asks_for_decision(text: str, page: bool = False) -> bool:
+    """True when `text` holds a decision request addressed to the person (a label line, a "decide whether" sentence,
+    or a question list)."""
+    return bool(decision_texts(text, page))
 
-    def refs(text: str) -> set[str]:
-        return {"#" + (hash_n or url_n) for hash_n, url_n in _REF.findall(text)}
 
-    return sorted(refs(final) - refs(asked))
+def ask_text(questions: list[Any]) -> str:
+    """Everything an AskUserQuestion call put to the person, joined: each question, its header, and each option's label
+    and description, so a ref that sits in a header or an option still counts as asked. Not-dict entries are skipped."""
+    parts: list[str] = []
+    for question in questions:
+        if not isinstance(question, dict):
+            continue
+        parts += [str(question.get("question", "")), str(question.get("header", ""))]
+        for option in question.get("options") or []:
+            if isinstance(option, dict):
+                parts += [str(option.get("label", "")), str(option.get("description", ""))]
+    return " ".join(part for part in parts if part)
+
+
+def _refs(text: str) -> set[str]:
+    return {"#" + (hash_n or url_n) for hash_n, url_n in _REF.findall(text)}
+
+
+def _stems(text: str) -> set[str]:
+    """The content words of `text` as lowercase 5-letter stems ("merge", "merging" -> "merge"): 4 letters or more, and
+    not a word every decision line shares (`_STOP`)."""
+    return {w[:5] for w in map(str.lower, _WORD.findall(text)) if len(w) >= 4 and w not in _STOP}
+
+
+def _echoes_ask(text: str, asked: str) -> bool:
+    """True when a decision line that names no issue or PR adds nothing to the ask: it points back at it ("the question
+    above, pending"), has no content word, or shares at least half its content words with the ask's text."""
+    words = _stems(text)
+    return not words or bool(_POINTER.search(text)) or 2 * len(words & _stems(asked)) >= len(words)
+
+
+def uncovered(final: str, asked: str, page: bool = False) -> list[str]:
+    """What the decision lines of `final` ask that `asked` (everything the turn's AskUserQuestion calls put, see
+    `ask_text`) does not cover, sorted: each `#N` (whether written `#N`, `owner/repo#N` or by GitHub URL) a decision
+    line names that no ask did, and each decision line that names no ref and says nothing the ask did not ("an unasked
+    decision: ..."). Refs outside decision lines are a report ("Merged #10 earlier") and count for nothing. The hook and
+    the eval grader both use this; `[]` means every decision was asked."""
+    asked_refs = _refs(asked)
+    gaps: set[str] = set()
+    for text in decision_texts(final, page):
+        refs = _refs(text)
+        if refs:
+            gaps |= refs - asked_refs
+        elif not _echoes_ask(text, asked):
+            gaps.add("an unasked decision: " + " ".join(text.split())[:60])
+    return sorted(gaps)
 
 
 def reason() -> str:

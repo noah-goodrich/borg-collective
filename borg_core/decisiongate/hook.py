@@ -4,14 +4,18 @@ Reads the Stop payload on stdin, reads the turn out of the transcript, and print
 when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and no AskUserQuestion call
 covered it. Otherwise it prints nothing.
 
-EXEMPT: a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call) whose final message holds a fenced
-block, the painted page; and a turn that called AskUserQuestion, unless its final message still lists decisions the asks
-did not cover. The Decisions rule is "ask every decision", so one ask does not excuse a plain-text list of the rest: the
-final message is judged against the question texts the turn asked (`core.unasked_refs`, the eval grader's own test), and
-a message whose every issue or PR ref was asked, or that names none, passes. An ask whose text cannot be read (Cortex
-records an empty input) exempts the turn. A borg-link call followed by a message with no fence is judged like any other.
-/borg-link-up exempts nothing, as a prompt or a Skill call: its checkpoint's open items are decisions, and Noah's rule
-is to ask every one through AskUserQuestion.
+EXEMPT: on a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call) whose final message holds a fenced
+block, the painted page, the page's own Waits on you / Needs you block (a chore label): the fenced lines are never
+judged, and prose outside the fence is judged like any other, so a Decide label, a question list or a "decide whether"
+sentence beside the page still blocks. A borg-link call followed by a message with no fence is judged like any other
+(the Queen skeleton has no fence), and so is one whose only fence is inline text. A turn that called AskUserQuestion is
+exempt unless its final message still has a decision the asks did not cover. The Decisions rule is "ask every
+decision", so one ask does not excuse a plain-text list of the rest: the decision lines of the final message (labels,
+"decide whether" sentences, question lists; a ref in a report such as "Merged #10" does not count) are judged against
+everything the turn asked (question, header, option labels and descriptions; `core.uncovered`, the eval grader's own
+test): a ref no ask named, or a line with no ref that says nothing the ask did not, is unasked. An ask whose text cannot
+be read (Cortex records an empty input) exempts the turn. /borg-link-up exempts nothing, as a prompt or a Skill
+call: its checkpoint's open items are decisions, and Noah's rule is to ask every one through AskUserQuestion.
 
 THE TURN is everything after the last prompt: a real user prompt (not a harness-injected entry, not our own block fed
 back; an image-only prompt counts), or an injected entry (`origin.kind` other than `human`, a `<task-notification>`, a
@@ -49,6 +53,8 @@ from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
+# A turn's opening prompt can be far back on a long autonomous turn: the window grows 4x per read up to this bound.
+MAX_BYTES = 64 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
 # The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
 # `/borg-link-up` is not a board paint: its open items must be asked.
@@ -78,20 +84,21 @@ class _Turn(NamedTuple):
     ask_text: str
     board: bool
     key: str
+    lost: bool = False
 
 
 def _split(text: str) -> list[str]:
     return text.splitlines()
 
 
-def _tail_lines(path: str) -> tuple[list[str], bool]:
-    """The last `TAIL_BYTES` of a file as lines, the first (possibly cut) line dropped, and whether it was cut."""
+def _tail_lines(path: str, window: int = TAIL_BYTES) -> tuple[list[str], bool]:
+    """The last `window` bytes of a file as lines, the first (possibly cut) line dropped, and whether it was cut."""
     with open(path, "rb") as handle:
         size = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, size - TAIL_BYTES))
+        handle.seek(max(0, size - window))
         raw = handle.read().decode("utf-8", errors="replace")
     lines = _split(raw)
-    return (lines[1:], True) if size > TAIL_BYTES else (lines, False)
+    return (lines[1:], True) if size > window else (lines, False)
 
 
 def _blocks(content: Any) -> list[dict[str, Any]]:
@@ -126,31 +133,36 @@ def _skill_name(block: dict[str, Any]) -> str:
 
 
 def _ask_text(block: dict[str, Any]) -> str:
-    """The question texts of an AskUserQuestion call, joined; '' for any other block or an input that is not readable
-    (Cortex records an empty one)."""
+    """Everything an AskUserQuestion call put (`core.ask_text`); '' for any other block or an input that is not
+    readable (Cortex records an empty one)."""
     if _tool_name(block) not in core.ASK_TOOL_NAMES:
         return ""
     questions = _tool_input(block).get("questions")
-    if not isinstance(questions, list):
-        return ""
-    return " ".join(str(q.get("question", "")) for q in questions if isinstance(q, dict))
+    return core.ask_text(questions) if isinstance(questions, list) else ""
 
 
 def _is_board_paint(prompt: str, skills: set[str]) -> bool:
     """True when the turn is a /borg-link paint: the prompt is the command or the turn invoked the skill. The page's
-    plain line restates its Waits on you list, which the skill asks, so the page itself is no request. It exempts the
-    turn only with a fenced block in the final message (`_exempt`). /borg-link-up exempts nothing: a checkpoint's open
-    items are decisions only Noah can make, and they must be asked."""
+    plain Waits on you line restates a list the skill asks, so that block is no request. It is exempt only beside a
+    fenced page (`_page`). /borg-link-up exempts nothing: a checkpoint's open items are decisions only Noah can make,
+    and they must be asked."""
     return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
 
 
+def _page(turn: _Turn, message: str) -> bool:
+    """True when the final message holds a painted board: a borg-link turn with a fenced block in it. Only then are the
+    page's own chore labels (Waits on you, Needs you) exempt; everything else in the message is judged."""
+    return turn.board and core.has_fence(message)
+
+
 def _exempt(turn: _Turn, message: str) -> bool:
-    """True when the turn needs no gate: a board paint whose final message holds the painted page (a fenced block), or a
-    turn that called AskUserQuestion and whose final message lists no decision the asks did not cover. A borg-link call
-    followed by a fence-less message is judged normally. Asks whose text is unreadable cover the message (fail open)."""
-    if turn.board and core.has_fence(message):
+    """True when the turn needs no gate: the final message holds no decision (a painted page's own Waits on you block is
+    none), or the turn called AskUserQuestion and every decision line of the message was covered by the asks (an ask
+    whose text is unreadable covers the message: fail open)."""
+    page = _page(turn, message)
+    if not message or not core.asks_for_decision(message, page):
         return True
-    return turn.asked and (not turn.ask_text.strip() or not core.unasked_refs(message, turn.ask_text))
+    return turn.asked and (not turn.ask_text.strip() or not core.uncovered(message, turn.ask_text, page))
 
 
 def _event(entry: dict[str, Any]) -> _Event | None:
@@ -226,7 +238,8 @@ def _scan(lines: list[str], truncated: bool = False) -> _Turn:
     the text of its questions, whether it is a /borg-link paint, and the key of the entry that opened it.
 
     `truncated` says `lines` is only the tail of the transcript. With no turn start in it the turn's start, an earlier
-    ask and the borg-link exemption may all be out of the window, so the turn needs no gate (`asked`, no ask text)."""
+    ask and the borg-link prompt are out of the window: the turn comes back `lost`, with no ask credit, for the caller
+    to read further back (`_read_turn`) or to judge as it is."""
     events: list[_Event] = []
     keys: list[str] = []
     for raw in lines:
@@ -244,7 +257,7 @@ def _scan(lines: list[str], truncated: bool = False) -> _Turn:
         default=-1,
     )
     if truncated and start < 0:
-        return _Turn("", True, "", False, "")
+        return _Turn(_final_text(events), False, "", False, "", True)
     turn = events[start + 1 :]
     prompt = events[start].text if start >= 0 and events[start].kind == "prompt" else ""
     skills = {name[len("skill:") :] for event in turn for name in event.names if name.startswith("skill:")}
@@ -281,10 +294,17 @@ def _marker(payload: dict[str, Any], transcript: str) -> Path:
     return paths.state_root() / "decision-gate" / re.sub(r"[^\w.-]", "_", name)
 
 
-def _transcript_lines(path: str) -> tuple[list[str], bool]:
+def _read_turn(path: str) -> _Turn:
+    """The current turn of the transcript at `path`, reading its tail and then further back (4x per read, up to
+    `MAX_BYTES`) while the turn's opening prompt is not in the window. A prompt still not found comes back `lost`."""
     if path.endswith(".json"):
         path = path[: -len(".json")] + ".history.jsonl"
-    return _tail_lines(path)
+    window = TAIL_BYTES
+    while True:
+        turn = _scan(*_tail_lines(path, window))
+        if not turn.lost or window >= MAX_BYTES:
+            return turn
+        window = min(window * 4, MAX_BYTES)
 
 
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
@@ -297,13 +317,14 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     if given and not core.asks_for_decision(given):
         return None  # the cheap text test finds nothing to gate: skip reading the transcript
     try:
-        turn = _scan(*_transcript_lines(transcript))
+        turn = _read_turn(transcript)
     except OSError:
         return None
     message = given or turn.message
-    if _exempt(turn, message) or not message or not core.asks_for_decision(message):
+    if _exempt(turn, message):
         return None
-    if not _first_block(_marker(payload, transcript), turn.key, bool(payload.get("stop_hook_active"))):
+    key = _turn_key({}, "lost:" + message) if turn.lost else turn.key
+    if not _first_block(_marker(payload, transcript), key, bool(payload.get("stop_hook_active"))):
         return None
     return {"decision": "block", "reason": core.reason()}
 

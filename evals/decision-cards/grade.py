@@ -9,8 +9,8 @@ A trace is JSON with a `steps` list, the shape evals/link-next/graph-route uses:
 whose every question carries what the rest of the card needs: a question text of real length with a source link, 2 to 4
 options, each option described, and the first option marked (Recommended). A turn that made an AskUserQuestion call
 has that call graded, and a final message that still asks for a decision must name only issues or PRs (#N, or a GitHub
-URL) an ask covered. A turn with no call whose final message asks for no decision
-passes. Exit 0 pass, 1 fail, 2 unreadable trace or any unexpected error.
+URL) an ask covered, in its decision lines, and a decision line with no ref must say nothing the ask did not
+(core.uncovered). A turn with no call whose final message asks for no decision passes. Exit 0 pass, 1 fail, 2 unreadable trace or any unexpected error.
 """
 
 import json
@@ -59,10 +59,8 @@ def grade(trace: dict) -> tuple[bool, str]:
         return True, "the final message asks for no decision" + (" and every ask is a full card" if asks else "")
     if not asks:
         return False, "the final message asks Noah to decide and the turn made no AskUserQuestion call"
-    asked_text = " ".join(
-        str(q.get("question", "")) for a in asks for q in (a.get("input") or {}).get("questions") or []
-    )
-    unasked = core.unasked_refs(final, asked_text)
+    asked_text = core.ask_text([q for a in asks for q in (a.get("input") or {}).get("questions") or []])
+    unasked = core.uncovered(final, asked_text)
     if unasked:
         return (
             False,

@@ -16,7 +16,7 @@ PATH="${PATH:+$PATH:}${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/us
 export PATH
 
 [ "${BORG_NO_SESSION_HOOKS:-}" = "1" ] && exit 0
-# BORG_DECISION_GATE=0 opts out: a `claude -p` run cannot ask AskUserQuestion, and a block replaces its final output.
+# BORG_DECISION_GATE=0 opts out, for an eval driver or a run the sdk-* entrypoint below does not cover.
 [ "${BORG_DECISION_GATE:-}" = "0" ] && exit 0
 # A headless run (`claude -p`, entrypoint sdk-cli, measured 2026-11-29) cannot ask either, and neither can an Agent SDK
 # session (sdk-ts, sdk-py). Interactive and background-job sessions are `cli` and can, so only sdk-* opts out.

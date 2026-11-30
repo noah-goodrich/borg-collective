@@ -158,11 +158,11 @@ def test_a_borg_link_on_a_later_prompt_line_is_still_gated(tmp_path):
     assert _blocks(_payload(tmp_path, tagged, session_id="s3"))
 
 
-def test_a_truncated_read_that_lost_the_prompt_passes(tmp_path, monkeypatch):
+def test_a_truncated_read_finds_a_prompt_further_back(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "TAIL_BYTES", 1200)
     filler = [_assistant(_text("x" * 100)) for _ in range(30)]
-    lost = [_user("/borg-link", uuid="u1"), *filler, _assistant(_text(DECISION))]
-    assert hook.verdict(_payload(tmp_path, lost)) is None
+    far = [_user("/borg-link", uuid="u1"), *filler, _assistant(_text("```\npage\n```\n" + DECISION))]
+    assert hook.verdict(_payload(tmp_path, far)) is None
     kept = [*filler, _user("what is open?", uuid="u2"), _assistant(_text(DECISION))]
     assert _blocks(_payload(tmp_path, kept, session_id="s2"))
 
@@ -214,7 +214,7 @@ def test_a_message_that_asks_nothing_returns_before_the_transcript_is_read(tmp_p
     def boom(_path):
         raise AssertionError("transcript read")
 
-    monkeypatch.setattr(hook, "_transcript_lines", boom)
+    monkeypatch.setattr(hook, "_read_turn", boom)
     payload = {"session_id": "s1", "transcript_path": str(tmp_path / "t.jsonl"), "last_assistant_message": "All done."}
     assert hook.verdict(payload) is None
 
@@ -329,3 +329,75 @@ def test_our_block_is_recognized_by_its_reason_under_any_prefix_even_with_an_ori
         if wrap == "{reason}" and not origin:
             continue  # a prompt that is exactly the reason is typed
         assert hook.verdict(_payload(tmp_path, again)) is None
+
+
+# Round 4 (PR 553): refs count in decision lines only, the whole ask is read, a ref-less decision line is judged after
+# an ask, and a long turn whose opening prompt is outside the tail is still judged.
+def _full_ask(**fields):
+    question = {"question": "Merge or close it?", **fields}
+    return {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": {"questions": [question]}}
+
+
+def test_a_ref_that_is_only_reported_is_not_unasked(tmp_path):
+    final = "Merged #10 earlier. Decide: #12 merge or close?"
+    assert hook.verdict(_payload(tmp_path, _asked(final, ask=_ask_for("Merge or close #12? It blocks the release.")))) is None
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"header": "Merge #12"},
+        {"options": [{"label": "Merge #12 (Recommended)", "description": "ships it"}]},
+        {"options": [{"label": "Merge", "description": "merges #12 and cuts the release"}]},
+    ],
+)
+def test_a_ref_in_the_header_or_an_option_counts_as_asked(tmp_path, fields):
+    final = "Needs Noah: #12 merge or close"
+    assert hook.verdict(_payload(tmp_path, _asked(final, ask=_full_ask(**fields)))) is None
+
+
+def test_after_an_ask_a_decision_line_with_no_ref_and_no_match_is_unasked(tmp_path):
+    assert _blocks(_payload(tmp_path, _asked("Needs Noah: pick the release name or hold")))
+    entries = _asked("Asked #97 above.\n\nNeeds Noah: pick the release name or hold")
+    assert _blocks(_payload(tmp_path, entries, session_id="s2"))
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Needs Noah: the question above, pending.",
+        "Needs Noah: whether to close or restate the board blocker",
+        "Waits on you: see the question I asked.",
+        "Asked #97 above. Your call.",
+    ],
+)
+def test_after_an_ask_a_line_that_points_at_the_ask_passes(tmp_path, final):
+    assert hook.verdict(_payload(tmp_path, _asked(final))) is None
+
+
+def _bulk(count, size=100_000):
+    return [_assistant(_text("x" * size)) for _ in range(count)]
+
+
+def test_a_long_turn_whose_prompt_is_outside_the_tail_reads_further_back(tmp_path):
+    ask = _ask_for("Close or restate noah-goodrich/borg-collective#97? It blocks the 0.9.13 board.")
+    head = [_user("what is open?", origin={"kind": "human"}, uuid="u1"), _assistant(ask), _user([RESULT])]
+    final = "Asked #97 above.\n\nNeeds Noah: #98, #99 merge or close"
+    entries = [*head, *_bulk(30), _assistant(_text(final))]
+    payload = _payload(tmp_path, entries)
+    assert os.path.getsize(payload["transcript_path"]) > hook.TAIL_BYTES
+    assert _blocks(payload)
+    covered = [*head, *_bulk(30), _assistant(_text("Asked #97 above.\n\nNeeds Noah: #97 close or restate"))]
+    assert hook.verdict(_payload(tmp_path, covered, session_id="s2")) is None
+
+
+def test_a_prompt_that_cannot_be_found_is_judged_with_no_ask_credit(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "MAX_BYTES", hook.TAIL_BYTES)
+    head = [_user("what is open?", origin={"kind": "human"}, uuid="u1"), _assistant(ASK), _user([RESULT])]
+    entries = [*head, *_bulk(30), _assistant(_text(DECISION))]
+    payload = _payload(tmp_path, entries)
+    assert os.path.getsize(payload["transcript_path"]) > hook.TAIL_BYTES
+    assert _blocks(payload)
+    assert hook.verdict(payload) is None
+    paint = [_user("/borg-link", uuid="u1"), *_bulk(30), _assistant(_text("Decide: A or B"))]
+    assert _blocks(_payload(tmp_path, paint, session_id="s2"))

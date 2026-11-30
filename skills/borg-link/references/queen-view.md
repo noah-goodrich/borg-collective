@@ -130,7 +130,7 @@ Hidden: <total_projects - (order|length)> archived — run `borg link --all` to 
 The skeleton ENDS with the WAITING ON YOU block described above (see the `.ready` bullets). It is the
 last thing the user reads.
 
-A WAITING ON YOU block written outside a borg-link Skill call is blocked once by the decision gate, because it asks the user to decide in prose; the fix is to ask through AskUserQuestion instead.
+The decision gate blocks a prose decision request once, and the fix is to ask through AskUserQuestion. On a borg-link turn it exempts only the Waits on you block of a fenced page (a final message with a real fenced block); the Queen skeleton has no fence, so its WAITING ON YOU block is judged like any prose: rows with no choice cue (`?`, `or`, `decide`, `pick`, `approve`) pass, a row with one is blocked once. A Decide label, a question list or a "decide whether" sentence beside the page is judged too.
 
 Sort by `.order` and nothing else. If `.order` is empty and `total_projects` is 0, say "No
 repositories registered — run `borg scan`." and stop. If `.order` is empty and `total_projects > 0`,

@@ -389,9 +389,126 @@ def test_a_question_list_after_a_recap_does_not_hide_a_second_list_of_questions(
     assert core.asks_for_decision(text)
 
 
-def test_unasked_refs_names_what_the_asked_text_does_not_cover():
-    final = "Needs Noah: #98, #99 merge or close; owner/repo#97 too; https://github.com/o/r/pull/100"
-    asked = "Close noah/repo#97? Also https://github.com/o/r/pull/100"
-    assert core.unasked_refs(final, asked) == ["#98", "#99"]
-    assert core.unasked_refs("nothing to say", asked) == []
 
+
+# Round 4 (PR 553): closed-out reports, "decide whether", a choice after a none-word, question items, bare labels over
+# paragraphs, and request words that end in -ed.
+CLOSED_OUT_REPORTS = [
+    "Open questions: all resolved.",
+    "Open questions: zero.",
+    "Your call: already handled in #12.",
+    "Decision needed: only if CI fails again.",
+    "To decide: the team picked option A in #12 last week.",
+    "Open questions: no open questions remain.",
+    "Waits on you: none, all merged or closed.",
+    "## Open questions\n\nThe team settled them in #12.",
+]
+
+
+@pytest.mark.parametrize("text", CLOSED_OUT_REPORTS)
+def test_a_label_with_closed_out_content_is_a_report_not_a_request(text):
+    assert not core.asks_for_decision(text)
+
+
+ROUND_4_REQUESTS = [
+    "Decide whether to merge #12 or close it.",
+    "Done. You should decide whether to merge #12 or close it.",
+    "- Please decide which of #12 and #13 ships first.",
+    "Decide: Nothing else blocks #12; merge now or wait for review?",
+    "Decide: none of these block #12, merge now?",
+    "1. Should I merge #12? Recommended: yes\n2. Should I close #13? Recommended: no",
+    "**Decision needed:**\nMerge #12 now, then cut the release.",
+    "## Open questions\n\nWhich name does #12 ship under.",
+    "Your call: Recommended option is to merge #12; B is to close it.",
+    "Decide: Proposed fix is in #97.",
+    "Your call: Suggested plan is to close #97.",
+]
+
+
+@pytest.mark.parametrize("text", ROUND_4_REQUESTS)
+def test_the_round_4_phrasings_are_detected(text):
+    assert core.asks_for_decision(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I decided whether to merge #12 and did.",
+        "We decide which of #12 and #13 ships first in the weekly sync.",
+        "Decided: merge #12.",
+        "- see https://x.test/a?b=1 for the log\n- and https://x.test/c?d=2",
+    ],
+)
+def test_a_report_that_only_resembles_a_round_4_phrasing_passes(text):
+    assert not core.asks_for_decision(text)
+
+
+def test_the_asked_text_covers_the_header_the_option_labels_and_the_descriptions():
+    questions = [{"question": "Q?", "header": "Merge #12", "options": [{"label": "Do #13", "description": "see #14"}]}]
+    text = core.ask_text(questions)
+    assert all(ref in text for ref in ("#12", "#13", "#14"))
+    assert core.ask_text([{"question": "only"}, "garbage", {"options": ["x", {"label": "L"}]}]).split() == ["only", "L"]
+
+
+def test_refs_are_counted_in_decision_lines_only():
+    final = "Merged #10 earlier. Decide: #12 merge or close?\n\nAlso fixed #11."
+    assert core.uncovered(final, "Merge or close #12?") == []
+    assert core.uncovered("Decide: #12 merge or close?", "Merge #13?") == ["#12"]
+    assert core.uncovered("Needs Noah: #98, #99 merge or close; https://github.com/o/r/pull/100", "noah/repo#98 and #100") == [
+        "#99"
+    ]
+    assert core.uncovered("nothing to say", "Merge #13?") == []
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Needs Noah: pick the release name or hold",
+        "Waits on you: rename the repo or hold",
+        "Needs you: pick the release name?",
+    ],
+)
+def test_a_decision_line_with_no_ref_and_no_match_to_the_ask_is_unasked(final):
+    ask = "Close or restate noah-goodrich/borg-collective#97? It blocks the 0.9.13 board."
+    gaps = core.uncovered(final, ask)
+    assert gaps
+    assert not any(gap.startswith("#") for gap in gaps)
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Needs Noah: the question above, pending.",
+        "Needs Noah: whether to close or restate the board blocker",
+        "Waits on you: see the question I asked.",
+        "Your call.",
+        "Decide: A or B (the card is open).",
+    ],
+)
+def test_a_decision_line_that_points_at_or_restates_the_ask_is_covered(final):
+    ask = "Close or restate noah-goodrich/borg-collective#97? It blocks the 0.9.13 board."
+    assert core.uncovered(final, ask) == []
+
+
+def test_a_page_exempts_its_own_waits_on_you_block_and_nothing_else():
+    page = "```\nQUEEN BOARD\n  Needs Noah: pick A or B\n```\n"
+    chore = "Waits on you: merge #551, approve the release-gate check."
+    assert core.asks_for_decision(page + chore)
+    assert not core.asks_for_decision(page + chore, page=True)
+    assert core.asks_for_decision(page + "Decide: A or B", page=True)
+    assert core.asks_for_decision(page + "Decide whether to merge #12.", page=True)
+    assert core.asks_for_decision(page + "- Close #97?\n- Merge #101?", page=True)
+
+
+def test_has_fence_needs_a_real_fenced_block():
+    assert core.has_fence("```\nthe page\n```")
+    assert core.has_fence("~~~\nthe page")
+    assert not core.has_fence("```bash echo hi```\nWaits on you: pick A or B")
+    assert not core.has_fence("no fence here")
+
+
+def test_a_borg_link_turn_judges_what_is_outside_the_fence(tmp_path):
+    assert _turn(tmp_path, "/borg-link", PAGE + "Decide: A or B")["decision"] == "block"
+    assert _turn(tmp_path, "/borg-link", PAGE + "Done. Decide whether to merge #12.")["decision"] == "block"
+    assert _turn(tmp_path, "/borg-link", "```bash echo hi```\nWaits on you: pick A or B")["decision"] == "block"
+    assert _turn(tmp_path, "/borg-link", PAGE + BOARD_FINAL) is None
