@@ -40,6 +40,7 @@ class Request:  # pylint: disable=too-many-instance-attributes
     write_1h: int
     read: int
     calls: tuple[tuple[str, float | None], ...]
+    prs: tuple[str, ...]
 
     @property
     def last_return(self) -> datetime:
@@ -114,13 +115,15 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     write_1h = merged.write_1h
     # No split reported: every cache-write token is a 5m write.
     write_5m = merged.write_5m if merged.write_5m is not None else max(merged.write_total - write_1h, 0)
-    calls = [
-        (tool.kind, (tr.results[tool.id] - end).total_seconds() if tool.id in tr.results else None)
-        for tool in merged.tools
-    ]
+    calls: list[tuple[str, float | None]] = []
+    prs: list[str] = []
+    for tool in merged.tools:
+        done = tr.results.get(tool.id)
+        calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
+        prs.extend(done[1] if done and tool.pr else ())
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
-        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls),
+        merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
     )  # fmt: skip
 
 
@@ -200,29 +203,9 @@ def _agent_types(reqs: list[Request]) -> list[dict]:
     return sorted(rows.values(), key=lambda r: -r["cost"])
 
 
-def _earliest(pairs) -> dict[str, datetime]:
-    first: dict[str, datetime] = {}
-    for ts, url in pairs:
-        if url not in first or ts < first[url]:
-            first[url] = ts
-    return first
-
-
-def _prs(transcripts: list[Transcript], since, until) -> list[str]:
-    """The PRs the session opened, from the harness's `pr-link` records, one per URL, in the order first recorded.
-
-    A PR is dated by its earliest record, because Claude Code records a PR again whenever the session returns to it.
-    `gh pr create` on a branch that already has a PR prints that PR's URL after `already exists:`: such a URL is not
-    one this session opened unless a record of it came before that message.
-    """
-    opened = _earliest((ts, url) for tr in transcripts for ts, url in tr.pr_links)
-    old = _earliest((ts, url) for tr in transcripts for ts, url in tr.exists)
-    inside = [
-        (ts, url)
-        for url, ts in opened.items()
-        if (since is None or ts >= since) and (until is None or ts <= until) and (url not in old or ts < old[url])
-    ]
-    return [url for _, url in sorted(inside)]
+def _prs(reqs: list[Request]) -> list[str]:
+    """The PRs the session opened: each PR URL a `gh pr create` result printed, once, in request order."""
+    return list(dict.fromkeys(url for req in sorted(reqs, key=lambda r: r.start) for url in req.prs))
 
 
 def _per(total: float, count: int) -> float | None:
@@ -240,7 +223,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
     total = sum(r.cost for r in reqs)
     main_cost, agent_cost = sum(r.cost for r in main), sum(r.cost for r in agents)
     parts = {p: sum(r.parts()[p] for r in reqs) for p in PARTS}
-    prs = _prs(transcripts, since, until)
+    prs = _prs(reqs)
     causes = cold_causes(transcripts, keep)
     cold_cost = sum(r.write_cost for r in reqs if r.cold)
     unpriced = [r for r in reqs if not r.priced]

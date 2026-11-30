@@ -77,16 +77,17 @@ borg spend --session <id>  Live cost report for one session read from
                          last tool return of any tool, widened by 5
                          minutes at each end for clock skew between
                          the transcript and GitHub's created_at).
-                         PRs opened come from the `pr-link` records
-                         Claude Code writes into the transcript when
-                         a session creates a PR, one per URL, dated
-                         by its first record. A command is never
-                         read. A URL a create printed after
-                         "already exists:" is dropped unless a record
-                         of it came first. A record can also name a
-                         PR the session only returned to (6 of 129
-                         URLs in one local sample), and a PR opened
-                         with no record shows only in --cross-check.
+                         A PR opens when a Bash call that shlex reads
+                         as `gh pr create`, `gh pr new` or a `gh api`
+                         POST to .../pulls (past wrappers, in `-c`,
+                         `eval`, `$(...)`, line by line) returns its
+                         URL; a URL after "already exists:" is
+                         dropped. The `pr-link` records are not
+                         used: they also name PRs a session only
+                         returned to. A create hidden in one quoted
+                         word (`env -S`, `printf | bash`, a
+                         here-string) is not seen; --cross-check
+                         lists it.
                          Cold-cause timing leaves out tools that wait
                          on a person (AskUserQuestion, ExitPlanMode)
                          and the person's time inside a later call

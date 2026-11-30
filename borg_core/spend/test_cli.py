@@ -114,8 +114,7 @@ def _create_pr_lines(result_at):
             "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "https://github.com/o/r/pull/3"}]
         },
     }
-    link = {"type": "pr-link", "timestamp": result_at, "prUrl": "https://github.com/o/r/pull/3"}
-    return [json.dumps(use), json.dumps(done), json.dumps(link)]
+    return [json.dumps(use), json.dumps(done)]
 
 
 def test_cross_check_window_reaches_a_pr_tool_that_returns_after_the_last_request(capsys, monkeypatch, tmp_path):
@@ -143,14 +142,15 @@ def test_unexpected_failures_exit_2_with_a_name_not_a_traceback(capsys, monkeypa
         monkeypatch.setattr(shell, "listed_prs", boom(exc))
         code, _, err = _run(capsys, "--session", "11111111", "--cross-check")
         assert code == 2 and err.startswith("borg spend: ") and "Traceback" not in err
-    bad_ts = {"type": "user", "timestamp": "not a time", "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}}
+    result = {"type": "tool_result", "tool_use_id": "x"}
+    bad_ts = {"type": "user", "timestamp": "not a time", "message": {"content": [result]}}
     projects = _session_dir(tmp_path, [json.dumps(bad_ts)])
     assert cli.main(["--projects-dir", projects, "--session", "22222222"]) == 2
     assert "borg spend: " in capsys.readouterr().err
 
 
 def test_cross_check_window_ends_at_the_last_tool_return_of_any_tool(capsys, monkeypatch, tmp_path):
-    """A PR opened by a command the report does not recognise is still inside the window: any tool return extends it."""
+    """The window runs to the last return of any tool, not only of the PR create."""
     seen = {}
     monkeypatch.setattr(shell, "listed_prs", lambda prs, start, end: seen.update(end=end) or ([], [], []))
     lines = _create_pr_lines("2026-11-27T10:07:00Z")

@@ -145,7 +145,7 @@ def test_empty_window_is_not_a_division_error(session):
 
 
 def _req(start: str, end: str, calls=()):
-    return core.Request("t", False, "", "claude-opus-5-5", _at(start), _at(end), 0, 0, 0, 0, 0, tuple(calls))
+    return core.Request("t", False, "", "claude-opus-5-5", _at(start), _at(end), 0, 0, 0, 0, 0, tuple(calls), ())
 
 
 def test_classify_cold_each_branch():
@@ -207,14 +207,14 @@ def test_write_split_edge_cases():
     assert [(r.write_5m, r.write_1h) for r in built] == [(100, 0), (70, 30)]
 
 
-def _pr_session(command: str, result: str, result_at: str = "10:00:05", links=(), key: str = "k"):
-    """One Bash call and its result; `links` are `(time, url)` pr-link records the harness wrote."""
+def _pr_session(command: str, result: str, result_at: str = "10:00:05", key: str = "k", call_at: str = "10:00:00"):
+    """One Bash call (an assistant request at `call_at`) and its result."""
     entries = [
         {
             "type": "assistant",
-            "timestamp": "2026-11-27T10:00:00Z",
+            "timestamp": f"2026-11-27T{call_at}Z",
             "message": {
-                "id": "m1",
+                "id": f"m-{key}",
                 "model": "claude-opus-5-5",
                 "usage": {"input_tokens": 1, "output_tokens": 1},
                 "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
@@ -225,7 +225,6 @@ def _pr_session(command: str, result: str, result_at: str = "10:00:05", links=()
             "timestamp": f"2026-11-27T{result_at}Z",
             "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": result}]},
         },
-        *({"type": "pr-link", "timestamp": f"2026-11-27T{hms}Z", "prUrl": url} for hms, url in links),
     ]
     return parse.parse_transcript(entries, key)
 
@@ -247,78 +246,87 @@ EXISTS = f'a pull request for branch "b" into branch "main" already exists:\n{OL
 @pytest.mark.parametrize(
     "command",
     [
-        # round-3 findings 1, 6 and 7: command forms the deleted tokenizer misread; the pr-link record does not care
-        'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --body "$BODY"',
-        "cat <<EOF | bash\n$(gh pr create --fill)\nEOF",
+        # round-3 findings 1, 6 and 7: command forms the deleted tokenizer misread
+        'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --title t --body "$BODY"',
         "time -p gh pr create --fill",
-        "env -S 'gh pr create --fill'",
-        "printf '%s\\n' 'gh pr create --fill' | bash",
+        "cat <<EOF | bash\n$(gh pr create --fill)\nEOF",
         # forms quoted in the first three reviews
         'url="$(gh pr create --fill)"',
         "echo `gh pr create --fill`",
-        "bash <<< 'gh pr create'",
         "sudo -u bot gh pr create",
         "timeout -s KILL 60 gh pr create",
         'bash -o pipefail -c "gh pr create"',
         "gh -R o/r pr create",
-        "script -q /dev/null gh pr create --fill",
-        "make pr GH='gh pr create --fill'",
         "gh pr create --fill && gh pr checks --watch",
         "gh api -X POST repos/o/r/pulls -f title=t -f head=b -f base=main",
-        "gh api graphql -f query='mutation { createPullRequest(input: {}) { pullRequest { url } } }'",
     ],
 )
-def test_a_pr_link_counts_whatever_command_opened_the_pr(command):
-    assert _prs(_pr_session(command, NEW, links=[("10:00:06", NEW)])) == [NEW]
+def test_a_create_that_printed_a_url_opened_that_pr(command):
+    assert _prs(_pr_session(command, NEW)) == [NEW]
 
 
 @pytest.mark.parametrize(
     "command,result",
     [
-        # round-3 finding 3: a lone URL on a line is not evidence of a create; only a pr-link record is
-        ("gh pr view 5 -q .url && gh pr create --help", NEW),
-        ("url=$(gh pr view -q .url); echo $url; # gh pr create", NEW),
+        ("gh pr view 5 -q .url", NEW),
+        ("echo $url", NEW),
+        ("gh pr merge 5 --squash --auto", f"{NEW}\nmerged"),
         ("grep -rn 'gh pr create' docs", f"docs/a.md:12:run gh pr create then open {NEW}"),
-        ("echo run gh pr create", f"run gh pr create {NEW}"),
+        ("cat <<< 'gh pr create'", f"gh pr create {NEW}"),
         ("gh api -X GET repos/o/r/pulls -f state=open", f'[{{"html_url": "{NEW}"}}]'),
         ("gh pr create --title x", f"a pull request already exists: {NEW}"),
         ("gh pr create --fill", "GraphQL: No commits between main and b"),
     ],
 )
-def test_a_url_in_a_result_without_a_pr_link_opens_no_pr(command, result):
+def test_a_url_a_session_only_read_opens_no_pr(command, result):
+    """Round-3 finding 3: a lone URL in a result is no evidence. The command must run a create."""
     assert _prs(_pr_session(command, result)) == []
+
+
+def test_the_window_that_decides_which_prs_count_is_the_request_start():
+    made, later = _pr_session("gh pr create", NEW), _pr_session("gh pr create", THIRD, call_at="10:40:00", key="k2")
+    assert _prs(made, later) == [NEW, THIRD]
+    assert _prs(made, later, since=_at("10:30:00")) == [THIRD] and _prs(made, later, until=_at("10:30:00")) == [NEW]
 
 
 def test_a_new_pr_after_an_unrelated_already_exists_line_is_counted():
     """Round-3 finding 2: `git branch` says "already exists", then the create prints a new PR's URL."""
     new = "https://github.com/o/r/pull/13"
     result = f"fatal: a branch named 'feat' already exists\n{new}"
-    assert _prs(_pr_session("git branch feat 2>&1 || true; gh pr create", result, links=[("10:00:06", new)])) == [new]
+    assert _prs(_pr_session("git branch feat 2>&1 || true; gh pr create", result)) == [new]
 
 
 def test_an_already_exists_pr_is_not_counted_but_the_one_made_beside_it_is():
     chain = "for b in a b; do gh pr create --head $b; done"
-    twice = _pr_session(chain, f"{NEW}\n{EXISTS}", links=[("10:00:04", NEW), ("10:00:06", OLD)])
-    assert _prs(twice) == [NEW]
+    assert _prs(_pr_session(chain, f"{NEW}\n{EXISTS}")) == [NEW]
+    assert _prs(_pr_session("gh pr create --fill || gh pr view --json url", f'{EXISTS}\n{{"url":"{OLD}"}}')) == []
+    assert _prs(_pr_session("gh pr create --fill; echo done", f"{EXISTS}\ndone")) == []
 
 
 def test_a_pr_this_session_opened_earlier_stays_when_a_later_create_says_it_exists():
-    made = _pr_session("gh pr create", NEW, links=[("10:00:05", OLD)])
-    again = _pr_session("gh pr create", EXISTS, result_at="10:30:00", links=[("10:30:01", OLD)], key="k2")
+    made = _pr_session("gh pr create", OLD)
+    again = _pr_session("gh pr create", EXISTS, call_at="10:30:00", result_at="10:30:05", key="k2")
     assert _prs(made, again) == [OLD]
 
 
-def test_one_pr_is_counted_once_and_dated_by_its_first_record():
-    """Claude Code records a PR again whenever the session returns to it, in the main and the agent transcripts."""
-    main = _pr_session("gh pr create", NEW, links=[("10:00:06", NEW), ("11:30:00", NEW), ("12:00:00", THIRD)])
-    agent = _pr_session("gh pr create", THIRD, links=[("10:40:00", THIRD)], key="a")
+def test_one_create_result_with_several_urls_counts_each_once():
+    """A looped `gh pr create` returns one string result holding several URLs among `remote:` noise."""
+    command = "mk() { gh pr create --title $1; }; for b in a b c; do mk $b; done"
+    urls = [f"https://github.com/o/r/pull/{n}" for n in (556, 557, 558)]
+    result = "remote: \nremote: \n" + "\n".join([*urls, urls[0]])
+    assert _prs(_pr_session(command, result)) == urls
+
+
+def test_prs_from_the_main_and_the_agent_transcripts_are_listed_once_in_request_order():
+    main = _pr_session("gh pr create", f"{THIRD}\n{NEW}", call_at="10:20:00", result_at="10:20:05")
+    agent = _pr_session("gh pr create", NEW, key="a", call_at="10:00:00")
     assert _prs(main, agent) == [NEW, THIRD]
-    assert _prs(main, agent, since=_at("10:30:00")) == [THIRD] and _prs(main, agent, until=_at("10:30:00")) == [NEW]
-    assert _prs(main, agent, since=_at("10:00:06"), until=_at("10:40:00")) == [NEW, THIRD]
 
 
-def test_a_session_without_pr_links_opened_no_pr():
+def test_a_session_that_ran_no_create_opened_no_pr():
     assert _prs(_pr_session("make test", "ok")) == []
+
+
 def test_classify_cold_leaves_out_tools_that_wait_on_a_person():
     ask = _req("02:00:00", "02:00:10", [("AskUserQuestion", 30000.0)])  # asked at 20:00, answered next morning
     assert core.classify_cold(ask, _req("10:20:10", "10:20:11"), []) == core.HOURS

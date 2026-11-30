@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from borg_core.spend.create import opens_pr
+
 SYNTHETIC = "<synthetic>"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _WORKTREE = re.compile(r"/[^ ;\"]*/borg/worktrees/[^ ;\"]*")
@@ -49,10 +51,11 @@ def bash_kind(command: str) -> str:
 
 @dataclass(frozen=True)
 class ToolUse:
-    """One tool_use block: its id and the classified kind."""
+    """One tool_use block: its id, the classified kind, and whether it ran `gh pr create` (see `create.opens_pr`)."""
 
     id: str
     kind: str
+    pr: bool = False
 
 
 @dataclass
@@ -73,18 +76,15 @@ class Assist:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass
-# JUSTIFICATION: a flat record of what one transcript file holds; grouping the lists would just rename them
-class Transcript:  # pylint: disable=too-many-instance-attributes
-    """Everything the report reads from one transcript file."""
+class Transcript:
+    """Everything the report reads from one transcript file; `results` maps a tool id to (return time, PR URLs)."""
 
     key: str
     agent: bool = False
     agent_type: str = ""
     assists: list[Assist] = field(default_factory=list)
-    results: dict[str, datetime] = field(default_factory=dict)
+    results: dict[str, tuple[datetime, tuple[str, ...]]] = field(default_factory=dict)
     boundaries: list[datetime] = field(default_factory=list)
-    pr_links: list[tuple[datetime, str]] = field(default_factory=list)
-    exists: list[tuple[datetime, str]] = field(default_factory=list)
 
 
 class TranscriptError(ValueError):
@@ -119,7 +119,8 @@ def _tool(block: dict) -> ToolUse:
         return ToolUse(ident, name)
     args = block.get("input")
     command = args.get("command") if isinstance(args, dict) else ""
-    return ToolUse(ident, bash_kind(command if isinstance(command, str) else ""))
+    command = command if isinstance(command, str) else ""
+    return ToolUse(ident, bash_kind(command), opens_pr(command))
 
 
 def _assist(entry: dict, key: str) -> Assist | None:
@@ -163,8 +164,18 @@ def _result_text(block: dict) -> str:
     return ""
 
 
+def _pr_urls(text: str) -> tuple[str, ...]:
+    """The PR URLs in a result, each once, except those `already exists:` names: that PR is older than the call.
+
+    A chain that carries on past a failed create (`|| gh pr view`, `; echo done`) exits 0 and may print the old URL
+    again, so every copy of it goes, whatever the exit status. A URL the same result opened stays.
+    """
+    old = {match.group(1) for match in _EXISTS.finditer(text)} if "already exists:" in text else set()
+    return tuple(dict.fromkeys(match.group(0) for match in PR_URL.finditer(text) if match.group(0) not in old))
+
+
 def _results(entry: dict, out: Transcript) -> None:
-    """Each tool result's return time, and the older PRs a create reported with `already exists:`."""
+    """Each tool result's return time and the PR URLs it printed."""
     message = entry.get("message")
     content = message.get("content") if isinstance(message, dict) else None
     blocks = [
@@ -176,10 +187,7 @@ def _results(entry: dict, out: Transcript) -> None:
     if ts is None:
         return
     for block in blocks:
-        out.results[block["tool_use_id"]] = ts
-        text = _result_text(block)
-        if "already exists:" in text:
-            out.exists.extend((ts, match.group(1)) for match in _EXISTS.finditer(text))
+        out.results[block["tool_use_id"]] = (ts, _pr_urls(_result_text(block)))
 
 
 def _on_assistant(entry: dict, out: Transcript) -> None:
@@ -195,22 +203,13 @@ def _on_user(entry: dict, out: Transcript) -> None:
     _results(entry, out)
 
 
-def _on_pr_link(entry: dict, out: Transcript) -> None:
-    url = entry.get("prUrl")
-    if not (isinstance(url, str) and PR_URL.match(url)):
-        return
-    ts = _ts(entry, out.key)
-    if ts:
-        out.pr_links.append((ts, url))
-
-
 def _on_system(entry: dict, out: Transcript) -> None:
     ts = _ts(entry, out.key) if entry.get("subtype") == "compact_boundary" else None
     if ts:
         out.boundaries.append(ts)
 
 
-_HANDLERS = {"assistant": _on_assistant, "user": _on_user, "pr-link": _on_pr_link, "system": _on_system}
+_HANDLERS = {"assistant": _on_assistant, "user": _on_user, "system": _on_system}
 
 
 def parse_transcript(entries, key: str, agent: bool = False, agent_type: str = "") -> Transcript:
