@@ -1,7 +1,7 @@
 """`python3 -m borg_core.release_gate.cli` -- the engine behind scripts/release-gate.sh.
 
     paths                      print the plugin-content pathspecs, one per line
-    check BASE HEAD [LABELS]   LABELS is comma separated
+    check BASE HEAD [LABELS]   LABELS is comma separated; an empty BASE or HEAD is a usage error
 
 Exit 0 pass, 1 the gate failed (or could not be checked: it fails closed), 2 usage.
 """
@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     args = list(sys.argv[1:] if argv is None else argv)
     command = args[0] if args else ""
-    if command not in ("paths", "check") or (command == "check" and len(args) < 3):
+    if command not in ("paths", "check") or (command == "check" and (len(args) < 3 or not args[1] or not args[2])):
         print(USAGE, file=sys.stderr)
         return 2
     try:

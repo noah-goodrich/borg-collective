@@ -6,13 +6,19 @@ import os
 import subprocess
 from pathlib import Path
 
-from borg_core.release_gate.core import BUILD_SCRIPT, GateError, derive_plugin_paths, skill_names_to_check
+from borg_core.release_gate.core import (
+    BUILD_SCRIPT,
+    GateError,
+    derive_plugin_paths,
+    manifest_skills,
+    skill_names_to_check,
+)
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     step = f"git {args[0]}"
     try:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, encoding="utf-8", check=False)
     except OSError as exc:  # FileNotFoundError: git is not installed or not on PATH
         raise GateError(f"{step}: could not run git ({exc}); refusing to pass unchecked.") from exc
     except UnicodeDecodeError as exc:
@@ -20,7 +26,9 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def repo_root() -> Path:
-    """The repository to judge: RELEASE_GATE_ROOT, which scripts/release-gate.sh sets from its own location.
+    """The repository to judge: RELEASE_GATE_ROOT. scripts/release-gate.sh always sets it from its own location
+    (an inherited value is overwritten), so the wrapper judges the repository it lives in; tests that judge a
+    throwaway repository call this module with the variable set.
 
     Never the caller's working directory: run from inside another repository, that would judge the wrong one.
     """
@@ -42,7 +50,7 @@ def plugin_paths(root: Path, ref: str = "") -> list[str]:
         build = root / BUILD_SCRIPT
         if not build.is_file():
             raise GateError(f"derive plugin paths: {build} is missing.")
-        source, text = str(build), build.read_text()
+        source, text = str(build), build.read_text(encoding="utf-8")
     return derive_plugin_paths(text, source)
 
 
@@ -54,13 +62,20 @@ def diff_names(root: Path, base: str, head: str, pathspecs: list[str]) -> list[s
     return [p for p in done.stdout.split("\0") if p]
 
 
+def _manifest_skills_at(root: Path, ref: str) -> set[str]:
+    """The skill names that have a skills/<name>/SKILL.md at `ref`: one `git ls-tree`, any failure is named."""
+    done = _git(root, "ls-tree", "-r", "--name-only", "-z", ref, "--", "skills")
+    if done.returncode != 0:
+        raise GateError(f"could not list skills/ at {ref} (git ls-tree failed); refusing to pass unchecked.")
+    return manifest_skills(done.stdout.split("\0"))
+
+
 def skills_with_manifest(root: Path, base: str, head: str, paths: list[str]) -> set[str]:
     """The skill names among `paths` whose skills/<name>/SKILL.md exists at head or base (a deleted skill counts)."""
-    return {
-        name
-        for name in skill_names_to_check(paths)
-        if any(_git(root, "cat-file", "-e", f"{ref}:skills/{name}/SKILL.md").returncode == 0 for ref in (head, base))
-    }
+    names = skill_names_to_check(paths)
+    if not names:
+        return set()
+    return names & (_manifest_skills_at(root, head) | _manifest_skills_at(root, base))
 
 
 def read_version(root: Path, ref: str) -> str:

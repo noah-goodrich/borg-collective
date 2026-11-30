@@ -38,7 +38,7 @@ scratch() {
     MAKE_BIN="$(command -v make)"
 }
 
-@test "lint-sh: the Makefile defines the shellcheck command over hooks, lib and evals" {
+@test "lint-sh: the Makefile defines the shellcheck command over hooks, lib, evals and scripts/release-gate.sh" {
     grep -q '^	shellcheck hooks/\*\.sh lib/\*\.sh evals/\*/run\.sh scripts/release-gate\.sh$' "$MAKEFILE"
 }
 

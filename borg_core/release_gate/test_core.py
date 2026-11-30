@@ -199,3 +199,24 @@ def test_build_metadata_on_head_does_not_dodge_the_tag_check():
 
 def test_a_tag_that_is_not_semver_is_ignored_by_the_tag_check():
     assert _gate(["hooks/a.sh"], tags=("v0.9.14", "vnext", "v0.9.x")).passed
+
+
+@pytest.mark.parametrize("bad", ["01.2.3", "1.02.3", "1.2.03", "1.0.0-01", "1.0.0-rc.01"])
+def test_parse_version_rejects_leading_zeros_naming_them(bad):
+    with pytest.raises(core.GateError, match="leading zero"):
+        core.parse_version(bad, "head")
+
+
+@pytest.mark.parametrize("ok", ["0.0.0", "1.0.0-0", "1.0.0-0a", "1.0.0-a01", "1.0.0-rc.1", "1.0.0+001"])
+def test_parse_version_accepts_zero_and_alphanumerics_with_zeros(ok):
+    assert core.parse_version(ok, "head") == ok
+
+
+def test_agents_dotfiles_never_ship_and_never_trip_the_gate():
+    changed = ["agents/.draft.md", "agents/b.md", "hooks/a.sh"]
+    assert core.classify_changed(changed, set()) == ["agents/b.md", "hooks/a.sh"]
+
+
+def test_manifest_skills_reads_a_tree_listing():
+    listing = ["skills/x/SKILL.md", "skills/y/references/SKILL.md", "skills/SKILL.md", "skills/z/skill.md", "skills/w/SKILL.md"]
+    assert core.manifest_skills(listing) == {"x", "w"}

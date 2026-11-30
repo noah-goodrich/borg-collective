@@ -23,14 +23,38 @@ jobs:
     # `unreleased` label. Logic and message live in borg_core/release_gate, run through scripts/release-gate.sh
     # (tests: borg_core/release_gate/test_*.py and tests/release_gate.bats). Only PRs into main run it: a PR stacked on
     # a feature branch would otherwise be judged against that branch's VERSION, not main's.
+    #
+    # The gate code is the BASE commit's, never the PR's: a PR that edited core.decide or the wrapper would otherwise
+    # pass its own check. So the only checkout is base.sha (full history and tags), the PR head is fetched into it,
+    # and the gate judges base...head by SHA. Never pull_request_target (it would hand a fork's PR a write token).
+    # When the base has no gate yet (the PR that adds it), the PR's own copy runs and the job log says so.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
+      - name: Fetch the PR head to judge
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch -q origin "refs/pull/${PR_NUMBER}/head"
+          if ! git cat-file -e "${HEAD_SHA}^{commit}"; then
+            echo "release-gate FAILED: PR head ${HEAD_SHA} was not fetched (did the PR move?)."
+            exit 1
+          fi
       - name: Plugin content needs a VERSION bump or the unreleased label
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: scripts/release-gate.sh check "$BASE_SHA" "$HEAD_SHA" "$LABELS"
+        run: |
+          if [ -f scripts/release-gate.sh ] && [ -f borg_core/release_gate/cli.py ]; then
+            echo "release-gate: running the gate code from the base commit ${BASE_SHA}."
+          else
+            echo "release-gate: BOOTSTRAP: base ${BASE_SHA} has no release gate yet,"
+            echo "so this run uses the PR's own copy (head ${HEAD_SHA})."
+            git checkout -q --detach "$HEAD_SHA"
+          fi
+          scripts/release-gate.sh check "$BASE_SHA" "$HEAD_SHA" "$LABELS"

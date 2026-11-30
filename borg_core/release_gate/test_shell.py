@@ -36,17 +36,9 @@ def repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_repo_root_prefers_the_override(monkeypatch, tmp_path):
+def test_repo_root_is_the_release_gate_root_variable(monkeypatch, tmp_path):
     monkeypatch.setenv("RELEASE_GATE_ROOT", str(tmp_path))
     assert shell.repo_root() == tmp_path
-
-
-def test_repo_root_outside_a_work_tree_fails_closed(monkeypatch, tmp_path):
-    monkeypatch.delenv("RELEASE_GATE_ROOT", raising=False)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
-    with pytest.raises(core.GateError, match="find the repository"):
-        shell.repo_root()
 
 
 def test_plugin_paths_from_the_working_tree_and_from_a_ref(repo):
@@ -142,3 +134,52 @@ def test_non_utf8_git_output_is_a_named_gate_error(monkeypatch, repo):
     monkeypatch.setattr(shell.subprocess, "run", undecodable)
     with pytest.raises(core.GateError, match="git diff: output is not UTF-8"):
         shell.diff_names(repo, "main", "pr", ["hooks/bash-guard.sh"])
+
+
+def _failing_git(monkeypatch, fail_on: str):
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        if fail_on in cmd:
+            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="fatal: boom")
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "run", run)
+
+
+def test_a_git_error_while_looking_up_a_manifest_is_a_named_gate_error(monkeypatch, repo):
+    _failing_git(monkeypatch, "ls-tree")
+    with pytest.raises(core.GateError, match="could not list skills/ at"):
+        shell.skills_with_manifest(repo, "main", "pr", ["skills/x/SKILL.md"])
+
+
+def test_a_bad_ref_in_the_manifest_lookup_is_a_named_gate_error(repo):
+    with pytest.raises(core.GateError, match="could not list skills/ at nope"):
+        shell.skills_with_manifest(repo, "main", "nope", ["skills/x/SKILL.md"])
+
+
+def test_the_manifest_lookup_is_one_git_call_per_ref(monkeypatch, repo):
+    calls: list[list[str]] = []
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        calls.append(cmd)
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "run", run)
+    paths = [f"skills/s{i}/SKILL.md" for i in range(5)]
+    assert shell.skills_with_manifest(repo, "main", "pr", paths) == set()
+    assert len(calls) == 2
+
+
+def test_git_output_is_decoded_as_utf_8_whatever_the_locale(monkeypatch, repo):
+    seen: dict[str, object] = {}
+    real = subprocess.run
+
+    def run(cmd, *args, **kwargs):
+        seen.update(kwargs)
+        return real(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(shell.subprocess, "run", run)
+    shell.version_tags(repo)
+    assert seen.get("encoding") == "utf-8"

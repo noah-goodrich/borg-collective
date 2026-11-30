@@ -17,7 +17,6 @@ setup() {
     echo a > "$R/hooks/borg-cortex-restore.sh"
     echo a > "$R/skills/x/SKILL.md"
     echo a > "$R/docs/note.md"
-    export RELEASE_GATE_ROOT="$R"
     git -C "$R" init -q -b main
     git -C "$R" config user.email t@t
     git -C "$R" config user.name t
@@ -25,6 +24,12 @@ setup() {
     git -C "$R" commit -q -m base
     git -C "$R" tag v0.9.14
     git -C "$R" checkout -q -b pr
+}
+
+# The wrapper always judges its own repository, so the cases that judge the throwaway repo $R call the module
+# the wrapper runs, from the real checkout, with RELEASE_GATE_ROOT pointing at $R.
+gate() {
+    (cd "${BATS_TEST_DIRNAME}/.." && RELEASE_GATE_ROOT="$R" python3 -m borg_core.release_gate.cli "$@")
 }
 
 commit_file() { # <path> <content>
@@ -44,7 +49,7 @@ set_base() { # <version> [tag]
 }
 
 @test "paths: every hook and lib file build-plugin.sh names is listed, and the skills and agents globs" {
-    run "$GATE" paths
+    run gate paths
     [ "$status" -eq 0 ]
     [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]] || false
     [[ "$output" == *"lib/borg-hooks.sh"* ]] || false
@@ -54,7 +59,6 @@ set_base() { # <version> [tag]
 }
 
 @test "paths: pinned against the real hooks directory (drift fails here)" {
-    export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
     files="$("$GATE" paths | grep -E '^(hooks|lib)/')"
     [ -n "$files" ]
     for f in $files; do
@@ -65,7 +69,6 @@ set_base() { # <version> [tag]
 }
 
 @test "paths: complete against a real build (every packaged hook's source is listed)" {
-    export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
     out="${BATS_TEST_TMPDIR}/built"
     PLUGIN_DIR_OVERRIDE="$out" run "$BUILD"
     [ "$status" -eq 0 ]
@@ -84,7 +87,7 @@ set_base() { # <version> [tag]
 
 @test "plugin hook change at the released version fails with the two remedies" {
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"hooks/bash-guard.sh"* ]] || false
     [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]] || false
@@ -95,44 +98,44 @@ set_base() { # <version> [tag]
 
 @test "skills change at the released version fails" {
     commit_file skills/x/SKILL.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
 }
 
 @test "the unreleased label lets it through" {
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr "bug,unreleased"
+    run gate check main pr "bug,unreleased"
     [ "$status" -eq 0 ]
 }
 
 @test "a VERSION bump past the tag passes" {
     commit_file hooks/bash-guard.sh b
     commit_file VERSION 0.9.15
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
 }
 
 @test "a hook that build-plugin.sh does not package does not trip the gate" {
     commit_file hooks/borg-cortex-restore.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
 }
 
 @test "docs-only change passes" {
     commit_file docs/note.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
 }
 
 @test "a tag on an unrelated older version does not change the verdict" {
     git -C "$R" tag v0.9.9
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED"* ]] || false
     [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
     commit_file VERSION 0.9.15
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
 }
 
@@ -140,7 +143,7 @@ set_base() { # <version> [tag]
     git -C "$R" tag -d v0.9.14
     git -C "$R" tag v0.9.9
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
 }
@@ -148,7 +151,7 @@ set_base() { # <version> [tag]
 @test "a lower head VERSION fails" {
     commit_file VERSION 0.9.13
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"head VERSION 0.9.13 is not greater than base VERSION 0.9.14"* ]]
 }
@@ -156,7 +159,7 @@ set_base() { # <version> [tag]
 @test "a suffixed typo of the base VERSION (0.9.14-fix) fails" {
     commit_file VERSION 0.9.14-fix
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
 }
 
@@ -165,7 +168,7 @@ set_base() { # <version> [tag]
     git -C "$R" tag v1.0.0
     commit_file VERSION 0.9.15
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
     [[ "$output" == *"not tagged yet"* ]]
 }
@@ -174,7 +177,7 @@ set_base() { # <version> [tag]
     commit_file VERSION 0.9.15
     git -C "$R" tag v0.9.15
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"v0.9.15 is already tagged"* ]] || false
     [[ "$output" == *"base VERSION 0.9.14"* ]]
@@ -184,7 +187,7 @@ set_base() { # <version> [tag]
     commit_file VERSION 0.9.15-rc1
     git -C "$R" tag v0.9.15-rc1
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"v0.9.15-rc1 is already tagged"* ]]
 }
@@ -192,14 +195,14 @@ set_base() { # <version> [tag]
 @test "the unreleased label passes whatever the versions and tags say" {
     commit_file VERSION 0.9.13
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr "unreleased"
+    run gate check main pr "unreleased"
     [ "$status" -eq 0 ]
 }
 
 @test "a VERSION that is not semver fails closed, naming it" {
     commit_file VERSION 0.9.x
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"not a semver"* ]]
 }
@@ -207,7 +210,7 @@ set_base() { # <version> [tag]
 @test "a clone with no tags at all fails closed, naming the step" {
     git -C "$R" tag -d v0.9.14
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED: no v* tags in this clone"* ]] || false
     [[ "$output" == *"fetch tags"* ]]
@@ -216,7 +219,7 @@ set_base() { # <version> [tag]
 @test "an empty VERSION fails closed, naming the step" {
     commit_file hooks/bash-guard.sh b
     commit_file VERSION ""
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED: VERSION"* ]] || false
     [[ "$output" == *"is empty"* ]]
@@ -225,24 +228,24 @@ set_base() { # <version> [tag]
 @test "a missing build-plugin.sh fails closed, naming the step" {
     rm "$R/scripts/build-plugin.sh"
     commit_file skills/x/SKILL.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"derive plugin paths"* ]] || false
-    run "$GATE" paths
+    run gate paths
     [ "$status" -ne 0 ]
 }
 
 @test "a build-plugin.sh that yields no hook paths fails closed, naming the step" {
     printf '#!/usr/bin/env bash\necho nothing\n' > "$R/scripts/build-plugin.sh"
     commit_file skills/x/SKILL.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"derive plugin paths"* ]]
 }
 
 @test "an unreachable BASE_SHA fails closed, naming the step" {
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check deadbeefdeadbeefdeadbeefdeadbeefdeadbeef pr ""
+    run gate check deadbeefdeadbeefdeadbeefdeadbeefdeadbeef pr ""
     [ "$status" -ne 0 ]
     [[ "$output" == *"could not diff"* ]]
 }
@@ -250,7 +253,7 @@ set_base() { # <version> [tag]
 @test "an unreadable VERSION at HEAD fails closed, naming the step" {
     git -C "$R" rm -q VERSION
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -ne 0 ]
     [[ "$output" == *"could not read VERSION"* ]]
 }
@@ -258,7 +261,7 @@ set_base() { # <version> [tag]
 @test "a VERSION that is not semver does not fail a PR that touches no plugin content" {
     commit_file VERSION 0.9.x
     commit_file docs/note.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
     [[ "$output" == *"no plugin content changed"* ]]
 }
@@ -266,13 +269,13 @@ set_base() { # <version> [tag]
 @test "the unreleased label passes without reading VERSION" {
     commit_file VERSION 0.9.x
     commit_file hooks/bash-guard.sh b
-    run "$GATE" check main pr "unreleased"
+    run gate check main pr "unreleased"
     [ "$status" -eq 0 ]
 }
 
 @test "a top-level skills/README.md is not plugin content" {
     commit_file skills/README.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
     [[ "$output" == *"no plugin content changed"* ]]
 }
@@ -280,13 +283,13 @@ set_base() { # <version> [tag]
 @test "a skills/<name>/ dir without SKILL.md, or a dotfile inside a skill, is not plugin content" {
     commit_file skills/draft/notes.md b
     commit_file skills/x/.hidden b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
 }
 
 @test "a file inside skills/<name>/ and a deeper reference file trip the gate" {
     commit_file skills/x/references/deep.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"skills/x/references/deep.md"* ]]
 }
@@ -294,10 +297,10 @@ set_base() { # <version> [tag]
 @test "an agents/ file build-plugin.sh does not ship passes; a shipped agents/<x>.md trips" {
     commit_file agents/notes.txt b
     commit_file agents/sub/deep.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 0 ]
     commit_file agents/borg-nanoprobe.md b
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"agents/borg-nanoprobe.md"* ]]
 }
@@ -306,13 +309,12 @@ set_base() { # <version> [tag]
     git -C "$R" checkout -q -b head2
     commit_file hooks/bash-guard.sh b
     printf '#!/usr/bin/env bash\n_b "$HOOKS_SRC/other.sh"\n' > "$R/scripts/build-plugin.sh"
-    run "$GATE" check main head2 ""
+    run gate check main head2 ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"hooks/bash-guard.sh"* ]]
 }
 
 @test "paths: every lib file inlined into a real build is listed" {
-    export RELEASE_GATE_ROOT="${BATS_TEST_DIRNAME}/.."
     out="${BATS_TEST_TMPDIR}/built-lib"
     PLUGIN_DIR_OVERRIDE="$out" run "$BUILD"
     [ "$status" -eq 0 ]
@@ -334,7 +336,7 @@ set_base() { # <version> [tag]
     run "$GATE" check
     [ "$status" -eq 2 ]
     [[ "$output" == *"usage:"* ]] || false
-    run "$GATE" check main
+    run gate check main
     [ "$status" -eq 2 ]
     [[ "$output" == *"usage:"* ]]
 }
@@ -359,7 +361,7 @@ set_base() { # <version> [tag]
     mkdir -p "$R/skills/archive"
     git -C "$R" mv skills/x/references/a.md skills/archive/a.md
     git -C "$R" commit -q -m archive
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"skills/x/references/a.md"* ]]
 }
@@ -367,13 +369,12 @@ set_base() { # <version> [tag]
 @test "retiring a whole skill by rename trips the gate" {
     git -C "$R" mv skills/x skills/_retired_x
     git -C "$R" commit -q -m retire
-    run "$GATE" check main pr ""
+    run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"skills/x/SKILL.md"* ]]
 }
 
 @test "run from inside another repository it still judges its own repository" {
-    unset RELEASE_GATE_ROOT
     other="${BATS_TEST_TMPDIR}/other"
     mkdir -p "$other"
     git -C "$other" init -q -b main
@@ -384,7 +385,6 @@ set_base() { # <version> [tag]
 }
 
 @test "bash release-gate.sh from inside scripts/ finds the repository (no slash in the script path)" {
-    unset RELEASE_GATE_ROOT
     cd "${BATS_TEST_DIRNAME}/../scripts"
     run bash release-gate.sh paths
     [ "$status" -eq 0 ]
@@ -396,4 +396,68 @@ set_base() { # <version> [tag]
     run grep -E "^    types: " "$wf"
     [ "$status" -eq 0 ]
     [[ "$output" == *"edited"* ]]
+}
+
+@test "check with an empty BASE or HEAD prints usage and exits 2 (an empty ref must never mean the working tree)" {
+    commit_file hooks/bash-guard.sh b
+    run gate check "" pr ""
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"usage:"* ]] || false
+    run gate check main "" ""
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"usage:"* ]]
+}
+
+@test "an agents/ dotfile is not plugin content (build-plugin.sh's bash glob skips it)" {
+    commit_file agents/.draft.md b
+    run gate check main pr ""
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no plugin content changed"* ]]
+}
+
+@test "a skills lookup that git cannot answer fails closed instead of dropping the skill" {
+    commit_file skills/x/SKILL.md b
+    run gate check main nope-ref ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"release-gate FAILED"* ]]
+}
+
+@test "run from a directory holding another borg_core, the wrapper still runs its own gate" {
+    decoy="${BATS_TEST_TMPDIR}/decoy"
+    mkdir -p "$decoy/borg_core/release_gate"
+    touch "$decoy/borg_core/__init__.py" "$decoy/borg_core/release_gate/__init__.py"
+    printf 'print("DECOY RAN")\n' > "$decoy/borg_core/release_gate/cli.py"
+    cd "$decoy"
+    run "$GATE" paths
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"DECOY"* ]] || false
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]]
+}
+
+@test "an inherited RELEASE_GATE_ROOT never redirects the wrapper to another repository" {
+    printf '#!/usr/bin/env bash\n_b "$HOOKS_SRC/only-in-r.sh"\n' > "$R/scripts/build-plugin.sh"
+    RELEASE_GATE_ROOT="$R" run "$GATE" paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]] || false
+    [[ "$output" != *"only-in-r.sh"* ]]
+}
+
+@test "the workflow runs the gate code from the BASE commit and judges the PR head, never pull_request_target" {
+    wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml"
+    run grep -c 'uses: actions/checkout' "$wf"
+    [ "$output" = "1" ]
+    run grep -F 'ref: ${{ github.event.pull_request.base.sha }}' "$wf"
+    [ "$status" -eq 0 ]
+    run grep -F 'refs/pull/${PR_NUMBER}/head' "$wf"
+    [ "$status" -eq 0 ]
+    run grep -E '^\s*[^#]*pull_request_target' "$wf"
+    [ "$status" -ne 0 ]
+}
+
+@test "the workflow says in the job log when the base has no gate yet and the PR's own copy runs" {
+    wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml"
+    run grep -F 'BOOTSTRAP: base' "$wf"
+    [ "$status" -eq 0 ]
+    run grep -F 'git checkout -q --detach "$HEAD_SHA"' "$wf"
+    [ "$status" -eq 0 ]
 }

@@ -15,10 +15,15 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
+_NUM = r"(?:0|[1-9][0-9]*)"  # a numeric identifier: no leading zero (semver 2.0.0 items 2 and 9)
+_ID = r"[0-9A-Za-z-]+"
+_PRE = rf"(?:{_NUM}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER_RE = re.compile(rf"{_NUM}\.{_NUM}\.{_NUM}(-{_PRE}(\.{_PRE})*)?(\+{_ID}(\.{_ID})*)?")
+LOOSE_SEMVER_RE = re.compile(rf"[0-9]+\.[0-9]+\.[0-9]+(-{_ID}(\.{_ID})*)?(\+{_ID}(\.{_ID})*)?")
 UNRELEASED_LABEL = "unreleased"
 SKILLS_GLOB = ":(glob)skills/*/**"
 AGENTS_GLOB = ":(glob)agents/*.md"
+MANIFEST_RE = re.compile(r"skills/([^/]+)/SKILL\.md")
 BUILD_SCRIPT = "scripts/build-plugin.sh"
 
 
@@ -67,11 +72,22 @@ def skill_names_to_check(paths: Iterable[str]) -> set[str]:
     return {name for name in (skill_name(p) for p in paths) if name}
 
 
+def manifest_skills(tree_paths: Iterable[str]) -> set[str]:
+    """The skill names that have a skills/<name>/SKILL.md among the paths of a tree listing."""
+    return {m.group(1) for m in (MANIFEST_RE.fullmatch(p) for p in tree_paths) if m}
+
+
 def classify_changed(paths: Iterable[str], skills_with_manifest: set[str]) -> list[str]:
-    """The changed paths that are plugin content. Non-skills paths are already selected by the pathspec."""
+    """The changed paths that are plugin content.
+
+    The pathspec already selected them. It over-selects what build-plugin.sh's bash globs skip: skills without a
+    SKILL.md (narrowed here by `skills_with_manifest`) and agents/ dotfiles (bash's `*.md` skips them, git's does not).
+    """
     kept: list[str] = []
     for path in paths:
         if not path:
+            continue
+        if path.startswith("agents/") and path.rsplit("/", 1)[-1].startswith("."):
             continue
         if path.startswith("skills/") and skill_name(path) not in skills_with_manifest:
             continue
@@ -85,6 +101,8 @@ def parse_version(raw: str, ref: str) -> str:
     if version == "":
         raise GateError(f"VERSION at {ref} is empty; refusing to pass unchecked.")
     if not SEMVER_RE.fullmatch(version):
+        if LOOSE_SEMVER_RE.fullmatch(version):
+            raise GateError(f"VERSION '{version}' at {ref} has a numeric identifier with a leading zero; refusing.")
         raise GateError(
             f"VERSION '{version}' at {ref} is not a semver (X.Y.Z, X.Y.Z-pre or X.Y.Z+build); refusing to pass."
         )

@@ -6,9 +6,13 @@
 #
 #   release-gate.sh paths                      print the plugin-content pathspecs, one per line
 #   release-gate.sh check BASE HEAD [LABELS]   LABELS is comma separated; exit 0 pass, 1 gate failed, 2 usage
+#
+# It always judges the repository it lives in: RELEASE_GATE_ROOT is set from this file's location, and an inherited
+# value is overwritten. It runs from that repository's root so `python3 -m` imports that repository's borg_core, not
+# one in the caller's working directory (`-P` would do it but needs python 3.11).
 set -u
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="${here%/*}"
-RELEASE_GATE_ROOT="${RELEASE_GATE_ROOT:-$root}" PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" \
-    exec python3 -m borg_core.release_gate.cli "$@"
+cd -- "$root" || exit 1
+RELEASE_GATE_ROOT="$root" exec python3 -m borg_core.release_gate.cli "$@"

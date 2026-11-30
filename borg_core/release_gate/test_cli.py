@@ -22,7 +22,10 @@ def stub(monkeypatch):
     return state
 
 
-@pytest.mark.parametrize("argv", [[], ["bogus"], ["check"], ["check", "main"]])
+@pytest.mark.parametrize(
+    "argv",
+    [[], ["bogus"], ["check"], ["check", "main"], ["check", "", "head"], ["check", "base", ""], ["check", "", ""]],
+)
 def test_usage_exits_2(capsys, argv):
     assert cli.main(argv) == 2
     assert "usage:" in capsys.readouterr().err
