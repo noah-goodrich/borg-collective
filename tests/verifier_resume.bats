@@ -68,6 +68,7 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     grep -q 'gh pr view <PR-number> --json headRefOid' "$VERIFY"
     grep -q -- '--match-head-commit <verified-sha>' "$VERIFY"
     grep -q 'Identical patch-id: re-check the buckets at the new head' "$VERIFY"
+    grep -q 'If equal, go to item 5' "$VERIFY"
 }
 
 @test "borg-verify: one fix counter covers reviewer FAILs and review bugs" {
@@ -81,7 +82,6 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
 @test "borg-verify: the run-count bound is the true one, and a changed-diff head move is not a fix attempt" {
     grep -q 'at most 3 reviewer runs and 3 `/code-review` rounds' "$VERIFY"
     grep -q 'a changed diff you did not write is not a fix attempt' "$VERIFY"
-    [ -z "$(grep 'at most 5 reviewer runs' "$VERIFY")" ]
 }
 
 @test "borg-verify: the merge command names the squash method, everywhere it is spelled out" {
@@ -89,15 +89,14 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     [ -z "$(grep -o 'gh pr merge [<-][^ ]*[^`]*' "$VERIFY" | grep -v -e '--squash')" ]
 }
 
-@test "borg-verify: a skip row still saves the gh pr diff and records the head SHA" {
+@test "borg-verify: a skip still saves the gh pr diff and records the head SHA" {
     grep -q 'skip Step 2, Step 3 and Step 4 items 1-3' "$VERIFY"
     grep -q 'still runs Step 1 items 1 and 5' "$VERIFY"
-    grep -q 'Items 1 and 5 run even when a skip row applies' "$VERIFY"
-    [ -z "$(grep -i 'Skip Steps 1-3' "$VERIFY")" ]
+    grep -q 'Items 1 and 5 run even when a skip applies' "$VERIFY"
 }
 
 @test "borg-verify: the saved diff always comes from gh pr diff, the same source as the head-moved check" {
-    grep -q '`gh pr diff <PR-number>`, always, never `git diff`' "$VERIFY"
+    grep -q 'always `gh pr diff`, never `git diff`' "$VERIFY"
     [ -z "$(grep 'git -C <repo> diff main' "$VERIFY")" ]
 }
 
@@ -120,50 +119,123 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     grep -q 'Never write "skipped" and continue' "$VERIFY"
 }
 
-@test "borg-verify: bug 1, a recorded skip meets the merge condition's review requirement" {
+@test "borg-verify: the merge condition names the skips that satisfy the review requirement, and a degrade case never does" {
     local item5
     item5="$(grep '^5\. \*\*Merge condition' "$VERIFY")"
     [ -n "$item5" ]
-    echo "$item5" | grep -q 'the code review ran, or a skip row recorded it as skipped, or the user gave an explicit go'
+    echo "$item5" | grep -q 'the code review ran, or the docs-only skip applied, or the user gave an explicit go'
+    echo "$item5" | grep -q 'A degrade case (no `PROJECT_PLAN.md`, verification command absent) is not a skip'
+    echo "$item5" | grep -q 'satisfies the review requirement only for a `.md`, `.txt` or `.rst` file'
+    [ -z "$(grep -i 'skip row' "$VERIFY")" ]
+    [ -z "$(grep -i 'skip table' "$VERIFY")" ]
 }
 
-@test "borg-verify: bug 2, three /code-review rounds per PR, head-move re-runs included, then escalate" {
+@test "borg-verify: three /code-review rounds per PR, head-move re-runs included, then escalate" {
     grep -q 'at most 3 `/code-review` rounds per PR, head-move re-runs included' "$VERIFY"
     grep -q 'borg-verify: 3 /code-review rounds used on <branch>' "$VERIFY"
-    [ -z "$(grep 'no separate review ceiling' "$VERIFY")" ]
-    [ -z "$(grep '5 `/code-review` runs' "$VERIFY")" ]
 }
 
-@test "borg-verify: bug 3, every head move is bounded, whether or not the diff changed" {
-    grep -q 'at most 2 head moves per gate, counting every move whether or not the diff changed' "$VERIFY"
-    [ -z "$(grep 'at most 2 head moves per gate, then escalate to the user with the pending diff' "$VERIFY")" ]
+@test "borg-verify: every head move is bounded, whether or not the diff changed, and a fix push is not a head move" {
+    grep -q 'at most 2 head moves per gate, counted after the verified head is recorded and counting every move whether or not the diff changed' "$VERIFY"
+    grep -q 'a fix push restarts Steps 1-4 with a new verified head and is not a head move' "$VERIFY"
 }
 
-@test "borg-verify: bug 4, the diff comparison is by git patch-id --stable, not raw gh pr diff" {
-    grep -q 'git patch-id --stable' "$VERIFY"
+@test "borg-verify: the diff comparison is by whitespace-preserving git patch-id --verbatim, not raw gh pr diff" {
+    grep -q 'git patch-id --verbatim < <diff-file>' "$VERIFY"
     grep -q 'Identical patch-id' "$VERIFY"
-    [ -z "$(grep 'Compare `gh pr diff <PR-number>` now' "$VERIFY")" ]
+    [ -z "$(grep 'git patch-id --stable' "$VERIFY")" ]
 }
 
-@test "borg-verify: bug 5, a stuck contract-macos follows the standing --admin rule and nothing else gets --admin" {
+@test "borg-verify: an indentation-only change differs under --verbatim and matches under --stable alone" {
+    local d="$BATS_TEST_TMPDIR/pid"
+    mkdir -p "$d"
+    git -C "$d" init -q
+    printf 'if x:\n    a\n' > "$d/f.py"
+    git -C "$d" add f.py
+    git -C "$d" -c user.name=t -c user.email=t@t commit -qm a
+    printf 'if x:\n\ta\n' > "$d/f.py"
+    local tab_v tab_s
+    tab_v="$(git -C "$d" diff | git patch-id --verbatim | cut -d' ' -f1)"
+    tab_s="$(git -C "$d" diff | git patch-id --stable | cut -d' ' -f1)"
+    printf 'if x:\n  a\n' > "$d/f.py"
+    local sp_v sp_s
+    sp_v="$(git -C "$d" diff | git patch-id --verbatim | cut -d' ' -f1)"
+    sp_s="$(git -C "$d" diff | git patch-id --stable | cut -d' ' -f1)"
+    [ -n "$tab_v" ]
+    [ "$tab_v" != "$sp_v" ]
+    [ "$tab_s" = "$sp_s" ]
+}
+
+@test "borg-verify: an unreadable or empty diff is a named escalation, never a match" {
+    grep -q 'An empty `<diff-file>`, a failed `gh pr diff`' "$VERIFY"
+    grep -q 'or an empty patch-id is never a match' "$VERIFY"
+    grep -q 'borg-verify: diff unreadable at <sha> on <branch>' "$VERIFY"
+    grep -q 'Never hand the reviewer an empty DIFF' "$VERIFY"
+    grep -q 'An empty diff or an empty patch-id, at record time or now, is never identical' "$VERIFY"
+}
+
+@test "borg-verify: the head is read before and after the diff and the two reads must match" {
+    grep -q 'then read `headRefOid` again. The two reads must match' "$VERIFY"
+    grep -q 'at most 3 attempts in all' "$VERIFY"
+    grep -q 'borg-verify: head moved while the diff was read on <branch>' "$VERIFY"
+    grep -q 'the SHA both `headRefOid` reads in item 1 agreed on' "$VERIFY"
+    [ -z "$(grep 'Keep the diff from item 1 to compare later' "$VERIFY")" ]
+}
+
+@test "borg-verify: a fix re-runs Steps 1-4 inside the gate with the counters carried over, never re-invoking the skill" {
+    grep -q 're-run Steps 1-4 inside this gate on the updated diff, with the counters carried over' "$VERIFY"
+    grep -q 'Never invoke /borg-verify again' "$VERIFY"
+    [ -z "$(grep 're-run /borg-verify on the updated diff' "$VERIFY")" ]
+}
+
+@test "borg-verify: a single-line change to a non-docs file skips the reviewer but still runs /code-review" {
+    grep -q '\*\*Single-line skip\.\*\* Single-line change, no logic: skip Step 2 and Step 3 only' "$VERIFY"
+    grep -q 'Step 4 items 1-3 still run, because `/code-review` is a blocking gate for code' "$VERIFY"
+    grep -q 'Items 1-3 are skipped only by the docs-only skip' "$VERIFY"
+}
+
+@test "borg-verify: the CEILING bullet keeps its wrapped shape" {
+    local line
+    line="$(grep -n 'CEILING: 2 fix attempts maximum' "$VERIFY" | cut -d: -f1)"
+    [ -n "$line" ]
+    [ "$(sed -n "${line}p" "$VERIFY" | awk '{print length($0)}')" -le 100 ]
+}
+
+@test "borg-verify: a stuck contract-macos follows the standing --admin rule, after the head check, and nothing else gets --admin" {
     grep -q 'contract-macos' "$VERIFY"
     grep -q 'more than 5 minutes' "$VERIFY"
     grep -q 'cancelled at 15 minutes with no steps run' "$VERIFY"
     grep -q '`lint`, `test`, `python`, `eval-changed`, `viz`' "$VERIFY"
     grep -q 'bats tests/cli_contract.bats' "$VERIFY"
     grep -q 'scratch worktree at that exact head' "$VERIFY"
-    grep -q 'gh pr merge <PR-number> --admin --squash --match-head-commit <full-sha>' "$VERIFY"
     grep -q '`--admin` never applies to a `contract-macos` that ran and failed' "$VERIFY"
     [ "$(grep -o -e '--admin' "$VERIFY" | wc -l)" -ge 2 ]
-    [ -z "$(grep -o 'gh pr merge [^`]*--admin[^`]*' "$VERIFY" | grep -v -e '--squash' -e '--match-head-commit')" ]
+    [ -z "$(grep -F -e '<full-sha>' "$VERIFY")" ]
+    grep -q 'It runs only after the head check above has passed for the current head' "$VERIFY"
+    grep -q 'Every other merge condition in item 5 still applies' "$VERIFY"
+    grep -q '`--admin` stands in only for the `contract-macos` result' "$VERIFY"
+    local head_line admin_line
+    head_line="$(grep -n 'If the head moved, main' "$VERIFY" | head -1 | cut -d: -f1)"
+    admin_line="$(grep -n 'contract-macos. stuck in the queue' "$VERIFY" | head -1 | cut -d: -f1)"
+    [ "$head_line" -lt "$admin_line" ]
 }
 
-@test "borg-verify: bug 6, an unreadable CI state escalates with a named message and cancel re-runs by link run id" {
+@test "borg-verify: every --admin merge line carries both --squash and --match-head-commit <verified-sha>" {
+    local lines
+    lines="$(grep -o 'gh pr merge [^`]*--admin[^`]*' "$VERIFY")"
+    [ -n "$lines" ]
+    while IFS= read -r l; do
+        echo "$l" | grep -q -e '--squash'
+        echo "$l" | grep -q -e '--match-head-commit <verified-sha>'
+    done <<< "$lines"
+}
+
+@test "borg-verify: an unreadable CI state escalates with a named message and cancel re-runs by link run id" {
     grep -q 'gh pr checks <PR-number> --json name,bucket,link' "$VERIFY"
     grep -q 'run id' "$VERIFY"
     grep -q 'borg-verify: CI state unreadable at <sha> on <branch>' "$VERIFY"
-    [ -z "$(grep 'treat it as blocking' "$VERIFY")" ]
 }
+
 
 @test "borg-resume: status --json runs first, before any CronCreate" {
     grep -q 'borg-resume status --all --json' "$RESUME"
