@@ -47,6 +47,17 @@ Avoid these shapes, which cannot be checked before they run (top-level prompt, f
   - Never `find` under `/private/tmp`: sealed eval directories print a permission error per entry.
   - A lookup expected to read more than ~3 files or ~10k chars goes to a scout.
 
+## Decisions
+- **Ask every decision only the user can make with AskUserQuestion.** Never end a turn with "decide whether X" or a prose list of open questions. This covers a borg page's Waits on you list, a checkpoint's open items, and any fork you reach mid-task.
+- **One question per decision, up to 4 per call.** Ask the rest in a second call; never merge two decisions into one question.
+- **Each question stands on its own, so the user can answer without opening a file.** It gives:
+  - what is being decided, naming the file, PR, row or record;
+  - the current state, checked live this turn (git, gh, a read-only query), not recalled from a checkpoint or memory;
+  - why it matters: what stays wrong or breaks if nothing changes;
+  - what you checked and what you could not verify.
+- **Each option says what you will do and what follows from it.** The recommended option comes first, with "(Recommended)" appended to its label. Include leaving it as is when that is a real choice.
+- **Act on the answer in the same turn.** If an option promised a check first (a count, a dry run) and the result changes the picture, ask again with the new facts instead of proceeding.
+
 ## Subagent Rules
 When spawning subagents via the Agent tool, ALWAYS include these rules in the prompt:
 - Write pipes and `;`/`&&` chains as plain commands (matched per subcommand); `bash -c` only for genuine control flow
