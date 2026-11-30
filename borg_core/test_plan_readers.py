@@ -119,3 +119,9 @@ def test_planstate_apply_writes_the_directive_copy_of_a_worktree_without_a_link(
         assert not exc.code
     assert "- [x] AC1" in copy.read_text(encoding="utf-8")
     assert not os.path.lexists(worktree / "PROJECT_PLAN.md")
+
+
+def test_an_abbreviated_plan_path_flag_still_prints_only_the_path(plan_repo: Path, capfd) -> None:
+    worktree = add_worktree(plan_repo, "abbrev", "main")
+    assert prepare_cli.main(["--plan", "--cwd", str(worktree)]) == 0
+    assert capfd.readouterr().out == str(worktree / PLAN_DIRECTIVE) + "\n"

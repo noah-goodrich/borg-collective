@@ -81,7 +81,11 @@ def main(argv: list[str] | None = None) -> int:
     """Print the document. Returns 0 on every path, including a closed pipe, except `--plan-path` errors."""
     given = sys.argv[1:] if argv is None else argv
     code = 0
-    if "--plan-path" in given:
+    # Dispatch on what argparse parsed, not on the spelling: it accepts an abbreviation (`--plan`), which must reach
+    # plan mode too, never print the whole document to a caller that captures stdout as a path. An unparseable
+    # argument list that names the flag exactly stays in plan mode so its error is the plan-path error (exit 2).
+    parsed = _parse_quietly(given)
+    if (isinstance(parsed, str) and "--plan-path" in given) or (not isinstance(parsed, str) and parsed.plan_path):
         text, err, code = plan_path_run(given)
         if err:
             print(err, end="", file=sys.stderr)
