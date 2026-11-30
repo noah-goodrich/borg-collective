@@ -1,6 +1,8 @@
 """`borg checkpoint-prepare [--session <id>] [--cwd <dir>]` -- print every mechanical input /borg-link-up needs.
 
-One plain-text document on stdout, and EXIT 0 ALWAYS. The consumer is a skill's load-time injection, where any
+One plain-text document on stdout, and EXIT 0 ALWAYS (the one exception is `--plan-path`, which prints the plan
+path or nothing: exit 0 for "no plan", non-zero with nothing on stdout on an error, never the document). The
+consumer is a skill's load-time injection, where any
 non-zero exit aborts the whole skill invocation before the model sees it, so every failure -- including a bad
 argument and a crash in this module -- is reported as a field of the document, never as an exit code. The format
 and its bounds are specified in docs/plans/directives/2026-10-14-link-up-prepare.md and built by `prepare.py`.
@@ -49,13 +51,26 @@ def build(argv: list[str] | None = None) -> str:
         args = _parse_quietly(argv)
         if isinstance(args, str):
             return prepare.skeleton(f"bad arguments: {args}")
-        if args.plan_path:
-            plan = prepare_shell.resolved_plan(args.cwd)
-            return plan + "\n" if plan else ""
         return prepare.render(prepare_shell.gather(args.cwd, args.session))
     # JUSTIFICATION: the exit-0-always contract; a crash here must reach the skill as a field, not an exit code.
     except Exception as exc:  # pylint: disable=broad-exception-caught
         return prepare.skeleton(f"internal error: {type(exc).__name__}: {exc}")
+
+
+def plan_path_run(argv: list[str]) -> tuple[str, str, int]:
+    """`(stdout, stderr, exit code)` for `--plan-path`: the resolved path, or nothing.
+
+    Never the skeleton document: a caller captures this stdout AS the plan path, so a failure must be an empty stdout
+    and a non-zero exit, and "no plan" is an empty stdout and exit 0. A bad argument exits 2, a crash exits 1."""
+    args = _parse_quietly(argv)
+    if isinstance(args, str):
+        return "", f"borg checkpoint-prepare: bad arguments: {args}\n", 2
+    try:
+        plan = prepare_shell.resolved_plan(args.cwd)
+    # JUSTIFICATION: a crash must become a non-zero exit with an empty stdout, never a path and never the skeleton.
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        return "", f"borg checkpoint-prepare --plan-path: internal error: {type(exc).__name__}: {exc}\n", 1
+    return (plan + "\n" if plan else ""), "", 0
 
 
 def _to_bytes(text: str) -> bytes:
@@ -63,8 +78,16 @@ def _to_bytes(text: str) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the document. Returns 0 on every path, including a closed pipe."""
-    data = _to_bytes(build(sys.argv[1:] if argv is None else argv))
+    """Print the document. Returns 0 on every path, including a closed pipe, except `--plan-path` errors."""
+    given = sys.argv[1:] if argv is None else argv
+    code = 0
+    if "--plan-path" in given:
+        text, err, code = plan_path_run(given)
+        if err:
+            print(err, end="", file=sys.stderr)
+    else:
+        text = build(given)
+    data = _to_bytes(text)
     try:
         # JUSTIFICATION: the binary half of stdout, so the encoding never depends on the locale; stdlib, not a layer.
         sys.stdout.buffer.write(data)  # pylint: disable=clean-arch-demeter
@@ -77,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             # JUSTIFICATION: stdlib file descriptor of the stream above, not a layer reach.
             stdout_fd = sys.stdout.fileno()  # pylint: disable=clean-arch-demeter
             os.dup2(os.open(os.devnull, os.O_WRONLY), stdout_fd)
-    return 0
+    return code
 
 
 if __name__ == "__main__":

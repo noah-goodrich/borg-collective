@@ -13,7 +13,8 @@
 # Resolution order:
 #   (a) <root>/PROJECT_PLAN.md when it exists or is a link. A dangling link is returned as is, so the caller's
 #       own dangling-link handling (`-e` on the result, or naming the target) is unchanged.
-#   (b) In a LINKED worktree (git dir differs from git common dir): the main worktree's PROJECT_PLAN.md link target,
+#   (b) In a LINKED worktree (its .git is a file; read from .git and commondir, never by forking git): the main
+#       worktree's PROJECT_PLAN.md link target,
 #       when it is a relative path under docs/plans/ and the same path exists in THIS worktree. Directives are
 #       tracked, so the branch has its own copy, as the old tracked file did.
 #   (c) Otherwise no plan.
@@ -25,8 +26,17 @@
 # the same file compare equal. A missing directory leaves the path as given.
 _borg_phys_path() {
     local p="$1" d
-    if d=$(cd -P "${p%/*}" 2>/dev/null && pwd -P) && [ -n "$d" ]; then
-        printf '%s/%s' "$d" "${p##*/}"
+    case "$p" in
+        */*) ;;
+        *)
+            printf '%s' "$p"
+            return 0
+            ;;
+    esac
+    d="${p%/*}"
+    [ -n "$d" ] || d=/
+    if d=$(cd -P "$d" 2>/dev/null && pwd -P) && [ -n "$d" ]; then
+        printf '%s/%s' "${d%/}" "${p##*/}"
     else
         printf '%s' "$p"
     fi
@@ -41,17 +51,27 @@ _borg_plan_is_finished() {
 }
 
 # The main worktree's PROJECT_PLAN.md target when `$1` is a linked worktree, or nothing.
+# READ FROM THE FILES, NEVER BY FORKING GIT (the Python twin does the same, and `borg link --local` pins its fork
+# count): a linked worktree's `.git` is a FILE reading `gitdir: <git dir>`, that git dir holds a `commondir` file naming
+# the shared `.git`, and the main worktree is that `.git`'s parent. A main checkout's `.git` is a directory.
 _borg_plan_main_target() {
-    local root="$1" gdir common main
-    # A linked worktree's `.git` is a FILE; a main checkout's is a directory. No fork for the common case.
+    local root="$1" line gdir common main
     [ -f "$root/.git" ] || return 0
-    gdir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || return 0
-    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 0
+    IFS= read -r line < "$root/.git" || [ -n "$line" ] || return 0
+    case "$line" in gitdir:*) ;; *) return 0 ;; esac
+    gdir="${line#gitdir:}"
+    gdir="${gdir# }"
     case "$gdir" in /*) ;; *) gdir="$root/$gdir" ;; esac
-    case "$common" in /*) ;; *) common="$root/$common" ;; esac
-    [ "$(_borg_phys_path "$gdir/x")" = "$(_borg_phys_path "$common/x")" ] && return 0
-    main=$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
-    [ -n "$main" ] && [ -L "$main/PROJECT_PLAN.md" ] || return 0
+    [ -f "$gdir/commondir" ] || return 0
+    common=""
+    IFS= read -r common < "$gdir/commondir" || [ -n "$common" ] || return 0
+    [ -n "$common" ] || return 0
+    case "$common" in /*) ;; *) common="$gdir/$common" ;; esac
+    common=$(_borg_phys_path "$common/x")
+    common="${common%/x}"
+    [ "${common##*/}" = ".git" ] || return 0
+    main="${common%/*}"
+    [ -L "$main/PROJECT_PLAN.md" ] || return 0
     readlink "$main/PROJECT_PLAN.md" 2>/dev/null || true
 }
 

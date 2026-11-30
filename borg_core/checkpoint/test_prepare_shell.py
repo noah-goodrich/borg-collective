@@ -143,7 +143,7 @@ def test_a_dangling_root_link_does_not_hide_a_tracked_legacy_plan(tmp_path):
     facts = prepare_shell.gather(str(repo))
     assert facts.plan_tracked == legacy
     line = [x for x in prepare.render(facts).splitlines() if x.startswith("PLAN_TRACKED")][0]
-    assert "git rm --cached docs/plans/PROJECT_PLAN.md" in line
+    assert "git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md" in line
 
 
 def test_tracked_hint_is_the_one_source_of_the_hook_text(tmp_path):
@@ -156,8 +156,8 @@ def test_tracked_hint_is_the_one_source_of_the_hook_text(tmp_path):
     assert hint == prepare.plan_tracked_hint(str(repo / "PROJECT_PLAN.md"), "2026-11-29-my-slug")
     assert "git rm --cached PROJECT_PLAN.md" in hint and "borg start 2026-11-29-my-slug" in hint
     legacy = tracked_hint.hint_for(str(repo), "docs/plans/PROJECT_PLAN.md")
-    assert "git rm --cached docs/plans/PROJECT_PLAN.md" in legacy
-    assert "move it to docs/plans/directives/<date>-<slug>.md" in legacy
+    assert "git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md" in legacy
+    assert "git rm --cached" not in legacy
 
 
 def test_directive_stem_is_the_full_stem_of_a_linked_directive_else_empty(tmp_path):
@@ -459,3 +459,15 @@ def test_main_returns_zero_on_a_closed_pipe(monkeypatch, tmp_path):
 
     monkeypatch.setattr(prepare_cli.sys, "stdout", Closed)
     assert prepare_cli.main(["--cwd", str(tmp_path)]) == 0
+
+
+def test_the_docs_give_the_same_migration_as_the_hint():
+    """One procedure: `git mv` into the directives directory, commit, `borg start`. The docs say it or defer to the line."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "docs", "upgrading.md"), encoding="utf-8") as handle:
+        upgrading = handle.read()
+    with open(os.path.join(root, "skills", "borg-link-up", "references", "criteria.md"), encoding="utf-8") as handle:
+        criteria = handle.read()
+    assert "git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md`, commit, then `borg start" in upgrading
+    assert "git rm --cached PROJECT_PLAN.md, move" not in criteria
+    assert "PLAN_TRACKED:" in criteria and "do not paraphrase" in criteria

@@ -7,7 +7,8 @@ plan the way the old tracked file behaved: every worktree had it.
 Resolution order:
   (a) `<root>/PROJECT_PLAN.md` when it exists or is a link. A dangling link is returned as is, so a caller's own
       dangling-link handling (`is_file()` on the result, or naming the target) is unchanged.
-  (b) In a LINKED worktree (git dir differs from git common dir): the main worktree's `PROJECT_PLAN.md` link target,
+  (b) In a LINKED worktree (its `.git` is a file; read from `.git` and `commondir`, never by forking git): the
+      main worktree's `PROJECT_PLAN.md` link target,
       when it is a relative path under `docs/plans/` and the same path exists in THIS worktree. Directives are
       tracked, so the branch has its own copy, as the old tracked file did.
   (c) Otherwise no plan.
@@ -19,12 +20,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from borg_core import proc
-
 PLAN_NAME = "PROJECT_PLAN.md"
 _PLANS_DIR = "docs/plans"
 _FINISHED_DIR = "docs/plans/assimilated/"
-_GIT_TIMEOUT_SECONDS = 5.0
 
 
 def _is_finished(target: str) -> bool:
@@ -42,25 +40,32 @@ def physical_path(path: str | Path) -> str:
     return given
 
 
-def _git(root: Path, *args: str) -> str:
-    """Stdout of `git -C root <args>` stripped, or "" when git is absent, fails, or is too slow."""
-    answer = proc.run_capture(["git", "-C", str(root), *args], timeout=_GIT_TIMEOUT_SECONDS)
-    return answer[1].strip("\n") if answer is not None and answer[0] == 0 else ""
+def _first_line(path: Path) -> str:
+    """The first line of a small text file, or "" when it cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").split("\n", 1)[0].strip()
+    except OSError:
+        return ""
 
 
 def _main_link_target(root: Path) -> str:
-    """The main worktree's `PROJECT_PLAN.md` link target when `root` is a linked worktree, else ""."""
-    if not (root / ".git").is_file():
-        return (
-            ""  # a linked worktree's `.git` is a FILE; a main checkout's is a directory. No fork for the common case.
-        )
-    git_dir, common = _git(root, "rev-parse", "--git-dir"), _git(root, "rev-parse", "--git-common-dir")
-    if not git_dir or not common or physical_path(root / git_dir / "x") == physical_path(root / common / "x"):
+    """The main worktree's `PROJECT_PLAN.md` link target when `root` is a linked worktree, else "".
+
+    READ FROM THE FILES, NEVER BY FORKING GIT (`borg link --local` pins its fork count; see `link/shell.py`
+    `read_git_identity`): a linked worktree's `.git` is a FILE reading `gitdir: <git dir>`, that git dir holds a
+    `commondir` file naming the shared `.git`, and the main worktree is that `.git`'s parent. A main checkout's `.git`
+    is a directory, so the common case stops at one stat. The shell twin does the same, line for line."""
+    first = _first_line(root / ".git") if (root / ".git").is_file() else ""
+    if not first.startswith("gitdir:"):
         return ""
-    first = (_git(root, "worktree", "list", "--porcelain").splitlines() or [""])[0]
-    if not first.startswith("worktree "):
+    git_dir = root / first[len("gitdir:") :].strip()
+    shared = _first_line(git_dir / "commondir")
+    if not shared:
         return ""
-    link = Path(first[len("worktree ") :]) / PLAN_NAME
+    common = os.path.realpath(git_dir / shared)
+    if os.path.basename(common) != ".git":
+        return ""
+    link = Path(os.path.dirname(common)) / PLAN_NAME
     return os.readlink(link) if link.is_symlink() else ""
 
 

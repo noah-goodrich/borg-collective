@@ -915,7 +915,7 @@ _dirty_repo() {
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
-    [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
     [[ "$output" != *"leak"* ]] || false
     [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
 }
@@ -942,8 +942,7 @@ _dirty_repo() {
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"docs/plans/PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
-    [[ "$output" == *"git rm --cached docs/plans/PROJECT_PLAN.md"* ]] || false
-    [[ "$output" == *"move it to docs/plans/directives/<date>-<slug>.md, then borg start <date>-<slug>"* ]] || false
+    [[ "$output" == *"git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md, commit, then borg start <date>-<slug>"* ]] || false
 }
 
 @test "start hook names the full borg start stem of a tracked root link to a directive" {
@@ -956,8 +955,8 @@ _dirty_repo() {
     run bash "$BORG_START" <<< "$(_start_input)"
 
     [ "$status" -eq 0 ]
-    [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
-    [[ "$output" == *"then borg start 2026-11-29-my-slug)"* ]] || false
+    [[ "$output" == *"A directive already exists: git rm --cached PROJECT_PLAN.md, commit, then borg start 2026-11-29-my-slug)"* ]] || false
+    [[ "$output" != *"git mv"* ]] || false
 }
 
 @test "start hook names a dangling PROJECT_PLAN.md link and its target" {
@@ -1018,7 +1017,7 @@ _dirty_repo() {
     run bash "$BORG_START" <<< "$(_start_input)"
     [ "$status" -eq 0 ]
     ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
-    [[ "$ctx" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$ctx" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
     [[ "$ctx" == *"borg start <date>-<slug>"* ]] || false
 }
 

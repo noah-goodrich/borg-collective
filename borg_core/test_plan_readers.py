@@ -77,8 +77,32 @@ def test_checkpoint_prepare_plan_path_resolves_in_a_worktree(plan_repo: Path) ->
 def test_checkpoint_prepare_plan_path_flag_prints_only_the_resolved_path(plan_repo: Path) -> None:
     worktree = add_worktree(plan_repo, "with", "main")
     bare = add_worktree(plan_repo, "bare", "main~1")
-    assert prepare_cli.build(["--plan-path", "--cwd", str(worktree)]) == str(worktree / PLAN_DIRECTIVE) + "\n"
-    assert prepare_cli.build(["--plan-path", "--cwd", str(bare)]) == ""
+    found = prepare_cli.plan_path_run(["--plan-path", "--cwd", str(worktree)])
+    assert found == (str(worktree / PLAN_DIRECTIVE) + "\n", "", 0)
+    assert prepare_cli.plan_path_run(["--plan-path", "--cwd", str(bare)]) == ("", "", 0)
+
+
+def test_plan_path_flag_never_prints_the_skeleton_on_a_crash(monkeypatch, capfd) -> None:
+    def boom(cwd: str = "") -> str:
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(prepare_shell, "resolved_plan", boom)
+    assert prepare_cli.main(["--plan-path"]) == 1
+    seen = capfd.readouterr()
+    assert seen.out == ""
+    assert "disk on fire" in seen.err
+
+
+def test_plan_path_flag_never_prints_the_skeleton_on_a_bad_argument(capfd) -> None:
+    assert prepare_cli.main(["--plan-path", "--bogus"]) == 2
+    seen = capfd.readouterr()
+    assert seen.out == ""
+    assert "bad arguments" in seen.err
+
+
+def test_plan_path_flag_exits_zero_and_prints_nothing_when_there_is_no_plan(tmp_path: Path, capfd) -> None:
+    assert prepare_cli.main(["--plan-path", "--cwd", str(tmp_path)]) == 0
+    assert capfd.readouterr().out == ""
 
 
 def test_planstate_apply_writes_the_directive_copy_of_a_worktree_without_a_link(plan_repo: Path) -> None:

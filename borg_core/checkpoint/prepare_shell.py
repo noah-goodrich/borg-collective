@@ -107,7 +107,7 @@ def plan_tracked(root: str, plan: str, budget: Budget) -> bool:
     """True when git TRACKS `plan` (#538: `PROJECT_PLAN.md` is a link to the in-flight directive and is never tracked).
 
     A tracked plan is still READ as the plan (every other repository tracks its plan until it migrates, and link-up
-    reconciles it as before); the caller only warns and names the `git rm --cached` migration step.
+    reconciles it as before); the caller only warns and names the `git mv` migration step.
     `git ls-files --error-unmatch` exits 0 only for a tracked path; any other outcome (untracked, not a repository,
     no git, budget spent) reads as "not tracked", which keeps today's behaviour."""
     if not plan or not shutil.which("git"):

@@ -29,19 +29,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 VERSION_LINE = "borg checkpoint-prepare v1"
-PLAN_TRACKED_LEAD = "(tracked by git; still read as the plan. Migrate: git rm --cached {rel}, "
+PLAN_TRACKED_LEAD = "(tracked by git; still read as the plan. "
 LEGACY_PLAN = "docs/plans/PROJECT_PLAN.md"
 
 
 def plan_tracked_hint(tracked: str, stem: str) -> str:
-    """The migration hint for a tracked plan: the path actually found, and the `<date>-<slug>` stem `borg start` needs.
+    """The ONE migration procedure for a tracked plan (docs/upgrading.md and link-up's criteria point here).
 
-    Without a known stem (no directive yet) it says to move the file to the directives directory first."""
+    No directive yet: `git mv` the tracked file into `docs/plans/directives/` (keeps history, and the directive is
+    tracked), commit, then `borg start`. A directive already exists (`stem` known): untrack only the root copy."""
     rel = LEGACY_PLAN if tracked.replace("\\", "/").endswith("/" + LEGACY_PLAN) else "PROJECT_PLAN.md"
-    lead = PLAN_TRACKED_LEAD.format(rel=rel)
     if stem:
-        return f"{lead}then borg start {stem})"
-    return f"{lead}move it to docs/plans/directives/<date>-<slug>.md, then borg start <date>-<slug>)"
+        return f"{PLAN_TRACKED_LEAD}A directive already exists: git rm --cached {rel}, commit, then borg start {stem})"
+    mv = f"git mv {rel} docs/plans/directives/<date>-<slug>.md"
+    return f"{PLAN_TRACKED_LEAD}Migrate: {mv}, commit, then borg start <date>-<slug>)"
 
 
 MAX_OUTPUT_BYTES = 24576

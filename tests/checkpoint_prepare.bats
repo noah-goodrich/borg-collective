@@ -313,7 +313,7 @@ EOF
     _prepare --cwd "$REPO"
     [ "$status" -eq 0 ]
     [[ "$(_field PLAN)" == *"/PROJECT_PLAN.md" ]] || false
-    [[ "$output" == *"PLAN_TRACKED: "*"/PROJECT_PLAN.md"*"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" == *"PLAN_TRACKED: "*"/PROJECT_PLAN.md"*"git mv PROJECT_PLAN.md docs/plans/directives/"* ]] || false
 }
 
 @test "a tracked PROJECT_PLAN.md link with a missing target is PLAN none and PLAN_TRACKED (#538)" {

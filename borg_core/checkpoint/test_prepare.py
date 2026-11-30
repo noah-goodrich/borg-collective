@@ -94,7 +94,8 @@ def test_plan_tracked_line_appears_only_for_a_tracked_plan():
     assert "PLAN: /work/repo/PROJECT_PLAN.md" in lines
     tracked = [line for line in lines if line.startswith("PLAN_TRACKED: /work/repo/PROJECT_PLAN.md")]
     assert len(tracked) == 1
-    assert "git rm --cached PROJECT_PLAN.md" in tracked[0]
+    assert "git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md" in tracked[0]
+    assert "git rm --cached" not in tracked[0]
     assert "leak" not in tracked[0]
 
 
@@ -105,9 +106,9 @@ def _tracked_line(path: str, stem: str = "") -> str:
 
 def test_plan_tracked_hint_names_the_root_path_and_the_stem_when_known():
     line = _tracked_line("/work/repo/PROJECT_PLAN.md", "2026-11-29-my-slug")
-    assert "git rm --cached PROJECT_PLAN.md" in line
+    assert "A directive already exists: git rm --cached PROJECT_PLAN.md, commit" in line
     assert "borg start 2026-11-29-my-slug" in line
-    assert "move it to" not in line
+    assert "git mv" not in line
 
 
 def test_plan_tracked_hint_names_the_legacy_path():
@@ -122,8 +123,8 @@ def test_plan_tracked_hint_says_to_move_the_file_when_no_stem_is_known():
         ("/work/repo/docs/plans/PROJECT_PLAN.md", "docs/plans/PROJECT_PLAN.md"),
     ):
         line = _tracked_line(path)
-        assert f"git rm --cached {rel}" in line
-        assert "move it to docs/plans/directives/<date>-<slug>.md" in line
+        assert f"git mv {rel} docs/plans/directives/<date>-<slug>.md, commit, then borg start <date>-<slug>" in line
+        assert "git rm --cached" not in line
         assert "borg start <date>-<slug>" in line
 
 
