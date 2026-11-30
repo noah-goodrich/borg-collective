@@ -57,6 +57,24 @@ _same_plan() {
     [[ "$body" == "$want" ]]
 }
 
+# Print the declared `- Plan-slug:` of the plan text (or file) $1 when it is a safe filename stem, else nothing. The
+# slug is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and the manifest use, and a
+# trailing .md is stripped once, as `borg start` does, so a declared `foo.md` names the file foo.md, not foo.md.md.
+# A slug becomes a filename: anything that could leave docs/plans/directives/ is refused.
+_declared_slug() {
+    local src="$1" text="${2:-}" tmp slug=""
+    declare -F _borg_plan_declared_slug >/dev/null || return 0
+    if [[ -n "$text" ]]; then
+        tmp=$(mktemp 2>/dev/null) || return 0
+        printf '%s\n' "$text" > "$tmp" 2>/dev/null || true
+        src="$tmp"
+    fi
+    slug=$(_borg_plan_declared_slug "$src" 2>/dev/null) || slug=""
+    [[ -n "$text" ]] && rm -f "$src"
+    slug="${slug%.md}"
+    if [[ -n "$slug" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then printf '%s' "$slug"; fi
+}
+
 # Promote PLAN_TEXT (argument 2) for the repository at argument 1: write the directive docs/plans/directives/<slug>.md,
 # then `borg start <slug>` links PROJECT_PLAN.md to it and excludes the link through the shared info/exclude (#538).
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
@@ -64,46 +82,30 @@ _same_plan() {
 # written (or already there) and PROJECT_PLAN.md is linked; 1 when no directive was written (a debug line says why);
 # 2 when the directive is on disk but not linked (borg missing from PATH, or `borg start` failed).
 _promote_plan() {
-    local root="$1" text="$2" slug rel tmp declared=0
+    local root="$1" text="$2" slug rel declared=0
     PLAN_NOTE=""
-    # The declared `- Plan-slug:` is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and
-    # the manifest use, so it names the directive file exactly. Only a plan that declares none gets the dated fallback.
-    tmp=$(mktemp 2>/dev/null) || tmp=""
-    if [[ -n "$tmp" ]] && declare -F _borg_plan_declared_slug >/dev/null; then
-        printf '%s\n' "$text" > "$tmp" 2>/dev/null || true
-        slug=$(_borg_plan_declared_slug "$tmp" 2>/dev/null) || slug=""
-    fi
-    [[ -n "$tmp" ]] && rm -f "$tmp"
-    # `borg start` strips one trailing .md, so a declared `foo.md` names the file foo.md, not foo.md.md.
-    slug="${slug:-}"
-    slug="${slug%.md}"
-    # A slug becomes a filename: refuse anything that could leave docs/plans/directives/.
-    if [[ -n "$slug" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    # Only a plan that declares no slug gets the dated fallback.
+    slug=$(_declared_slug "" "$text")
+    if [[ -n "$slug" ]]; then
         declared=1
     else
         slug="$(date -u +%Y-%m-%d)-session-plan"
     fi
     rel="docs/plans/directives/${slug}.md"
-    local reuse=""
-    if [[ "$declared" -eq 0 ]]; then
-        # Idempotence: an earlier promotion of this exact plan (its link step failed, so gate 4 stayed open) is reused,
-        # not duplicated. The plan text is what follows this hook's own two-line header.
-        local f body want
-        want="$text"
-        for f in "${root}/docs/plans/directives/${slug}"*.md; do
-            [[ -f "$f" ]] || continue
-            body=$(tail -n +3 "$f" 2>/dev/null) || continue
-            if [[ "$body" == "$want" ]]; then
-                reuse="$f"
-                break
-            fi
-        done
-    fi
+    # Idempotence: a directive that already holds this exact plan (an earlier promotion whose link step failed, so
+    # gate 4 stayed open) is reused, never duplicated: the slug's own file first, then its -HHMMSS variants. So at most
+    # one variant exists per approved plan, however many edits follow a failed link.
+    local reuse="" f
+    for f in "${root}/${rel}" "${root}/docs/plans/directives/${slug}"*.md; do
+        [[ -f "$f" ]] || continue
+        if _same_plan "$f" "$text"; then
+            reuse="$f"
+            break
+        fi
+    done
     if [[ -n "$reuse" ]]; then
         rel="docs/plans/directives/${reuse##*/}"
-        _debug "directive ${rel} holds this plan already; linking it"
-    elif [[ -e "${root}/${rel}" && "$declared" -eq 1 ]] && _same_plan "${root}/${rel}" "$text"; then
-        PLAN_NOTE="${rel} already holds the approved plan; PROJECT_PLAN.md links to it"
+        [[ "$declared" -eq 1 ]] && PLAN_NOTE="${rel} already holds the approved plan; PROJECT_PLAN.md links to it"
         _debug "directive ${rel} holds this plan already; linking it"
     else
         # The approved text is never dropped and an existing file is never overwritten: a declared slug that names a
@@ -173,16 +175,21 @@ _abs_path() {
     printf '%s' "${dir}${tail}"
 }
 
-# True (0) when $1 sits under ~/.claude/ or the config dir. Each prefix is spelled as given AND resolved physically, so
-# a symlinked HOME skips whichever spelling the path arrives in.
+# The ~/.claude and config-dir prefixes, each spelled as given AND resolved physically, so a symlinked HOME skips
+# whichever spelling a path arrives in. Computed once per Edit/Write hook run (two subshells, at Gate 2), not once per
+# candidate path.
+_xdg_dir="" _home_phys="" _xdg_phys=""
+_init_global_prefixes() {
+    _xdg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+    _home_phys=$(cd "$HOME" 2>/dev/null && pwd -P) || _home_phys="$HOME"
+    _xdg_phys=$(cd "$_xdg_dir" 2>/dev/null && pwd -P) || _xdg_phys="$_xdg_dir"
+}
+
+# True (0) when $1 sits under ~/.claude/ or the config dir.
 _is_global_config_path() {
-    local p="$1" home_phys xdg xdg_phys
-    xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
-    home_phys=$(cd "$HOME" 2>/dev/null && pwd -P) || home_phys="$HOME"
-    xdg_phys=$(cd "$xdg" 2>/dev/null && pwd -P) || xdg_phys="$xdg"
-    case "$p" in
-        "${HOME}/.claude/"*|"${home_phys}/.claude/"*) return 0 ;;
-        "${xdg}/"*|"${xdg_phys}/"*) return 0 ;;
+    case "$1" in
+        "${HOME}/.claude/"*|"${_home_phys}/.claude/"*) return 0 ;;
+        "${_xdg_dir}/"*|"${_xdg_phys}/"*) return 0 ;;
     esac
     return 1
 }
@@ -328,6 +335,7 @@ _target_path=$(_abs_path "$CWD" "$_target_path")
 # Skip edits targeting .claude/ dirs or global config (outside repository). Tested BEFORE the physical resolution
 # decides anything: ~/.claude/skills/foo/SKILL.md is a symlink into a repository, so its physical path is a repository
 # path. The raw path, the cwd-absolute path and the physical path are each tested.
+_init_global_prefixes
 for _candidate in "$_raw_target_path" "$_lexical_target_path" "$_target_path"; do
     _is_global_config_path "$_candidate" && exit 0
 done
@@ -335,8 +343,13 @@ done
 # A call that itself writes a directive (/borg-plan's output step) is the creator: promoting here would make this hook
 # create the very file the call is about to Write, so the call would fail and the plan would link the wrong file.
 # Only a directive that does not exist yet is a creation: an edit to an existing one is ordinary work.
+# An existing directive is ordinary work, unless it is the approved plan's own file (checked once the plan is known).
+_target_is_directive=0
 case "$_target_path" in
-    */docs/plans/directives/*.md) [[ -e "$_target_path" ]] || exit 0 ;;
+    */docs/plans/directives/*.md)
+        [[ -e "$_target_path" ]] || exit 0
+        _target_is_directive=1
+        ;;
 esac
 
 # ── Gate 3: cwd must be a git repo ───────────────────────────────────────────
@@ -429,6 +442,22 @@ if command -v python3 >/dev/null 2>&1; then
 fi
 
 [[ -z "$PLAN_TEXT" ]] && exit 0
+
+# /borg-plan Writes the approved plan's directive (skipped above: the file was new) and then Edits it. That Edit targets
+# the plan's own file, which `borg start` links, so promoting here would write a second copy that fights the skill's
+# link. The file is the plan's own when it holds the approved text, or declares the approved plan's slug (as its
+# `- Plan-slug:` or as its file name). An Edit to any other directive is ordinary work and still promotes.
+if [[ "$_target_is_directive" -eq 1 ]]; then
+    _want_slug=$(_declared_slug "" "$PLAN_TEXT")
+    _file_stem="${_target_path##*/}"
+    _file_stem="${_file_stem%.md}"
+    if _same_plan "$_target_path" "$PLAN_TEXT" \
+        || { [[ -n "$_want_slug" ]] \
+            && { [[ "$_file_stem" == "$_want_slug" ]] || [[ "$(_declared_slug "$_target_path")" == "$_want_slug" ]]; }; }; then
+        _debug "edit targets the approved plan's own directive ${_target_path}; not promoting a copy"
+        exit 0
+    fi
+fi
 
 # ── Promote the plan: directive under docs/plans/directives/, PROJECT_PLAN.md linked to it ────────
 

@@ -904,3 +904,61 @@ _cortex_accepted() {
     [[ "$output" != *"ln -s"* ]] || false
     grep -q 'borg start' "$HOOK"
 }
+
+@test "plan_promote: a session that Writes then Edits the approved plan's own directive gets no copy" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    local target="${FAKE_REPO}/docs/plans/directives/widgets.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    [ "$status" -eq 0 ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives" ]
+
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT, then edited by the skill\n' > "$target"
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ -z "$HOOK_OUT" ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a directive that holds the approved text is the plan's own even with no declared slug" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plain Plan\n\nNo slug here."
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    local target="${FAKE_REPO}/docs/plans/directives/mine.md"
+    printf '%s\n' "# Plain Plan\n\nNo slug here." > "$target"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: an Edit to ANOTHER directive that declares a different slug still promotes the plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Other\n\n- Plan-slug: gadgets\n' > "${FAKE_REPO}/docs/plans/directives/gadgets.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/gadgets.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/widgets.md" ]
+}
+
+@test "plan_promote: three Edits after a failed link on a taken declared slug leave ONE variant" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'older plan\n' > "${FAKE_REPO}/docs/plans/directives/widgets.md"
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+
+    local f
+    for f in a b c; do
+        _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/${f}.py")"
+        [ "$status" -eq 0 ]
+    done
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/widgets.md")" = "older plan" ]
+}
