@@ -71,17 +71,17 @@ What prevented completion? List specific issues, missing information, or depende
 
 After the blockers, write the line `Waits on you:` ON ITS OWN LINE, then one item per thing only the user can do. Write `Waits on you: none` when there is nothing. The spelling is exact because `borg next`, `borg link` and the arrival brief read this list as the user's rows.
 
-**A decision is a decision card, never a one-liner**: a title bullet plus indented `Context:`, `Why open:`, `Options:` (each with `Pro:`, `Con:`, `Runs:`) and `Recommend:` sub-bullets, so a reader who saw nothing can decide. Read `references/decision-card.md` (relative to this skill's base directory) for the full shape before writing one. A chore stays a one-line bullet:
+**A decision is a decision card, never a one-liner**: a title bullet plus `Context:`, `Why open:`, `Options:` (each with `Pro:`, `Con:`, `Runs:`) and `Recommend:` sub-bullets. Read `references/decision-card.md` before writing one. A chore stays one line:
 
 ```markdown
 Waits on you:
-- Close or restate owner/repo#97? https://github.com/owner/repo/issues/97
-  - Context: #97 asks for a retry wrapper, but #101 shipped one.
-  - Why open: it blocks the release board until closed or rewritten.
+- Close o/r#97? https://github.com/o/r/issues/97
+  - Context: #101 shipped what #97 asks.
+  - Why open: it blocks a release.
   - Options:
-    - Close it. Pro: clean. Con: loses ask. Runs: gh issue close 97.
-    - Restate it. Pro: keeps ask. Con: open. Runs: gh issue edit 97.
-  - Recommend: close it, file the ask on its own.
+    - Close. Pro: clean. Con: lost. Runs: gh issue close 97.
+    - Restate. Pro: kept. Con: open.
+  - Recommend: close it.
 - Rotate the demo token in the vault.
 ```
 
