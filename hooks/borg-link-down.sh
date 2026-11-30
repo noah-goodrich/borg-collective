@@ -58,7 +58,16 @@ _borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
 # shellcheck source=../lib/plan-resolve.sh
 if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
 # <<< plan-resolve.sh
-declare -F _borg_plan_resolve >/dev/null || exit 0
+# A missing resolver (a stale install; the plugin build always inlines it) skips only the plan checks: the rest of the
+# hook (routing card, registry write, memory gate) must still run, so the plan helpers become no-ops and the plan
+# nudge is not fired on the strength of a resolver that is not there.
+_plan_lib_missing=""
+if ! declare -F _borg_plan_resolve >/dev/null; then
+    _plan_lib_missing=1
+    _borg_plan_resolve() { return 1; }
+    _borg_plan_inflight() { return 0; }
+    _borg_phys_path() { printf '%s' "$1"; }
+fi
 
 MODE=$(_borg_session_mode "$CWD")
 
@@ -283,7 +292,7 @@ if [[ -n "$CWD" && -L "$CWD/PROJECT_PLAN.md" && ! -e "$CWD/PROJECT_PLAN.md" ]]; 
     _pm+="so there is no plan. Remove it (rm PROJECT_PLAN.md) and run borg start <date>-<slug> "
     _pm+="for the directive you are working on, or /borg-plan for a new one."
     CONTEXT_PARTS+=("$_pm")
-elif [[ -n "$CWD" ]] && { _plan_file=$(_borg_plan_resolve "$CWD") || _plan_file=""; [[ ! -f "$_plan_file" ]]; }; then
+elif [[ -n "$CWD" && -z "$_plan_lib_missing" ]] && { _plan_file=$(_borg_plan_resolve "$CWD") || _plan_file=""; [[ ! -f "$_plan_file" ]]; }; then
     CONTEXT_PARTS+=("WORKFLOW REQUIREMENT — NO PROJECT_PLAN.md FOUND
 
 Before writing any code this session:
@@ -306,12 +315,13 @@ fi
 # (the same words as the PLAN_TRACKED: line of borg checkpoint-prepare); the fallback below only keeps the warning.
 _tracked_plan=""
 if [[ -n "$CWD" ]]; then
-    for _cand in PROJECT_PLAN.md docs/plans/PROJECT_PLAN.md; do
-        if git -C "$CWD" ls-files --error-unmatch "$_cand" >/dev/null 2>&1; then
-            _tracked_plan="$_cand"
-            break
-        fi
-    done
+    # One git call from the worktree root, not per candidate relative to the CWD: a session started in a subdirectory
+    # must still see the root PROJECT_PLAN.md.
+    _plan_root=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)
+    if [[ -n "$_plan_root" ]]; then
+        _tracked_plan=$(git -C "$_plan_root" ls-files -- PROJECT_PLAN.md docs/plans/PROJECT_PLAN.md 2>/dev/null \
+            | head -1 || true)
+    fi
 fi
 if [[ -n "$_tracked_plan" ]]; then
     _core_root=""
@@ -323,7 +333,7 @@ if [[ -n "$_tracked_plan" ]]; then
     _hint=""
     if [[ -n "$_core_root" ]] && command -v python3 >/dev/null 2>&1; then
         _hint=$(PYTHONSAFEPATH=1 PYTHONPATH="$_core_root${PYTHONPATH:+:$PYTHONPATH}" \
-            python3 -m borg_core.checkpoint.tracked_hint "$CWD" "$_tracked_plan" 2>/dev/null) || _hint=""
+            python3 -m borg_core.checkpoint.tracked_hint "$_plan_root" "$_tracked_plan" 2>/dev/null) || _hint=""
     fi
     if [[ -z "$_hint" ]]; then
         _hint="(tracked by git; still read as the plan. Migrate: git mv ${_tracked_plan} "

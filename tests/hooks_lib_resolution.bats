@@ -227,3 +227,23 @@ _build_plugin() {
     [[ "$output" == *"no '# <<< borg-hooks.sh'"* ]]
     [ ! -e "${BATS_TEST_TMPDIR}/plugin2/hooks/notify.sh" ]
 }
+
+# ── a missing plan resolver skips only the plan checks ───────────────────────────────────────────
+
+@test "borg-link-up: without the plan resolver the registry write still happens" {
+    cp "$REPO_ROOT/lib/borg-hooks.sh" "$REPO_ROOT/lib/reaper.sh" "$TREE/lib/"
+    _no_installed_lib
+    run "$BASH_BIN" "$TREE/hooks/borg-link-up.sh" <<< "$(_notify_input)"
+    [ "$status" -eq 0 ]
+    [ "$(_state_status)" = "idle" ]
+}
+
+@test "borg-link-down: without the plan resolver the routing card and registry write still happen, no false nudge" {
+    cp "$REPO_ROOT/lib/borg-hooks.sh" "$REPO_ROOT/lib/reaper.sh" "$TREE/lib/"
+    _no_installed_lib
+    run "$BASH_BIN" "$TREE/hooks/borg-link-down.sh" <<< "$(_notify_input)"
+    [ "$status" -eq 0 ]
+    [ "$(_state_status)" = "active" ]
+    printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext | contains("QUEEN")' >/dev/null
+    ! printf '%s' "$output" | grep -q "NO PROJECT_PLAN.md FOUND"
+}

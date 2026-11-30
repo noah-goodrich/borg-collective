@@ -920,6 +920,19 @@ _dirty_repo() {
     [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
 }
 
+@test "start hook finds a tracked PROJECT_PLAN.md from a session started in a subdirectory" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    mkdir -p "$TEST_CWD/src/deep"
+
+    run bash "$BORG_START" <<< "$(_start_input "$TEST_CWD/src/deep")"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
+}
+
 @test "start hook warns about a tracked PROJECT_PLAN.md link whose target is missing" {
     git -C "$TEST_CWD" init -q
     ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"

@@ -51,7 +51,16 @@ _borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
 # shellcheck source=../lib/plan-resolve.sh
 if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
 # <<< plan-resolve.sh
-declare -F _borg_plan_inflight >/dev/null || exit 0
+# A missing resolver (a stale install; the plugin build always inlines it) skips only the plan checks: the rest of the
+# hook (routing card, registry write, memory gate) must still run, so the plan helpers become no-ops and the plan
+# nudge is not fired on the strength of a resolver that is not there.
+_plan_lib_missing=""
+if ! declare -F _borg_plan_inflight >/dev/null; then
+    _plan_lib_missing=1
+    _borg_plan_resolve() { return 1; }
+    _borg_plan_inflight() { return 0; }
+    _borg_phys_path() { printf '%s' "$1"; }
+fi
 
 # Orchestrator-mode sessions touch no per-repository state: no registry writes,
 # uncommitted-changes scans, or checkpoint nudges. Checkpoints written via
