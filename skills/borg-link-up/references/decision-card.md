@@ -4,12 +4,15 @@ The reader of a checkpoint has read nothing from the session, so a bare "#97, cl
 
 ```markdown
 Waits on you:
-- Close or restate noah-goodrich/borg-collective#97? https://github.com/noah-goodrich/borg-collective/issues/97
-  - Context: #97 asks for a retry wrapper around gh calls, but #101 shipped one with a different name.
-  - Why open: the issue blocks the 0.9.13 release board until it is closed or rewritten.
+- Close or restate #97? github.com/o/r/issues/97
+  - Context: #97 asks for a retry wrapper around gh calls;
+    #101 shipped one under another name.
+  - Why open: it blocks the 0.9.13 release board.
   - Options:
-    - Close it (recommended). Pro: the board is clean. Con: loses the logging ask. Runs: gh issue close 97.
-    - Restate it. Pro: keeps the logging ask. Con: the issue stays open another cycle. Runs: gh issue edit 97.
-  - Recommend: close it, and file the logging ask as its own issue.
+    - Close it (recommended). Pro: clean board. Con: loses
+      the logging ask. Runs: gh issue close 97.
+    - Restate it. Pro: keeps the logging ask. Con: stays
+      open another cycle. Runs: gh issue edit 97.
+  - Recommend: close it; file the logging ask on its own.
 - Rotate the demo token in the vault.
 ```

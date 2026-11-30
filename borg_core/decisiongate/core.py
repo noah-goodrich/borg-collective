@@ -32,9 +32,11 @@ ASK_TOOL_NAMES = frozenset({"AskUserQuestion", "ask_user_question"})
 
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _QUOTE = re.compile(r"^\s*>")
-_MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__|\*|_)?\s*"
+_MARKUP = r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)?\s*"
+_EMPHASIS = re.compile(r"\*\*|__|(?<!\w)[*_]+|[*_]+(?!\w)")
+_COUNT = r"(?:\s*\(\d+\))?"
 _PHRASE = (
-    r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:input|answer))"
+    r"(?:(?P<chore>needs?\s+(?:noah|you|your\s+(?:input|answer|review|sign-?off))"
     r"|waits?\s+on\s+(?:you|noah)|waiting\s+on\s+(?:you|noah)|blocked\s+on\s+(?:you|noah)"
     r"|awaiting\s+(?:your|noah(?:'s)?)\s+(?!(?:decision|call|approval)\b)\w+)"
     r"|(?:needs?\s+your|awaiting\s+(?:your|noah(?:'s)?))\s+(?:decision|call|approval)"
@@ -44,9 +46,12 @@ _PHRASE = (
     r"|questions?\s+for\s+you)"
 )
 _AFTER = r"(?P<after>[:—–].*|\s[-—–]\s.*|\.|\?)?"
-_LABEL = re.compile(_MARKUP + _PHRASE + r"(?:\*\*|__|\*|_)?\s*" + _AFTER + r"\s*$", re.IGNORECASE)
-_INLINE_LABEL = re.compile(r"[.!?]\s+(?:\*\*|__)?" + _PHRASE + r"(?:\*\*|__)?\s*(?P<after>:.*)$", re.IGNORECASE)
-_NOTHING = r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input))"
+_LABEL = re.compile(_MARKUP + _PHRASE + _COUNT + r"\s*" + _AFTER + r"\s*$", re.IGNORECASE)
+_INLINE_LABEL = re.compile(r"[.!?]\s+" + _PHRASE + _COUNT + r"\s*(?P<after>:.*)$", re.IGNORECASE)
+_NOTHING = (
+    r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input)"
+    r"|no(?=[\s.!]*$)|not\s+(?:needed|required))"
+)
 _NONE = re.compile(r"^(?:\*\*|__)?\s*" + _NOTHING + r"\b(?!\s+of\b)(?P<rest>.*)$", re.IGNORECASE)
 _CONTRAST = re.compile(r"\b(?:but|except|however)\b(?P<carries>.*)$", re.IGNORECASE)
 _CUE = re.compile(
@@ -62,6 +67,12 @@ _NOT_PAST = frozenset({"embed", "shred", "hundred", "sacred", "naked", "wicked",
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 _MARKER_PREFIX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _QUESTION_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+.*\?\s*(?:\*\*|__)?\s*$")
+# A list of questions the person asked ("What you asked:", "Your questions:") is a recap, not a request.
+_RECAP_HEAD = re.compile(
+    r"\b(?:you\s+(?:asked|raised|wondered)|your\s+questions?|asked\s+by\s+you|questions?\s+(?:from|by)\s+you)\b",
+    re.IGNORECASE,
+)
+_REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)")
 
 
 def _prose_lines(text: str) -> list[str]:
@@ -144,8 +155,15 @@ def _opens_past_tense(content: str) -> bool:
     return len(word) > 4 and word.endswith("ed") and not word.endswith("eed") and word not in _NOT_PAST
 
 
+def _plain(line: str) -> str:
+    """`line` without markdown emphasis (`**Needs Noah:**`, `__x__`, `*x*`), so a label inside bold or italics reads
+    like a bare one. Heading marks and list markers stay: `_MARKUP` skips them."""
+    return _EMPHASIS.sub("", line.rstrip())
+
+
 def _starts_label(line: str) -> bool:
-    return bool(_LABEL.match(line.rstrip()) or _INLINE_LABEL.search(line.rstrip()))
+    line = _plain(line)
+    return bool(_LABEL.match(line) or _INLINE_LABEL.search(line))
 
 
 def _block_after(lines: list[str], index: int) -> list[str]:
@@ -180,7 +198,7 @@ def _is_label(lines: list[str], index: int) -> bool:
     A, roll back or keep?" blocks), or, for a chore label (`Needs
     you`, `Waits on you`, ...), when that content carries a choice cue: a `?`, an ` or `, or a decision verb. "Waits
     on you: rotate the demo token." is a chore, a one-line bullet that is never asked."""
-    line = lines[index].rstrip()
+    line = _plain(lines[index])
     found = _LABEL.match(line) or _INLINE_LABEL.search(line)
     if not found:
         return False
@@ -201,19 +219,46 @@ def _is_label(lines: list[str], index: int) -> bool:
     return bool(kept) and not found.group("chore") and bool(_MARKER_PREFIX.match(block[0]))
 
 
+def _question_items(lines: list[str]) -> int:
+    """How many list items end in `?`, not counting a list under a recap head ("What you asked:", "Your questions:"):
+    the head is the last line before the list that is not a list item."""
+    head = ""
+    count = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        if _MARKER_PREFIX.match(line) or line[0].isspace():
+            count += bool(_QUESTION_ITEM.match(line)) and not _RECAP_HEAD.search(head)
+        else:
+            head = line
+    return count
+
+
 def asks_for_decision(text: str) -> bool:
     """True when `text` holds a decision request addressed to the person (a label line, or a question list)."""
     lines = _prose_lines(text)
     for index in range(len(lines)):
         if _is_label(lines, index):
             return True
-    return sum(1 for line in lines if _QUESTION_ITEM.match(line)) >= 2
+    return _question_items(lines) >= 2
+
+
+def unasked_refs(final: str, asked: str) -> list[str]:
+    """The issue or PR numbers `final` names that `asked` (the question texts of the turn's AskUserQuestion calls) does
+    not, sorted, as `#N` whether written `#N`, `owner/repo#N` or by GitHub URL. A final message that still asks for a
+    decision after an ask is covered only when every ref it lists was asked: the hook and the eval grader both use
+    this."""
+
+    def refs(text: str) -> set[str]:
+        return {"#" + (hash_n or url_n) for hash_n, url_n in _REF.findall(text)}
+
+    return sorted(refs(final) - refs(asked))
 
 
 def reason() -> str:
     """The block reason: what the model must do instead of leaving the request as text."""
     return (
-        "Your final message puts a decision to Noah as plain text, and this turn made no AskUserQuestion call. "
+        "Your final message puts a decision to Noah as plain text that no AskUserQuestion call this turn asked. "
         "Do not leave it as a list. Re-ask EACH open decision through AskUserQuestion (rounds of at most 4), and make "
         "every one stand on its own, written as if Noah has read nothing this session: "
         "(1) what the thing is, in plain words, not a bare PR or issue number; "

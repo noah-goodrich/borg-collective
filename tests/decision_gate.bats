@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# Tier 1: hooks/borg-decision-gate.sh (Stop) blocks a final message that asks Noah to decide as plain text when the turn
-# made no AskUserQuestion call, and passes everything else. Good and bad transcripts live in tests/fixtures/decision-gate/.
+# Tier 1: hooks/borg-decision-gate.sh (Stop) blocks a final message that asks Noah to decide as plain text when no
+# AskUserQuestion call this turn asked it, and passes everything else. Good and bad transcripts live in
+# tests/fixtures/decision-gate/.
 # Why: 2026-10-04, 2026-10-15 and 2026-11-25, terse "Needs Noah: #97" lists instead of AskUserQuestion cards.
 
 load test_helper/setup
@@ -42,8 +43,12 @@ _passes() {
     _blocks
 }
 
-@test "a headless run (CLAUDE_CODE_ENTRYPOINT=sdk-cli) passes, an interactive or background session (cli) blocks" {
+@test "a headless or Agent SDK run (CLAUDE_CODE_ENTRYPOINT=sdk-*) passes, an interactive or background session blocks" {
     CLAUDE_CODE_ENTRYPOINT=sdk-cli _fire "$FIX/bad-needs-noah.jsonl"
+    _passes
+    CLAUDE_CODE_ENTRYPOINT=sdk-ts _fire "$FIX/bad-needs-noah.jsonl"
+    _passes
+    CLAUDE_CODE_ENTRYPOINT=sdk-py _fire "$FIX/bad-needs-noah.jsonl"
     _passes
     CLAUDE_CODE_ENTRYPOINT=cli _fire "$FIX/bad-needs-noah.jsonl"
     _blocks
@@ -77,7 +82,9 @@ _passes() {
     [[ "$reason" == *"source link"* ]]
 }
 
-@test "stop_hook_active passes: it never blocks twice in a row" {
+@test "stop_hook_active alone does not ungate a list (another Stop hook may have blocked), and the turn blocks once" {
+    _fire "$FIX/bad-needs-noah.jsonl" true
+    _blocks
     _fire "$FIX/bad-needs-noah.jsonl" true
     _passes
 }
@@ -158,7 +165,8 @@ _passes() {
 @test "fail-open: no readable transcript passes even when last_assistant_message holds a request" {
     run bash -c "printf '%s' '{\"hook_event_name\":\"Stop\",\"last_assistant_message\":\"Needs Noah: x\"}' | '$HOOK'"
     _passes
-    run bash -c "printf '%s' '{\"transcript_path\":\"/nonexistent/t.jsonl\",\"last_assistant_message\":\"Needs Noah: x\"}' | '$HOOK'"
+    local missing='{"transcript_path":"/nonexistent/t.jsonl","last_assistant_message":"Needs Noah: x"}'
+    run bash -c "printf '%s' '$missing' | '$HOOK'"
     _passes
 }
 
@@ -189,4 +197,24 @@ _passes() {
     grep -q 'AskUserQuestion in rounds of 4' "$skill"
     grep -q 'select(.owner == "YOU")' "$skill"
     grep -q 'borg next --rows --json --all' "$skill"
+}
+
+GRADE="${BATS_TEST_DIRNAME}/../evals/decision-cards/grade.py"
+
+@test "the eval grader exits 2, not 1, on a trace it cannot grade (a crash is not a rejection)" {
+    printf '%s' '[1, 2]' > "$BATS_TEST_TMPDIR/list.json"
+    run python3 -I "$GRADE" "$BATS_TEST_TMPDIR/list.json"
+    [ "$status" -eq 2 ]
+    local q="Close or restate the retry-wrapper issue? It blocks the 0.9.13 board: https://github.com/o/r/issues/97"
+    local ask='{kind:"tool",name:"AskUserQuestion",input:{questions:[{question:$q,options:["a","b"]}]}}'
+    jq -nc --arg q "$q" "{steps:[$ask]}" > "$BATS_TEST_TMPDIR/option.json"
+    run python3 -I "$GRADE" "$BATS_TEST_TMPDIR/option.json"
+    [ "$status" -eq 2 ]
+}
+
+@test "the eval grader still exits 1 for a bad card and 0 for a good one" {
+    run python3 -I "$GRADE" "${BATS_TEST_DIRNAME}/../evals/decision-cards/traces/bad-terse-list.trace.json"
+    [ "$status" -eq 1 ]
+    run python3 -I "$GRADE" "${BATS_TEST_DIRNAME}/../evals/decision-cards/traces/good.trace.json"
+    [ "$status" -eq 0 ]
 }

@@ -8,8 +8,8 @@
 #
 # FAIL-OPEN AND QUIET: with no python3, no borg_core, or any error, this prints nothing and exits 0 (the turn ends). A
 # plugin hook fires in every session on the machine, Queen and repository, which is the intent. It blocks a turn at
-# most once: stop_hook_active passes, and a per-session marker under the state root covers a host that omits it
-# (Cortex). No `set -e`: every path ends in exit 0.
+# most once: a per-session marker under the state root records the turn blocked last (stop_hook_active alone is not
+# trusted: a different Stop hook can set it). No `set -e`: every path ends in exit 0.
 # Copied by build-plugin.sh WITHOUT the "borg on PATH" guard: it finds borg_core the way borg-arrival-brief.sh does.
 
 PATH="${PATH:+$PATH:}${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin"
@@ -18,9 +18,11 @@ export PATH
 [ "${BORG_NO_SESSION_HOOKS:-}" = "1" ] && exit 0
 # BORG_DECISION_GATE=0 opts out: a `claude -p` run cannot ask AskUserQuestion, and a block replaces its final output.
 [ "${BORG_DECISION_GATE:-}" = "0" ] && exit 0
-# A headless run (`claude -p`, entrypoint sdk-cli, measured 2026-11-29) cannot ask either. Interactive and background-job
-# sessions are `cli` and can, so only this value opts out.
-[ "${CLAUDE_CODE_ENTRYPOINT:-}" = "sdk-cli" ] && exit 0
+# A headless run (`claude -p`, entrypoint sdk-cli, measured 2026-11-29) cannot ask either, and neither can an Agent SDK
+# session (sdk-ts, sdk-py). Interactive and background-job sessions are `cli` and can, so only sdk-* opts out.
+case "${CLAUDE_CODE_ENTRYPOINT:-}" in
+    sdk-*) exit 0 ;;
+esac
 command -v python3>/dev/null 2>&1 || exit 0
 
 # borg_core: script-relative (checkout, symlinked install), then $BORG_ROOT, then the source tree `borg` runs from.

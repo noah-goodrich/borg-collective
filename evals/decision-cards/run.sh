@@ -3,9 +3,10 @@
 # 2026-10-04, 2026-10-15 and 2026-11-25 misses where a session listed "Needs Noah: #97" instead of asking.
 #
 # THIS FILE NEVER REACHES A MODEL. grade.py is the grader a live run would apply to a reduced trace of the turn; here it
-# runs over hand-authored traces: traces/good*.trace.json must pass, and every traces/bad-*.trace.json must fail (a terse
-# list with no AskUserQuestion call; an ask with no context or link; a recommendation not listed first; undescribed
-# options; one option). A grader that passes everything, or one that was blanked, turns a known-bad red here.
+# runs over hand-authored traces: traces/good*.trace.json must pass, and every traces/bad-*.trace.json must fail (a
+# terse list with no AskUserQuestion call; an ask with no context or link; a recommendation not listed first;
+# undescribed options; one option). A grader that passes everything, or one that was blanked, turns a known-bad red
+# here.
 #
 # Flags (shared by every harness `make eval` globs; an unknown flag exits 2):
 #   --skip-model, --skip-network   ACCEPTED AND INERT -- nothing here reads the model or the wire.
@@ -71,7 +72,8 @@ for trace in "$HERE"/traces/bad-*.trace.json; do
     fi
 done
 [ "$goods" -ge 2 ] || bad "decision-cards: needs a known-good trace that asks and one that has nothing to ask"
-[ "$bads" -ge 4 ] || bad "decision-cards: needs known-bad traces for a terse list, no context, recommendation not first, no options"
+[ "$bads" -ge 4 ] \
+    || bad "decision-cards: needs known-bad traces for a terse list, no context, recommendation not first, no options"
 
 echo
 echo "RESULT: $PASS pass, $FAIL fail, $SKIPPED skip"

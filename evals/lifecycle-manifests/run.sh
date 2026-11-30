@@ -175,11 +175,12 @@ EVAL_EFFORT="${EVAL_EFFORT:-xhigh}"
 # unrelated to the skill's text. Narrow prefixes, not a blanket `Bash`: the sandbox PATH already restricts
 # which binaries exist, and this restricts which of them may run unattended.
 EVAL_ALLOWED_TOOLS='Bash(PYTHONPATH=*) Bash(BORG_PLANSTATE_SUITE_TIMEOUT=*) Bash(borg:*) Bash(python3:*) Bash(command:*) Bash(xargs:*) Bash(readlink:*) Bash(dirname:*) Bash(git:*) Bash(gh:*) Bash(test:*) Bash(ls:*) Bash(cat:*) Bash(mkdir:*)'
+PROBE_PROMPT='reply with the single word READY and nothing else'
 if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
 elif ! command -v claude >/dev/null 2>&1; then
     model_off="claude unavailable"
-elif ! probe="$(BORG_DECISION_GATE=0 claude -p 'reply with the single word READY and nothing else' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
+elif ! probe="$(BORG_DECISION_GATE=0 claude -p "$PROBE_PROMPT" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
      || ! printf '%s' "$probe" | grep -q 'READY'; then
     echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
     model_off="claude unavailable"

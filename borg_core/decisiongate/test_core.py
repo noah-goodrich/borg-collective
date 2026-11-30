@@ -128,7 +128,13 @@ def _lines(*entries):
     return [json.dumps(entry) for entry in entries]
 
 
-def test_read_turn_scopes_the_ask_to_the_current_turn():
+def _verdict(tmp_path, *entries):
+    path = tmp_path / f"{uuid.uuid4().hex}.jsonl"  # a fresh transcript name: a block marker is kept per session
+    path.write_text("\n".join(_lines(*entries)))
+    return hook.verdict({"transcript_path": str(path)})
+
+
+def test_the_ask_counts_only_for_the_current_turn(tmp_path):
     ask = {
         "type": "assistant",
         "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "AskUserQuestion"}]},
@@ -139,22 +145,24 @@ def test_read_turn_scopes_the_ask_to_the_current_turn():
         "type": "assistant",
         "message": {"role": "assistant", "content": [{"type": "text", "text": "Needs Noah: pick A or B"}]},
     }
-    assert hook.read_turn(_lines(first, ask, second, final)) == ("Needs Noah: pick A or B", False)
-    assert hook.read_turn(_lines(first, second, ask, final)) == ("Needs Noah: pick A or B", True)
+    assert _verdict(tmp_path, first, ask, second, final)["decision"] == "block"
+    assert _verdict(tmp_path, first, second, ask, final) is None
 
 
-def test_read_turn_skips_garbage_meta_and_non_dict_lines():
+def test_the_turn_reader_skips_garbage_meta_and_non_dict_lines(tmp_path):
     meta = {"type": "user", "isMeta": True, "message": {"role": "user", "content": "caveat"}}
-    final = {"type": "assistant", "message": {"role": "assistant", "content": "plain string"}}
-    assert hook.read_turn(["not json", "[1]", *_lines(meta, final)]) == ("plain string", False)
+    final = {"type": "assistant", "message": {"role": "assistant", "content": "Needs Noah: pick A or B"}}
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(["not json", "[1]", *_lines(meta, final)]))
+    assert hook.verdict({"transcript_path": str(path)})["decision"] == "block"
 
 
-def test_verdict_passes_when_stop_hook_is_active(tmp_path):
+def test_verdict_blocks_even_when_stop_hook_is_active_unless_this_turn_was_blocked(tmp_path):
     path = tmp_path / "t.jsonl"
     path.write_text("\n".join(_lines({"type": "assistant", "message": {"content": "Needs Noah: pick A or B"}})))
-    assert hook.verdict({"transcript_path": str(path), "stop_hook_active": True}) is None
-    blocked = hook.verdict({"transcript_path": str(path)})
-    assert blocked and blocked["decision"] == "block"
+    payload = {"transcript_path": str(path), "stop_hook_active": True, "session_id": "s-active"}
+    assert hook.verdict(payload)["decision"] == "block"
+    assert hook.verdict(payload) is None
 
 
 def test_verdict_fails_open_on_a_missing_transcript_and_prefers_the_given_message():
@@ -328,6 +336,62 @@ def test_a_compaction_summary_or_local_command_output_is_not_the_prompt(tmp_path
     output = {"type": "user", "message": {"role": "user", "content": "<local-command-stdout>ok</local-command-stdout>"}}
     side = {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "sub prompt"}}
     final = {"type": "assistant", "message": {"role": "assistant", "content": "Waits on you: pick A or B"}}
-    assert hook.read_turn(_lines(prompt, ask, summary, final)) == ("Waits on you: pick A or B", True)
-    assert hook.read_turn(_lines(prompt, ask, output, final)) == ("Waits on you: pick A or B", True)
-    assert hook.read_turn(_lines(prompt, ask, side, final)) == ("Waits on you: pick A or B", True)
+    for between in (summary, output, side):
+        assert _verdict(tmp_path, prompt, ask, between, final) is None
+
+
+EMPHASIZED_LABELS = [
+    "Done.\n\n**Needs Noah:**\n- #97, close or restate scope\n- #98, merge or wait",
+    "Done.\n\n**Waits on you:**\n- #97, close or restate scope",
+    "Done.\n\n- **Needs you:**\n  - #97, close or restate scope",
+    "Done.\n\n__Needs Noah:__\n- #97, close or restate scope",
+    "Done.\n\n*Needs Noah:*\n- #97, close or restate scope",
+    "Done.\n\n### **Needs Noah:**\n- #97, close or restate scope",
+    "1. **Decision needed:** merge #97 or close it",
+    "Done. **Waits on you:** merge #97 or close it",
+    "Waits on you (2):\n- #97, close or restate scope\n- #98, merge or wait",
+    "**Waits on you (2):**\n- #97, close or restate scope",
+    "**Needs Noah** (3):\n- #97, close or restate scope",
+    "## Needs Noah (2)\n- #97, close or restate scope",
+    "Needs your review:\n- #97, merge or wait",
+    "**Needs your review:** merge #97 or hold it",
+]
+
+
+@pytest.mark.parametrize("text", EMPHASIZED_LABELS)
+def test_a_label_inside_markdown_emphasis_or_with_a_count_is_detected(text):
+    assert core.asks_for_decision(text)
+
+
+NOT_REQUESTS = [
+    "Shipped.\n\nDecision needed: no",
+    "Shipped.\n\nDecision needed: No.",
+    "Shipped.\n\n**Decision needed:** none",
+    "Shipped.\n\n**Waits on you:** nothing",
+    "Shipped.\n\n**Needs Noah:** none yet",
+    "Shipped.\n\n**Needs Noah:**\n- none",
+    "Needs your review: rotate the demo token.",
+    "**Needs your review:** rotate the demo token.",
+    "What you asked:\n- Why did CI fail?\n- Did the deploy run?",
+    "**You asked:**\n1. Why did CI fail?\n2. Did the deploy run?",
+    "Your questions:\n- Why did CI fail?\n- Did the deploy run?",
+    "Recap of the questions you asked:\n\n- Why did CI fail?\n- Did the deploy run?",
+]
+
+
+@pytest.mark.parametrize("text", NOT_REQUESTS)
+def test_a_negative_answer_a_chore_or_a_recap_of_the_users_questions_passes(text):
+    assert not core.asks_for_decision(text)
+
+
+def test_a_question_list_after_a_recap_does_not_hide_a_second_list_of_questions():
+    text = "What you asked:\n- Why did CI fail?\n- Did the deploy run?\n\nAnd for you:\n- Close #97?\n- Merge #101?"
+    assert core.asks_for_decision(text)
+
+
+def test_unasked_refs_names_what_the_asked_text_does_not_cover():
+    final = "Needs Noah: #98, #99 merge or close; owner/repo#97 too; https://github.com/o/r/pull/100"
+    asked = "Close noah/repo#97? Also https://github.com/o/r/pull/100"
+    assert core.unasked_refs(final, asked) == ["#98", "#99"]
+    assert core.unasked_refs("nothing to say", asked) == []
+

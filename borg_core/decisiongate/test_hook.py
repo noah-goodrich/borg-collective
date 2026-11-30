@@ -232,3 +232,100 @@ def test_writing_a_marker_prunes_markers_older_than_a_week(tmp_path):
     assert not old.exists()
     assert fresh.exists()
     assert (root / "s1").exists()
+
+
+def _ask_for(question):
+    ask = {"questions": [{"question": question}]}
+    return {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": ask}
+
+
+ASK_97 = _ask_for("Close or restate noah-goodrich/borg-collective#97? It blocks the 0.9.13 board.")
+
+
+def _asked(final, *, ask=ASK_97):
+    return [
+        _user("what is open?", origin={"kind": "human"}, uuid="u1"),
+        _assistant(ask),
+        _user([RESULT]),
+        _assistant(_text(final)),
+    ]
+
+
+def test_an_ask_does_not_excuse_a_plain_text_list_of_the_other_decisions(tmp_path):
+    assert _blocks(_payload(tmp_path, _asked("Asked #97 above.\n\nNeeds Noah: #98, #99 merge or close")))
+
+
+def test_an_ask_does_not_excuse_a_bold_list_of_other_decisions(tmp_path):
+    final = "Asked #97.\n\n**Needs Noah:**\n- #98, merge or wait\n- #99, close or restate"
+    assert _blocks(_payload(tmp_path, _asked(final)))
+
+
+def test_a_report_of_the_decisions_the_ask_covered_passes(tmp_path):
+    final = "Asked #97 above.\n\n## Needs Noah\n- #97, close or restate"
+    assert hook.verdict(_payload(tmp_path, _asked(final))) is None
+
+
+def test_an_ask_whose_text_cannot_be_read_covers_the_turn(tmp_path):
+    blank = {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": {}}
+    assert hook.verdict(_payload(tmp_path, _asked(DECISION, ask=blank))) is None
+
+
+def _peer(uuid):
+    return _user("hello from another session", origin={"kind": "peer"}, uuid=uuid)
+
+
+def test_a_peer_driven_session_that_ends_two_turns_with_lists_blocks_both(tmp_path):
+    first = [_user("what is open?", origin={"kind": "human"}, uuid="u1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, first))
+    second = [*first, _peer("p1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, second))
+    assert hook.verdict(_payload(tmp_path, second)) is None
+    third = [*second, _peer("p2"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, third))
+
+
+def test_an_old_ask_does_not_exempt_a_turn_a_peer_message_opened(tmp_path):
+    entries = [*_asked("Asked #97 above."), _peer("p1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, entries))
+
+
+def test_an_injected_entry_after_a_tool_result_stays_in_the_turn(tmp_path):
+    entries = [*_asked("working"), _user([RESULT]), _peer("p1"), _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, entries)) is None
+
+
+def test_a_block_in_a_prompt_less_span_does_not_silence_the_next_injected_turn(tmp_path):
+    entries = [_peer("p1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, entries))
+    assert _blocks(_payload(tmp_path, [*entries, _peer("p2"), _assistant(_text(DECISION))]))
+
+
+def test_stop_hook_active_from_a_foreign_block_does_not_ungate_a_decision_list(tmp_path):
+    entries = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION))]
+    payload = _payload(tmp_path, entries, stop_hook_active=True)
+    assert _blocks(payload)
+    assert hook.verdict(payload) is None
+
+
+def test_stop_hook_active_with_an_unwritable_marker_never_blocks(tmp_path, monkeypatch):
+    plain = tmp_path / "plain-file"
+    plain.write_text("x")
+    monkeypatch.setattr(hook, "_marker", lambda *_: plain / "marker")
+    entries = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION))]
+    assert hook.verdict(_payload(tmp_path, entries, stop_hook_active=True)) is None
+    assert _blocks(_payload(tmp_path, entries))
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    ["{reason}", "Hook said: {reason}", "Stop hook feedback (cortex):\n\n{reason}", "[gate] {reason} (once)"],
+)
+def test_our_block_is_recognized_by_its_reason_under_any_prefix_even_with_an_origin(tmp_path, wrap):
+    first = [_user("what is open?", uuid="u1"), _assistant(_text(DECISION))]
+    assert _blocks(_payload(tmp_path, first))
+    text = wrap.format(reason=core.reason())
+    for origin in ({}, {"origin": {"kind": "hook"}}):
+        again = [*first, _user(text, uuid="u2", **origin), _assistant(_text(DECISION))]
+        if wrap == "{reason}" and not origin:
+            continue  # a prompt that is exactly the reason is typed
+        assert hook.verdict(_payload(tmp_path, again)) is None

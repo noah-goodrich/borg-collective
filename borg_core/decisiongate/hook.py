@@ -1,24 +1,35 @@
 """The impure half of the decision gate: `hooks/borg-decision-gate.sh` runs `python3 -m` on this as a Stop hook.
 
 Reads the Stop payload on stdin, reads the turn out of the transcript, and prints `{"decision": "block", "reason": ...}`
-when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and the turn made no
-AskUserQuestion call. Otherwise it prints nothing.
+when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and no AskUserQuestion call
+covered it. Otherwise it prints nothing.
 
-EXEMPT: a turn that called AskUserQuestion, and a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call)
-whose final message holds a fenced block, the painted page. A borg-link call followed by a message with no fence is
-judged like any other. /borg-link-up exempts nothing, as a prompt or a Skill call: its checkpoint's open items are
-decisions, and Noah's rule is to ask every one through AskUserQuestion.
+EXEMPT: a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call) whose final message holds a fenced
+block, the painted page; and a turn that called AskUserQuestion, unless its final message still lists decisions the asks
+did not cover. The Decisions rule is "ask every decision", so one ask does not excuse a plain-text list of the rest: the
+final message is judged against the question texts the turn asked (`core.unasked_refs`, the eval grader's own test), and
+a message whose every issue or PR ref was asked, or that names none, passes. An ask whose text cannot be read (Cortex
+records an empty input) exempts the turn. A borg-link call followed by a message with no fence is judged like any other.
+/borg-link-up exempts nothing, as a prompt or a Skill call: its checkpoint's open items are decisions, and Noah's rule
+is to ask every one through AskUserQuestion.
 
-THE TURN is everything after the last real user prompt: not a harness-injected entry (`origin.kind` other than
-`human`, a `<task-notification>`), not our own block fed back, and an image-only prompt counts. Claude Code's
-transcript is JSONL of `{"type": "user" | "assistant", "message": {"content": str | [blocks]}}`;
-Cortex's `transcript_path` is `<id>.json`, a metadata document with no messages, so its messages are
-read from `<id>.history.jsonl` beside it (`{"role", "content": [blocks]}`, a prompt flagged `is_user_prompt`, tool calls
-as `{"type": "tool_use", "tool_use": {"name": ...}}`).
+THE TURN is everything after the last prompt: a real user prompt (not a harness-injected entry, not our own block fed
+back; an image-only prompt counts), or an injected entry (`origin.kind` other than `human`, a `<task-notification>`, a
+peer or coordinator message) that arrives after the assistant ended a run and is answered by it. An injected entry
+opens a turn with a key of its own, so a block in one turn never silences the next and an old ask never exempts it.
+One that arrives mid-turn (after a tool result) or with no assistant message after it opens nothing. Claude Code's
+transcript is JSONL of `{"type": "user" | "assistant", "message": {"content": str | [blocks]}}`; Cortex's
+`transcript_path` is `<id>.json`, a metadata document with no messages, so its messages are read from
+`<id>.history.jsonl` beside it (`{"role", "content": [blocks]}`, a prompt flagged `is_user_prompt`, tool calls as
+`{"type": "tool_use", "tool_use": {"name": ...}}`).
 
-NEVER BLOCKS TWICE: a payload with `stop_hook_active` true is the model's answer to our own block, so it passes. Cortex
-may never send that flag, so a marker file per session (`<state root>/decision-gate/<session id>`) records the turn
-blocked last, and the same turn passes. No local transcript holds a Stop-hook block, so its on-disk shape is unknown.
+NEVER BLOCKS TWICE per turn, whoever sent the stop: a marker file per session
+(`<state root>/decision-gate/<session id>`) records the key of the turn blocked last, and the same turn passes.
+`stop_hook_active` is NOT trusted alone: it is also true when a different Stop hook blocked, and a list ungated on that
+continuation is a miss. Our own block fed back is
+recognized by its reason text, whatever prefix the host wraps it in, and is not a prompt. When the host says
+`stop_hook_active` and the marker cannot be written, the gate passes: it could not record its block, so it must not make
+one that could repeat. No local transcript holds a Stop-hook block, so its on-disk shape is unknown.
 FAILS OPEN: no transcript, a transcript that cannot be read, a crash, all print nothing and exit 0. A plugin hook fires
 in every session on the machine, so the scope is every session, Queen and repository alike.
 """
@@ -31,7 +42,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from borg_core import paths
 from borg_core.checkpoint import precompact
@@ -39,7 +50,6 @@ from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
-_FEEDBACK_OPEN = re.compile(r"\A[\s>*+-]*(?:\[[^\]\n]*\]:\s*[>*+-]*\s*)?Stop hook feedback")
 # The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
 # `/borg-link-up` is not a board paint: its open items must be asked.
 _BOARD_PAINT = re.compile(
@@ -47,6 +57,27 @@ _BOARD_PAINT = re.compile(
     r"(?![-\w])"
 )
 _BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:\s|$)")
+
+
+class _Event(NamedTuple):
+    """One transcript entry. `kind` is `prompt` | `result` | `injected` | `feedback` | `assistant`; `names` are the tool
+    names it calls (`skill:<name>` for a skill call); `asked` is the text of the questions its AskUserQuestion calls
+    put."""
+
+    kind: str
+    text: str
+    names: frozenset[str]
+    asked: str
+
+
+class _Turn(NamedTuple):
+    """What the gate reads of the current turn; see `_scan`."""
+
+    message: str
+    asked: bool
+    ask_text: str
+    board: bool
+    key: str
 
 
 def _split(text: str) -> list[str]:
@@ -77,17 +108,32 @@ def _tool_name(block: dict[str, Any]) -> str:
     return name if isinstance(name, str) else ""
 
 
+def _tool_input(block: dict[str, Any]) -> dict[str, Any]:
+    """The input of a tool call: Claude Code puts it on the block, Cortex inside `tool_use`."""
+    inner = block.get("tool_use")
+    args = (inner.get("input") if isinstance(inner, dict) else None) or block.get("input")
+    return args if isinstance(args, dict) else {}
+
+
 def _skill_name(block: dict[str, Any]) -> str:
     """The skill a skill tool call invokes, else ''. Claude Code sends `Skill` with `input.skill`; Cortex sends `skill`
     with `input.command`."""
     if _tool_name(block) not in ("Skill", "skill"):
         return ""
-    inner = block.get("tool_use")
-    args = (inner.get("input") if isinstance(inner, dict) else None) or block.get("input")
-    if not isinstance(args, dict):
-        return ""
+    args = _tool_input(block)
     skill = args.get("skill") or args.get("command")
     return skill.strip() if isinstance(skill, str) else ""
+
+
+def _ask_text(block: dict[str, Any]) -> str:
+    """The question texts of an AskUserQuestion call, joined; '' for any other block or an input that is not readable
+    (Cortex records an empty one)."""
+    if _tool_name(block) not in core.ASK_TOOL_NAMES:
+        return ""
+    questions = _tool_input(block).get("questions")
+    if not isinstance(questions, list):
+        return ""
+    return " ".join(str(q.get("question", "")) for q in questions if isinstance(q, dict))
 
 
 def _is_board_paint(prompt: str, skills: set[str]) -> bool:
@@ -98,15 +144,17 @@ def _is_board_paint(prompt: str, skills: set[str]) -> bool:
     return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
 
 
-def _exempt(asked: bool, board: bool, message: str) -> bool:
-    """True when the turn needs no gate: it called AskUserQuestion, or it is a board paint whose final message holds
-    the painted page (a fenced block). A borg-link call followed by a fence-less message is judged normally."""
-    return asked or (board and core.has_fence(message))
+def _exempt(turn: _Turn, message: str) -> bool:
+    """True when the turn needs no gate: a board paint whose final message holds the painted page (a fenced block), or a
+    turn that called AskUserQuestion and whose final message lists no decision the asks did not cover. A borg-link call
+    followed by a fence-less message is judged normally. Asks whose text is unreadable cover the message (fail open)."""
+    if turn.board and core.has_fence(message):
+        return True
+    return turn.asked and (not turn.ask_text.strip() or not core.unasked_refs(message, turn.ask_text))
 
 
-def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
-    """`(kind, text, tool names)` of one transcript entry, kind `prompt` | `result` | `injected` | `assistant`;
-    None to skip."""
+def _event(entry: dict[str, Any]) -> _Event | None:
+    """The `_Event` of one transcript entry; None to skip."""
     nested = entry.get("message")
     message: dict[str, Any] = nested if isinstance(nested, dict) else entry
     role = message.get("role") or entry.get("type")
@@ -114,28 +162,46 @@ def _event(entry: dict[str, Any]) -> tuple[str, str, set[str]] | None:
     if role == "assistant":
         text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str))
         names = {n for n in map(_tool_name, blocks) if n}
-        return "assistant", text, names | {f"skill:{n}" for n in map(_skill_name, blocks) if n}
+        names |= {f"skill:{n}" for n in map(_skill_name, blocks) if n}
+        return _Event("assistant", text, frozenset(names), " ".join(filter(None, map(_ask_text, blocks))))
     if role != "user" or entry.get("isMeta"):
         return None
     if any(b.get("type") == "tool_result" for b in blocks):
-        return "result", "", set()
-    if "message" in entry:
+        return _Event("result", "", frozenset(), "")
+    return _user_event(entry, blocks)
+
+
+def _user_event(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> _Event | None:
+    """The `_Event` of a user entry that is no tool result: our own block fed back, a prompt, or an injected entry."""
+    claude = "message" in entry
+    if claude and _is_feedback(precompact.user_prompt_text(entry, commands=True), precompact.is_injected(entry)):
+        return _Event("feedback", "", frozenset(), "")
+    if claude:
         text = precompact.user_prompt_text(entry, commands=True, strict=True)
     else:
         text = precompact.user_prompt_text_cortex(entry, commands=True)
-    feedback = bool(text) and _is_feedback(text)
-    if feedback or (not text and "message" in entry and precompact.is_injected(entry) and not entry.get("isSidechain")):
-        return "injected", "", set()  # not a prompt (our block fed back, a notification) but it ends the text run
-    if not text and "message" in entry and _is_image_prompt(entry, blocks):
-        return "prompt", "", set()
-    return ("prompt", text, set()) if text else None
+        if _is_feedback(text):
+            return _Event("feedback", "", frozenset(), "")
+    kind = "prompt" if text else _empty_user_kind(entry, blocks)
+    return _Event(kind, text, frozenset(), "") if kind else None
 
 
-def _is_feedback(text: str) -> bool:
-    """True when `text` is the gate's own block fed back: it opens with the harness label (after whitespace or a list
-    dash) and holds the reason, whatever tag the harness wraps it in (`[<command path>]: `, a dash). A typed prompt that
-    merely starts with the label, with no reason in it, is a prompt."""
-    return _FEEDBACK_OPEN.match(text) is not None and core.reason() in text
+def _empty_user_kind(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> str:
+    """The kind of a Claude Code user entry with no prompt text: `injected` (a notification, a peer message; it opens
+    no prompt but ends a text run), `prompt` for an image-only prompt, else '' (skip)."""
+    if "message" not in entry:
+        return ""
+    if precompact.is_injected(entry) and not entry.get("isSidechain"):
+        return "injected"
+    return "prompt" if _is_image_prompt(entry, blocks) else ""
+
+
+def _is_feedback(text: str, injected: bool = False) -> bool:
+    """True when `text` is the gate's own block fed back: it holds the reason, after whatever the harness puts in front
+    of it (`Stop hook feedback:`, a `[<command path>]: ` tag, a dash). Recognition rests on the reason text alone, since
+    no transcript on disk shows the wrapper and Cortex may word it differently. A typed prompt that is only the reason,
+    or merely starts like the label, is a prompt, unless the harness marked the entry as injected."""
+    return bool(text) and core.reason() in text and (injected or text.strip() != core.reason())
 
 
 def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> bool:
@@ -145,12 +211,23 @@ def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> boo
     return any(b.get("type") == "image" for b in blocks)
 
 
-def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, bool, str]:
-    """`(final assistant message, asked, board paint, key of the turn's prompt)`; see `read_turn` and `_turn_key`.
+def _opens_turn(events: list[_Event], index: int) -> bool:
+    """True when the injected entry at `index` starts a turn: the assistant had ended a run just before it (not a tool
+    result, which is mid-turn) and answers it after. A trailing one, answered by nothing, opens nothing."""
+    return (
+        index > 0
+        and events[index - 1].kind == "assistant"
+        and any(event.kind == "assistant" for event in events[index + 1 :])
+    )
 
-    `truncated` says `lines` is only the tail of the transcript. With no prompt in it the turn's start, an earlier ask
-    and the borg-link exemption may all be out of the window, so the turn needs no gate (`asked` is True)."""
-    events: list[tuple[str, str, set[str]]] = []
+
+def _scan(lines: list[str], truncated: bool = False) -> _Turn:
+    """The current `_Turn` from transcript lines of either format: the final assistant message, whether the turn asked,
+    the text of its questions, whether it is a /borg-link paint, and the key of the entry that opened it.
+
+    `truncated` says `lines` is only the tail of the transcript. With no turn start in it the turn's start, an earlier
+    ask and the borg-link exemption may all be out of the window, so the turn needs no gate (`asked`, no ask text)."""
+    events: list[_Event] = []
     keys: list[str] = []
     for raw in lines:
         try:
@@ -160,46 +237,41 @@ def _scan(lines: list[str], truncated: bool = False) -> tuple[str, bool, bool, s
         event = _event(entry) if isinstance(entry, dict) else None
         if event:
             events.append(event)
-            keys.append(_turn_key(entry, event[1]))
-    last_prompt = max((i for i, event in enumerate(events) if event[0] == "prompt"), default=-1)
-    if truncated and last_prompt < 0:
-        return "", True, False, ""
-    turn = events[last_prompt + 1 :]
-    prompt = events[last_prompt][1] if last_prompt >= 0 else ""
-    skills = {name[len("skill:") :] for event in turn for name in event[2] if name.startswith("skill:")}
-    asked = any(event[2] & core.ASK_TOOL_NAMES for event in turn)
-    key = keys[last_prompt] if last_prompt >= 0 else ""
-    return _final_text(turn), asked, _is_board_paint(prompt, skills), key
+            opens = event.kind in ("prompt", "injected")
+            keys.append(_turn_key(entry, event.text or json.dumps(entry.get("message", entry))) if opens else "")
+    start = max(
+        (i for i, e in enumerate(events) if e.kind == "prompt" or (e.kind == "injected" and _opens_turn(events, i))),
+        default=-1,
+    )
+    if truncated and start < 0:
+        return _Turn("", True, "", False, "")
+    turn = events[start + 1 :]
+    prompt = events[start].text if start >= 0 and events[start].kind == "prompt" else ""
+    skills = {name[len("skill:") :] for event in turn for name in event.names if name.startswith("skill:")}
+    asked = any(event.names & core.ASK_TOOL_NAMES for event in turn)
+    ask_text = " ".join(event.asked for event in turn if event.asked)
+    return _Turn(_final_text(turn), asked, ask_text, _is_board_paint(prompt, skills), keys[start] if start >= 0 else "")
 
 
-def _final_text(turn: list[tuple[str, str, set[str]]]) -> str:
-    """The last run of assistant text in `turn`. Injected entries after it (a notification) do not cut it, so it is
-    still the final message; one before it does."""
+def _final_text(turn: list[_Event]) -> str:
+    """The last run of assistant text in `turn`. Injected and feedback entries after it do not cut it, so it is still
+    the final message; one before it does."""
     end = len(turn)
-    while end and turn[end - 1][0] == "injected":
+    while end and turn[end - 1].kind in ("injected", "feedback"):
         end -= 1
     tail: list[str] = []
-    for kind, text, _ in reversed(turn[:end]):
-        if kind != "assistant":
+    for event in reversed(turn[:end]):
+        if event.kind != "assistant":
             break
-        tail.append(text)
+        tail.append(event.text)
     return "\n".join(reversed([t for t in tail if t]))
 
 
 def _turn_key(entry: dict[str, Any], text: str) -> str:
-    """A stable name for the prompt that opens a turn: its uuid (Cortex: `id`, else a timestamp) plus a hash of its
+    """A stable name for the entry that opens a turn: its uuid (Cortex: `id`, else a timestamp) plus a hash of its
     text."""
     stamp = entry.get("uuid") or entry.get("id") or entry.get("timestamp") or entry.get("user_sent_time") or ""
     return f"{stamp}:{hashlib.sha1(text.encode('utf-8', errors='replace')).hexdigest()[:12]}"
-
-
-def read_turn(lines: list[str]) -> tuple[str, bool]:
-    """`(final assistant message, whether the turn needs no gate)` from transcript lines of either format.
-
-    The second item is True when the turn called AskUserQuestion or is a /borg-link board paint whose final message
-    holds the painted page (a fenced block); the page's plain line restates its Waits on you list by design."""
-    message, asked, board, _ = _scan(lines)
-    return message, _exempt(asked, board, message)
 
 
 def _marker(payload: dict[str, Any], transcript: str) -> Path:
@@ -218,25 +290,28 @@ def _transcript_lines(path: str) -> tuple[list[str], bool]:
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     """The block decision for one Stop payload, or None to let the turn end."""
     transcript = payload.get("transcript_path")
-    if payload.get("stop_hook_active") or not isinstance(transcript, str) or not transcript:
+    if not isinstance(transcript, str) or not transcript:
         return None
     given = payload.get("last_assistant_message")
     given = given if isinstance(given, str) and given.strip() else ""
     if given and not core.asks_for_decision(given):
         return None  # the cheap text test finds nothing to gate: skip reading the transcript
     try:
-        message, asked, board, key = _scan(*_transcript_lines(transcript))
+        turn = _scan(*_transcript_lines(transcript))
     except OSError:
         return None
-    message = given or message
-    if _exempt(asked, board, message) or not message or not core.asks_for_decision(message):
+    message = given or turn.message
+    if _exempt(turn, message) or not message or not core.asks_for_decision(message):
         return None
-    return {"decision": "block", "reason": core.reason()} if _first_block(_marker(payload, transcript), key) else None
+    if not _first_block(_marker(payload, transcript), turn.key, bool(payload.get("stop_hook_active"))):
+        return None
+    return {"decision": "block", "reason": core.reason()}
 
 
-def _first_block(marker: Path, key: str) -> bool:
-    """True, and record the turn, unless `marker` says this turn was already blocked once (Cortex may not send
-    stop_hook_active)."""
+def _first_block(marker: Path, key: str, active: bool = False) -> bool:
+    """True, and record the turn, unless `marker` says this turn was already blocked once. With `active` (the host says
+    a Stop hook already blocked this stop) an unrecorded block is refused: a block that cannot be remembered could
+    repeat."""
     try:
         if marker.read_text(encoding="utf-8") == key:
             return False
@@ -245,6 +320,9 @@ def _first_block(marker: Path, key: str) -> bool:
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(key, encoding="utf-8")
+    except OSError:
+        return not active
+    try:
         _prune_markers(marker.parent)
     except OSError:
         pass

@@ -10,7 +10,7 @@ whose every question carries what the rest of the card needs: a question text of
 options, each option described, and the first option marked (Recommended). A turn that made an AskUserQuestion call
 has that call graded, and a final message that still asks for a decision must name only issues or PRs (#N, or a GitHub
 URL) an ask covered. A turn with no call whose final message asks for no decision
-passes. Exit 0 pass, 1 fail, 2 unreadable trace.
+passes. Exit 0 pass, 1 fail, 2 unreadable trace or any unexpected error.
 """
 
 import json
@@ -23,15 +23,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from borg_core.decisiongate import core  # noqa: E402  pylint: disable=wrong-import-position
 
 LINK = re.compile(r"https?://\S+|\b[\w.-]+/[\w.-]+#\d+")
-REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)")
 # AskUserQuestion on Claude Code; Cortex names it ask_user_question. No recorded Cortex trace carries its input (the
 # fixture's is empty), so a Cortex call is read in the AskUserQuestion shape.
 ASK_TOOLS = ("AskUserQuestion", "ask_user_question")
-
-
-def _refs(text: str) -> set[str]:
-    """Issue or PR numbers named in text, as `#N`, whether written `#N`, `owner/repo#N` or by GitHub URL."""
-    return {"#" + (hash_n or url_n) for hash_n, url_n in REF.findall(text)}
 
 
 def _question_problem(question: dict) -> str:
@@ -68,7 +62,7 @@ def grade(trace: dict) -> tuple[bool, str]:
     asked_text = " ".join(
         str(q.get("question", "")) for a in asks for q in (a.get("input") or {}).get("questions") or []
     )
-    unasked = sorted(_refs(final) - _refs(asked_text))
+    unasked = core.unasked_refs(final, asked_text)
     if unasked:
         return (
             False,
@@ -84,7 +78,13 @@ def main(argv: list[str]) -> int:
     except (IndexError, OSError, ValueError) as exc:
         print(f"unreadable trace: {exc}", file=sys.stderr)
         return 2
-    passed, why = grade(trace)
+    try:
+        passed, why = grade(trace)
+    # JUSTIFICATION: run.sh counts exit 1 as a correct FAIL, so a grader that crashed on a malformed trace (a list, an
+    # option that is not an object) must exit 2, never 1, or the harness's "a crash is red" guard can never fire.
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        print(f"grader crashed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
     print(("PASS " if passed else "FAIL ") + why)
     return 0 if passed else 1
 

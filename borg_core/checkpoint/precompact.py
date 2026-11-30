@@ -50,6 +50,14 @@ _OUTPUT_ONLY = ("<local-command", "Caveat:")
 _INJECTED_TAGS = ("<task-notification", "<system-reminder")
 
 
+def _content_text(content: object) -> object:
+    """A message's `content` as one string when it is a list of blocks (the text blocks joined by newlines); anything
+    else comes back unchanged."""
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content
+
+
 def is_injected(entry: dict) -> bool:
     """True when a `user` entry was put there by the harness, not typed: its `origin.kind` names another producer
     (`task-notification`, `peer`, ...; a typed prompt is `human` or carries no origin), or its text opens with a
@@ -58,9 +66,7 @@ def is_injected(entry: dict) -> bool:
     if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
         return True
     message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, list):
-        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    content = _content_text(message.get("content") if isinstance(message, dict) else None)
     return isinstance(content, str) and content.lstrip().startswith(_INJECTED_TAGS)
 
 
@@ -80,11 +86,7 @@ def user_prompt_text(entry: dict, commands: bool = False, strict: bool = False) 
     if strict and is_injected(entry):
         return ""
     message = entry.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, list):
-        content = "\n".join(
-            block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
-        )
+    content = _content_text(message.get("content") if isinstance(message, dict) else None)
     if not isinstance(content, str):
         return ""
     text = content.strip()
