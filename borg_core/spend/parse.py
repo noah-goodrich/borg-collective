@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from borg_core.spend.create import opens_pr
+from borg_core.spend.create import pr_count
 
 SYNTHETIC = "<synthetic>"
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -22,6 +23,8 @@ _READ = re.compile(r"^(grep|rg|find|sed -n|cat|head|tail|ls|wc|jq) |\| *(grep|he
 # What `gh pr create` prints when the branch already has an open PR: `... already exists:` and the URL of that older PR,
 # alone after the colon. Other "already exists" lines (`git branch`, `mkdir`) carry no colon-then-URL.
 _EXISTS = re.compile(r"already exists:[ \t]*\r?\n?[ \t]*(" + PR_URL.pattern + ")")
+_OBJECT = re.compile(r"^\{", re.MULTILINE)
+_JSON = json.JSONDecoder()
 # Tools that wait on a person, not on work: their duration is not a reason the cache went cold.
 HUMAN_TOOLS = frozenset({"AskUserQuestion", "ExitPlanMode"})
 CI_WAIT_KIND = "Bash:wait-ci"
@@ -51,11 +54,11 @@ def bash_kind(command: str) -> str:
 
 @dataclass(frozen=True)
 class ToolUse:
-    """One tool_use block: its id, the classified kind, and whether it ran `gh pr create` (see `create.opens_pr`)."""
+    """One tool_use block: its id, the classified kind, and how many PRs its result may count (`create.pr_count`)."""
 
     id: str
     kind: str
-    pr: bool = False
+    pr: int = 0
 
 
 @dataclass
@@ -112,7 +115,8 @@ def _count(usage: dict, name: str, key: str) -> int:
 
 
 def _tool(block: dict) -> ToolUse:
-    name = block.get("name") or "?"
+    raw_name = block.get("name")
+    name = raw_name if isinstance(raw_name, str) and raw_name else "?"
     raw_id = block.get("id")
     ident = raw_id if isinstance(raw_id, str) else ""
     if name != "Bash":
@@ -120,7 +124,7 @@ def _tool(block: dict) -> ToolUse:
     args = block.get("input")
     command = args.get("command") if isinstance(args, dict) else ""
     command = command if isinstance(command, str) else ""
-    return ToolUse(ident, bash_kind(command), opens_pr(command))
+    return ToolUse(ident, bash_kind(command), pr_count(command))
 
 
 def _assist(entry: dict, key: str) -> Assist | None:
@@ -164,14 +168,41 @@ def _result_text(block: dict) -> str:
     return ""
 
 
-def _pr_urls(text: str) -> tuple[str, ...]:
-    """The PR URLs in a result, each once, except those `already exists:` names: that PR is older than the call.
+def _object_urls(text: str) -> list[str]:
+    """The top-level `html_url` of each JSON object that starts a line: what a `gh api` POST to `.../pulls` prints.
 
-    A chain that carries on past a failed create (`|| gh pr view`, `; echo done`) exits 0 and may print the old URL
-    again, so every copy of it goes, whatever the exit status. A URL the same result opened stays.
+    The `body` of that JSON, and the objects nested in it, may link other PRs; none of those is the created one.
+    """
+    urls: list[str] = []
+    end = 0
+    for match in _OBJECT.finditer(text):
+        if match.start() < end:
+            continue
+        try:
+            value, end = _JSON.raw_decode(text, match.start())
+        except ValueError:
+            continue
+        url = value.get("html_url") if isinstance(value, dict) else None
+        if isinstance(url, str) and PR_URL.fullmatch(url):
+            urls.append(url)
+    return urls
+
+
+def _pr_urls(text: str) -> tuple[str, ...]:
+    """The PR URLs a create can have printed in a result, each once.
+
+    That is a line holding only a PR URL (what `gh pr create` prints) and the top-level `html_url` of a JSON object
+    (what a `gh api` POST prints). A URL inside other text, or deeper in a JSON body, is not the create's. `core` keeps
+    as many of them as the call held creates.
+
+    The URL `already exists:` names is dropped, every copy of it: that PR is older than the call, and a chain that
+    carries on past a failed create (`|| gh pr view`, `; echo done`) exits 0 and may print it again. A URL the same
+    result opened stays.
     """
     old = {match.group(1) for match in _EXISTS.finditer(text)} if "already exists:" in text else set()
-    return tuple(dict.fromkeys(match.group(0) for match in PR_URL.finditer(text) if match.group(0) not in old))
+    lines = (PR_URL.fullmatch(line.strip()) for line in text.splitlines())
+    found = [match.group(0) for match in lines if match] + _object_urls(text)
+    return tuple(dict.fromkeys(url for url in found if url not in old))
 
 
 def _results(entry: dict, out: Transcript) -> None:

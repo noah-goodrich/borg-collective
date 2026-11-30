@@ -120,7 +120,7 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     for tool in merged.tools:
         done = tr.results.get(tool.id)
         calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        prs.extend(done[1] if done and tool.pr else ())
+        prs.extend(done[1][: tool.pr] if done else ())
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
         merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
@@ -197,7 +197,7 @@ def _agent_types(reqs: list[Request]) -> list[dict]:
     for req in reqs:
         label = req.agent_type or "unknown"
         # `tokens` is deprecated: always 0, kept so a reader of --json keeps working until the contract step drops it.
-        row = rows.setdefault(label, {"type": label, "count": 0, "tokens": 0, "cost": 0.0})
+        row = rows.setdefault(label, {"type": label, **_blank()})
         row["count"] += 1
         row["cost"] += req.cost
     return sorted(rows.values(), key=lambda r: -r["cost"])

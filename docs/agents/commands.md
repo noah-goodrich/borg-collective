@@ -79,15 +79,26 @@ borg spend --session <id>  Live cost report for one session read from
                          the transcript and GitHub's created_at).
                          A PR opens when a Bash call that shlex reads
                          as `gh pr create`, `gh pr new` or a `gh api`
-                         POST to .../pulls (past wrappers, in `-c`,
-                         `eval`, `$(...)`, line by line) returns its
-                         URL; a URL after "already exists:" is
-                         dropped. The `pr-link` records are not
-                         used: they also name PRs a session only
-                         returned to. A create hidden in one quoted
-                         word (`env -S`, `printf | bash`, a
-                         here-string) is not seen; --cross-check
-                         lists it.
+                         POST to .../pulls (a body flag or --input
+                         with no -X, or -X POST; past wrappers, in
+                         `bash -c` after a shell, `eval`, `$(...)`,
+                         backticks, `\` continuations, line by line,
+                         `#` comments dropped) returns its URL. A
+                         call counts at most as many PRs as it holds
+                         creates (any number inside a loop, function,
+                         xargs), from the create's own output: a line
+                         that is only the PR URL, or the top-level
+                         html_url of the POST's JSON, never a link in
+                         its body. A call that also runs another gh
+                         command that prints a PR URL (pr view, edit,
+                         list, status, api, search) counts none, as
+                         the create's line cannot be told from it.
+                         A URL after "already exists:" is dropped.
+                         The `pr-link` records are not used: they
+                         also name PRs a session only returned to. A
+                         create hidden in one quoted word (`env -S`,
+                         `printf | bash`, a here-string) is not seen;
+                         --cross-check lists it and the undercounts.
                          Cold-cause timing leaves out tools that wait
                          on a person (AskUserQuestion, ExitPlanMode)
                          and the person's time inside a later call

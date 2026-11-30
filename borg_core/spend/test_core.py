@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -327,6 +328,67 @@ def test_a_session_that_ran_no_create_opened_no_pr():
     assert _prs(_pr_session("make test", "ok")) == []
 
 
+def test_a_gh_api_post_counts_its_own_html_url_not_the_links_in_its_body():
+    """Round-4 finding 4: the POST echoes the PR JSON; its `body` links other PRs, only the top-level html_url is it."""
+    body = f"Follows {THIRD}\nand https://github.com/o/r/pull/550\n"
+    reply = json.dumps({"url": "https://api.github.com/repos/o/r/pulls/1", "html_url": NEW, "body": body})
+    assert _prs(_pr_session("gh api -X POST repos/o/r/pulls -f title=t", reply)) == [NEW]
+    nested = json.dumps({"html_url": NEW, "head": {"repo": {"html_url": "https://github.com/o/r"}}, "body": THIRD})
+    assert _prs(_pr_session("gh api repos/o/r/pulls --input pr.json", f"{nested}\n")) == [NEW]
+
+
+def test_a_call_counts_no_more_prs_than_it_holds_creates():
+    """Round-4 finding 4: a result holding more URLs than the call has creates keeps the first ones."""
+    assert _prs(_pr_session("gh pr create --fill; cat urls.txt", f"{NEW}\n{THIRD}")) == [NEW]
+    assert _prs(_pr_session("gh pr create --fill && gh pr create --head b", f"{NEW}\n{THIRD}\n{OLD}")) == [NEW, THIRD]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --fill && gh pr view 550 --json url -q .url",
+        "gh pr create --fill || gh pr view --json url -q .url",
+        "gh pr view 550 --json url -q .url; gh pr create --fill",
+    ],
+)
+def test_a_create_beside_a_command_that_prints_a_pr_url_counts_conservatively(command):
+    """Round-4 finding 4: the create's line cannot be told from the view's, so no PR counts; --cross-check lists it.
+
+    The last form is a create that failed (`No commits between`) and a `pr view` that printed the older PR.
+    """
+    result = "GraphQL: No commits between main and b\nhttps://github.com/o/r/pull/550"
+    assert _prs(_pr_session(command, result)) == []
+    assert _prs(_pr_session(command, f"{NEW}\nhttps://github.com/o/r/pull/550")) == []
+
+
+def test_a_looped_create_counts_each_url_it_printed():
+    urls = [f"https://github.com/o/r/pull/{n}" for n in (21, 22)]
+    assert _prs(_pr_session("for b in a b\ndo\n  gh pr create --head $b\ndone", "\n".join(urls))) == urls
+
+
+def test_a_tool_use_with_a_name_that_is_not_text_does_not_break_the_cold_classification():
+    """Round-4 finding 7: a name that is not a string reached `kind in HUMAN_TOOLS` and raised TypeError."""
+
+    def request(at: str, ident: str, write: int, name):
+        tool = {"type": "tool_use", "id": ident, "name": name, "input": {}}
+        usage = {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": write}
+        message = {"id": f"m-{ident}", "model": "claude-opus-5-5", "usage": usage, "content": [tool]}
+        return {"type": "assistant", "timestamp": f"2026-11-27T{at}Z", "message": message}
+
+    def returned(at: str, ident: str):
+        block = {"type": "tool_result", "tool_use_id": ident, "content": "ok"}
+        return {"type": "user", "timestamp": f"2026-11-27T{at}Z", "message": {"content": [block]}}
+
+    for name in (["x"], {"a": 1}, 7, None):
+        entries = [
+            request("10:00:00", "a", 100, name),
+            returned("10:00:07", "a"),
+            request("10:20:00", "b", 50_000, name),
+        ]
+        report = core.build_report([parse.parse_transcript(entries, "k")])
+        assert report["cold"]["count"] == 1
+
+
 def test_classify_cold_leaves_out_tools_that_wait_on_a_person():
     ask = _req("02:00:00", "02:00:10", [("AskUserQuestion", 30000.0)])  # asked at 20:00, answered next morning
     assert core.classify_cold(ask, _req("10:20:10", "10:20:11"), []) == core.HOURS
@@ -341,8 +403,6 @@ def test_window_last_return_is_the_latest_tool_return_of_any_tool():
     window = core.build_report([tr])["window"]
     assert window["end"] == _at("10:00:00") and window["last_return"] == _at("10:07:00")
     assert core.build_report([tr], since=_at("11:00:00"))["window"]["last_return"] is None
-
-
 
 
 def test_a_call_that_ran_after_a_person_answered_is_not_charged_their_time():
