@@ -48,6 +48,15 @@ _debug() {
     printf '%s [borg-plan-promote] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$DEBUG_LOG" 2>/dev/null || true
 }
 
+# True (0) when the file $1 holds the plan text $2: the whole file, or what follows this hook's own two-line header.
+_same_plan() {
+    local f="$1" want="$2" body
+    body=$(cat "$f" 2>/dev/null) || return 1
+    [[ "$body" == "$want" ]] && return 0
+    body=$(tail -n +3 "$f" 2>/dev/null) || return 1
+    [[ "$body" == "$want" ]]
+}
+
 # Promote PLAN_TEXT (argument 2) for the repository at argument 1: write the directive docs/plans/directives/<slug>.md,
 # then `borg start <slug>` links PROJECT_PLAN.md to it and excludes the link through the shared info/exclude (#538).
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
@@ -56,6 +65,7 @@ _debug() {
 # 2 when the directive is on disk but not linked (borg missing from PATH, or `borg start` failed).
 _promote_plan() {
     local root="$1" text="$2" slug rel tmp declared=0
+    PLAN_NOTE=""
     # The declared `- Plan-slug:` is read by the shared reader (lib/promote-next.sh), the same one borg-assimilate and
     # the manifest use, so it names the directive file exactly. Only a plan that declares none gets the dated fallback.
     tmp=$(mktemp 2>/dev/null) || tmp=""
@@ -92,12 +102,19 @@ _promote_plan() {
     if [[ -n "$reuse" ]]; then
         rel="docs/plans/directives/${reuse##*/}"
         _debug "directive ${rel} holds this plan already; linking it"
-    elif [[ -e "${root}/${rel}" && "$declared" -eq 1 ]]; then
-        # A declared slug is one directive: its file already exists (the agent's own write won), so nothing is written
-        # and it is linked as it stands. An undeclared slug varies the name instead: a second promotion in a day.
-        _debug "directive ${rel} already exists; linking it"
+    elif [[ -e "${root}/${rel}" && "$declared" -eq 1 ]] && _same_plan "${root}/${rel}" "$text"; then
+        PLAN_NOTE="${rel} already holds the approved plan; PROJECT_PLAN.md links to it"
+        _debug "directive ${rel} holds this plan already; linking it"
     else
-        [[ -e "${root}/${rel}" ]] && rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
+        # The approved text is never dropped and an existing file is never overwritten: a declared slug that names a
+        # DIFFERENT existing directive (an older plan, or one the agent wrote) keeps that file, and the approved plan is
+        # written under a non-colliding name and linked, so the approved plan is the in-flight one.
+        if [[ -e "${root}/${rel}" ]]; then
+            local taken="$rel"
+            rel="docs/plans/directives/${slug}-$(date -u +%H%M%S).md"
+            while [[ -e "${root}/${rel}" ]]; do rel="${rel%.md}x.md"; done
+            PLAN_NOTE="${taken} already exists with other text and is kept; the approved plan is written to ${rel}"
+        fi
         mkdir -p "${root}/docs/plans/directives" 2>/dev/null \
             || { _debug "failed to create ${root}/docs/plans/directives"; return 1; }
         {
@@ -317,8 +334,9 @@ done
 
 # A call that itself writes a directive (/borg-plan's output step) is the creator: promoting here would make this hook
 # create the very file the call is about to Write, so the call would fail and the plan would link the wrong file.
+# Only a directive that does not exist yet is a creation: an edit to an existing one is ordinary work.
 case "$_target_path" in
-    */docs/plans/directives/*.md) exit 0 ;;
+    */docs/plans/directives/*.md) [[ -e "$_target_path" ]] || exit 0 ;;
 esac
 
 # ── Gate 3: cwd must be a git repo ───────────────────────────────────────────
@@ -414,13 +432,22 @@ fi
 
 # ── Promote the plan: directive under docs/plans/directives/, PROJECT_PLAN.md linked to it ────────
 
-_promote_plan "$REPO_ROOT" "$PLAN_TEXT" || exit 0
+_rc=0
+_promote_plan "$REPO_ROOT" "$PLAN_TEXT" || _rc=$?
+[[ "$_rc" -eq 1 ]] && exit 0
 
 # PreToolUse stderr on exit 0 goes to the debug log only (https://code.claude.com/docs/en/hooks,
 # "Exit code 0"). `systemMessage` is a universal JSON field shown to the user; deliberately NO
-# permissionDecision, so tool flow is untouched. Plain text, one object, only on promotion.
-jq -n --arg rel "$PLAN_DIRECTIVE" \
-    '{systemMessage: ("▸ borg: auto-promoted in-session plan to " + $rel + " (PROJECT_PLAN.md links to it)")}' \
-    2>/dev/null || true
+# permissionDecision, so tool flow is untouched. Plain text, one object, and always one when a directive was written:
+# a written-but-unlinked directive (rc 2) names the remedy, and a collision names the file kept and the file written.
+_stem="${PLAN_DIRECTIVE##*/}"
+if [[ "$_rc" -eq 2 ]]; then
+    _msg="▸ borg: auto-promoted in-session plan to ${PLAN_DIRECTIVE} but PROJECT_PLAN.md is not linked;"
+    _msg="${_msg} run: borg start ${_stem%.md}"
+else
+    _msg="▸ borg: auto-promoted in-session plan to ${PLAN_DIRECTIVE} (PROJECT_PLAN.md links to it)"
+fi
+[[ -n "${PLAN_NOTE:-}" ]] && _msg="${_msg}. Note: ${PLAN_NOTE}"
+jq -n --arg msg "$_msg" '{systemMessage: $msg}' 2>/dev/null || true
 
 exit 0
