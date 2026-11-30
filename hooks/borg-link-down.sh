@@ -337,8 +337,17 @@ if [[ -n "$_tracked_plan" ]]; then
             python3 -m borg_core.checkpoint.tracked_hint "$_plan_root" "$_tracked_plan" 2>/dev/null) || _hint=""
     fi
     if [[ -z "$_hint" ]]; then
-        _hint="(tracked by git; still read as the plan. Migrate: git mv ${_tracked_plan} "
-        _hint+="docs/plans/directives/<date>-<slug>.md, commit, then borg start <date>-<slug>)"
+        if [[ -L "${_plan_root}/${_tracked_plan}" ]]; then
+            # A tracked LINK is untracked, never moved: `git mv` would put a (possibly dangling) link in directives/.
+            _link_target=$(readlink "${_plan_root}/${_tracked_plan}" 2>/dev/null || true)
+            _link_stem="${_link_target##*/}"
+            _link_stem="${_link_stem%.md}"
+            _hint="(tracked by git; still read as the plan. Untrack the link: git rm --cached ${_tracked_plan}, "
+            _hint+="commit, then borg start ${_link_stem:-<date>-<slug>})"
+        else
+            _hint="(tracked by git; still read as the plan. Migrate: git mv ${_tracked_plan} "
+            _hint+="docs/plans/directives/<date>-<slug>.md, commit, then borg start <date>-<slug>)"
+        fi
     fi
     _pm="${_tracked_plan} IS TRACKED BY GIT IN THIS WORKTREE. borg now keeps PROJECT_PLAN.md as an untracked link to "
     _pm+="the in-flight directive in docs/plans/directives/; this one has not been migrated yet. "

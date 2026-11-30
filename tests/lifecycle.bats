@@ -1048,3 +1048,43 @@ _dirty_repo() {
     [[ "$output" != *"TRACKED BY GIT"* ]] || false
     [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
 }
+
+# The fallback hint (no borg_core beside the hook, no BORG_ROOT) must not tell a repository whose tracked
+# PROJECT_PLAN.md is a symlink to `git mv` it: that moves a dangling link into directives/.
+_hook_without_borg_core() {
+    local dir="${BATS_TEST_TMPDIR}/nocore"
+    mkdir -p "$dir/hooks"
+    cp -R "${BATS_TEST_DIRNAME}/../lib" "$dir/lib"
+    cp "$BORG_START" "$dir/hooks/borg-link-down.sh"
+    printf '%s' "$dir/hooks/borg-link-down.sh"
+}
+
+@test "start hook fallback hint untracks a tracked link with git rm --cached, never git mv" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    : > "$TEST_CWD/docs/plans/directives/2026-11-29-my-slug.md"
+    ln -s docs/plans/directives/2026-11-29-my-slug.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"git mv"* ]] || false
+}
+
+@test "start hook fallback hint still says git mv for a tracked plain file" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
+}
