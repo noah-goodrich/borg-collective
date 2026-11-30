@@ -37,9 +37,13 @@ done
 # Cost is the runner's aggregate-result.json `costUsd` (one number for the whole invocation, judge calls included),
 # read by the core's parser from the file named in $4; a missing, unreadable or unrecognized file records null,
 # which the sweep then charges at the per-case ceiling.
-# CLAUDE_RAN is the absolute path of the claude this script launched for the case (empty until it launches): a record
-# written after the launch (an interrupt or an auth failure included) names that binary, and one written before it (the
-# preflight abort, a failed sandbox) names none, so its cli_version is null. The core never resolves a binary itself.
+# CLAUDE_BIN is the one absolute path of the claude this script launches. CLAUDE_RAN is that path once the case's claude
+# process has started (empty until then): a record written after the launch (an interrupt or an auth failure included)
+# names that binary, and one written before it (the preflight abort, a failed sandbox) names none, so its cli_version
+# is null. The core never resolves a binary itself.
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
+CLAUDE_BIN=""
 CLAUDE_RAN=""
 _rec() {
     command -v python3 >/dev/null 2>&1 || return 0
@@ -48,7 +52,10 @@ _rec() {
         ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
-command -v claude >/dev/null 2>&1 || { _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found on PATH; the live run cannot start" >&2; exit 2; }
+CLAUDE_BIN="$(borg_abs_bin claude)" || {
+    _rec preflight error "claude CLI not found on PATH"
+    echo "claude CLI not found on PATH; the live run cannot start" >&2; exit 2
+}
 
 OUT="$HERE/out/live"
 # A one-case run clears ONLY that case's evidence, so a caller looping over `--case` (the weekly sweep) keeps every
@@ -70,8 +77,8 @@ for casedir in "$HERE"/cases/*/; do
     bash "$HERE/sandbox.sh" "$c" "$OUT/$c/plugin" || { _rec "$c" error "sandbox build failed"; echo "sandbox failed: $c" >&2; rc=1; continue; }
     allow="$(sed -n 's/^allow_tools=//p' "$casedir/sandbox.conf")"
     allow="${allow//@STUB@/$OUT/$c/plugin/bin/borg}"
-    CLAUDE_RAN="$(command -v claude)"
-    ANTHROPIC_API_KEY= claude plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
+    CLAUDE_RAN="$CLAUDE_BIN"
+    ANTHROPIC_API_KEY= "$CLAUDE_BIN" plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
         --model "$MODEL" --runs "$RUNS" --ablation none \
         --max-cost-usd "$CEILING" --trust-plugin --no-publish --output-dir "$OUT/$c/result" \
         --report "$OUT/$c/report.html" --keep-temp > "$OUT/$c/stdout.txt" 2>&1

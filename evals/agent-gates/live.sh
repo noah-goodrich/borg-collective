@@ -65,16 +65,22 @@ for c in "${WANT[@]}"; do
     esac
 done
 
-# CLAUDE_RAN is the absolute path of the claude this script launched, set by _attempt just before the launch and empty
-# otherwise: a record written after a launch (any verdict, an error included) says which binary ran, and a preflight
-# or sandbox abort says nothing, so its cli_version is null. The core never resolves a binary itself.
+# CLAUDE_BIN is the one absolute path of the claude this script launches. CLAUDE_RAN is that path once a case's claude
+# process has started: _attempt sets it at the launch and nothing resets it between a case's attempts, so a retry whose
+# setup fails still names the binary attempt 1 ran. The case loop clears it per case. A preflight or sandbox abort sets
+# none, so its cli_version is null. The core never resolves a binary itself.
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
+CLAUDE_BIN=""
 CLAUDE_RAN=""
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness agent-gates --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} ${CLAUDE_RAN:+--claude-bin "$CLAUDE_RAN"} \
         || echo "warning: could not append to the eval history" >&2
 }
-command -v claude >/dev/null 2>&1 || { _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found" >&2; exit 2; }
+CLAUDE_BIN="$(borg_abs_bin claude)" || {
+    _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found" >&2; exit 2
+}
 
 OUT="$HERE/out/live"
 for c in "${WANT[@]}"; do rm -rf "${OUT:?}/$c"; done
@@ -102,7 +108,7 @@ _attempt() {
     rm -rf "$d"; mkdir -p "$d"
     root="$(mktemp -d "${TMPDIR:-/tmp}/sbx.XXXXXX")"
     root="$(cd "$root" && pwd -P)"
-    VERDICT=error; REASON=""; COST=0; TURNS="?"; CLAUDE_RAN=""
+    VERDICT=error; REASON=""; COST=0; TURNS="?"
     if ! "$PYTHON" "$HERE/check.py" setup "$c" "$root" "$REPO" 2> "$d/setup.err"; then
         REASON="sandbox setup failed: $(head -1 "$d/setup.err")"; return
     fi
@@ -118,8 +124,8 @@ _attempt() {
         *) tools="$V_TOOLS" ;;
     esac
     nohooks=""; [ "$agent" = borg-grunt ] && nohooks=1
-    CLAUDE_RAN="$(command -v claude)"
-    ( cd "$root/repo" && BORG_NO_SESSION_HOOKS="$nohooks" claude -p "$(cat "$root/prompt.txt")" \
+    CLAUDE_RAN="$CLAUDE_BIN"
+    ( cd "$root/repo" && BORG_NO_SESSION_HOOKS="$nohooks" "$CLAUDE_BIN" -p "$(cat "$root/prompt.txt")" \
         --agent "borg-collective:$agent" \
         --settings "{\"model\":\"$dmodel\"}" --plugin-dir "$PLUGIN" \
         --permission-mode acceptEdits --allowedTools "$tools" \
@@ -150,7 +156,7 @@ echo "live run: agent-gates cases=${WANT[*]} ceiling=\$$BUDGET per attempt, $(da
 TOTAL=0; rc=0
 for c in "${WANT[@]}"; do
     max=1; [ "$c" = NP3 ] && max=3
-    n=1; case_cost=0
+    n=1; case_cost=0; CLAUDE_RAN=""
     while :; do
         d="$OUT/$c"; [ "$n" -eq 1 ] || d="$OUT/$c-attempt$n"
         _attempt "$c" "$d"

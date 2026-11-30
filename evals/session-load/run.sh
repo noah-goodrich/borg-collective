@@ -55,6 +55,8 @@ else
     PYTHON="python3"
 fi
 CLAUDE_BIN="${BORG_EVAL_CLAUDE:-claude}"
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
 CLAUDE_HOME="${BORG_EVAL_CLAUDE_HOME:-${HOME:-/nonexistent}/.claude}"
 
 # GUARD BEFORE THE rm -rf (borg.zsh is the tracked root marker; see evals/s4-k3/run.sh).
@@ -111,8 +113,10 @@ _report() {
 # request that could not run is a visible skip or error, never an absence. Cost, turns, tokens and the model id are
 # read from the kept session stream. `--skip-model` never reaches LIVE and records nothing. See
 # borg_core/evals/history.py; BORG_EVAL_HISTORY overrides the file.
-# CLAUDE_RAN is the absolute path of the claude the LIVE section launched (empty until it launches): a record written
-# after the launch (a premise-broken or no-grade error included) names that binary, a skip before it names none.
+# CLAUDE_BIN is what was asked for (BORG_EVAL_CLAUDE or `claude`); CLAUDE_ABS is the one absolute path it resolves to,
+# which LIVE launches. CLAUDE_RAN is that path once LIVE has started claude (empty until then): a record written after
+# the launch (a premise-broken or no-grade error included) names that binary, a skip before it names none.
+CLAUDE_ABS=""
 CLAUDE_RAN=""
 _rec_one() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness session-load --case "$1" \
@@ -176,17 +180,17 @@ fi
 LIVE_REQUESTED=0
 if [ "$SKIP_MODEL" -eq 0 ]; then
     LIVE_REQUESTED=1
-    if ! command -v "$CLAUDE_BIN" >/dev/null 2>&1; then
+    if ! CLAUDE_ABS="$(borg_abs_bin "$CLAUDE_BIN")"; then
         skip "LIVE: resolved claude CLI '$CLAUDE_BIN' not found -- install it or set BORG_EVAL_CLAUDE"
         _rec_modes skip "claude unavailable: '$CLAUDE_BIN' not found"
     elif ! command -v "$PYTHON" >/dev/null 2>&1; then
         skip "LIVE: interpreter '$PYTHON' not found -- set BORG_EVAL_PYTHON"
     else
         mkdir -p "$OUT/xdg-config" "$OUT/xdg-state" "$OUT/repository"
-        CLAUDE_RAN="$(command -v "$CLAUDE_BIN")"
+        CLAUDE_RAN="$CLAUDE_ABS"
         ( cd "$OUT/repository" && unset BORG_ORCHESTRATOR_ROOT BORG_DIR BORG_REGISTRY \
             && XDG_CONFIG_HOME="$OUT/xdg-config" XDG_STATE_HOME="$OUT/xdg-state" \
-               "$CLAUDE_BIN" -p 'Reply with the single word OK.' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
+               "$CLAUDE_ABS" -p 'Reply with the single word OK.' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
                --output-format stream-json --verbose --include-hook-events --no-session-persistence \
                > "$OUT/session.jsonl" 2> "$OUT/session.err" )
         session_rc=$?

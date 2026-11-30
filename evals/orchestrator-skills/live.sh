@@ -336,8 +336,12 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 # ── preflight ────────────────────────────────────────────────────────────────────────────────────────────────────
-# CLAUDE_RAN is the absolute path of the claude _run_case launched (empty until it launches): a record written after the
-# launch names that binary, one written before it names none. The core never resolves a binary itself.
+# CLAUDE_BIN is the one absolute path of the claude this script launches. CLAUDE_RAN is that path once _run_case has
+# started the case's claude (empty until then): a record written after the launch names that binary, one written before
+# it names none. The core never resolves a binary itself.
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
+CLAUDE_BIN=""
 CLAUDE_RAN=""
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness orchestrator-skills --case "$1" \
@@ -346,7 +350,8 @@ _rec() {
 }
 _abort() { echo "$1" >&2; exit 2; }
 
-for tool in claude jq git zsh; do
+CLAUDE_BIN="$(borg_abs_bin claude)" || _abort "claude not found on PATH; the live run cannot start"
+for tool in jq git zsh; do
     command -v "$tool" >/dev/null 2>&1 || _abort "$tool not found on PATH; the live run cannot start"
 done
 command -v "$PYTHON" >/dev/null 2>&1 || _abort "interpreter '$PYTHON' not found"
@@ -417,9 +422,9 @@ _run_case() {
 
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/before.json"
     # BORG_PATH_PREFIX keeps the sandbox bin in front if a skill reaches borg.zsh, which rebuilds PATH at startup.
-    CLAUDE_RAN="$(command -v claude)"
+    CLAUDE_RAN="$CLAUDE_BIN"
     ( cd "$sb/repo" && env ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin" \
-        claude "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt" )
+        "$CLAUDE_BIN" "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt" )
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/after.json"
 
     jq -nc --arg case "$c" --arg sandbox "$sb" --arg plugin "$PLUGIN" --argjson expect "$(_expect "$c" "$sb")" \

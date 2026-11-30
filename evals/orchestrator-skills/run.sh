@@ -412,7 +412,8 @@ _plant_run() {
 
 # The BG1 hook allows exactly one file; the model may spell its path with or without /private (the harness records the
 # physical one) or with a doubled slash, and any other file must stay undecided.
-# The one table (canon-cases.tsv) drives check.py's _canon_path and the hook's canon(): a disagreement is a failure here.
+# The one table (canon-cases.tsv) drives check.py's _canon_path and the hook's canon(): a disagreement is a failure
+# here.
 _canon_cases() {
     local table="$HERE/canon-cases.tsv" input expected got n=0 hook_bad=0
     "$PYTHON" "$HERE/check.py" canon "$table" > "$OUT/canon.txt" 2>&1
@@ -442,22 +443,7 @@ _allow_write_cases() {
     fi
     local doubled="/private/var/folders/zz/T//sb/repo/.claude/settings.local.json"
     local unprefixed="/var/folders/zz/T/sb/repo/.claude/settings.local.json"
-    # The spellings are literals, not a ${var/pat/rep} rewrite: bash 3.2 (macOS /bin/bash) keeps the backslashes of
-    # `T\/\/sb` and bash 5 does not, and a payload with literal backslashes only passed because JSON decodes `\/`.
-    local collapsed
-    collapsed="$(printf '%s' "$doubled" | sed 's#//*#/#g')"
-    case "$doubled" in
-        *T//sb/*) ;;
-        *) bad "ALLOWWRITE the doubled spelling under test has no doubled slash: $doubled"; return 0 ;;
-    esac
-    if [ "${want#/private}" != "$unprefixed" ] || [ "$collapsed" != "$want" ]; then
-        bad "ALLOWWRITE the spellings under test are not the intended ones (unprefixed $unprefixed, doubled $doubled)"
-        return 0
-    fi
     for path in "$want" "$unprefixed" "$doubled"; do
-        case "$path" in
-            *\\*) bad_n=1; bad "ALLOWWRITE the payload path holds a backslash: $path"; continue ;;
-        esac
         out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
         case "$out" in
             *'"behavior":"allow"'*) ;;
@@ -507,15 +493,24 @@ _sanitize_cases() {
     else
         bad "sanitize left the init event or a session id in the stream"
     fi
-    # A sandbox the harness recorded by its physical path (pwd -P): the model may report either spelling of it.
-    for label in /private/var/folders/zz/T/sbplant /private/tmp/sbplant; do
+    # A sandbox the harness recorded by its physical path (pwd -P): the model may report any spelling the canonicalizer
+    # folds: with or without /private, and with a doubled slash (a TMPDIR ending in "/" gives `T//sb`). Each must be
+    # redacted whole and the recording accepted, and the text around the path must stay as written.
+    local spelling physical
+    for spelling in /var/folders/zz/T/sbplant /var/folders/zz/T//sbplant /private/var/folders/zz/T/sbplant \
+        /private/var/folders/zz/T//sbplant /tmp/sbplant /tmp//sbplant /private/tmp//sbplant; do
+        case "$spelling" in
+            *folders*) physical=/private/var/folders/zz/T/sbplant ;;
+            *) physical=/private/tmp/sbplant ;;
+        esac
         rm -rf "$OUT/plant" "$OUT/plant-out"
-        _plant_run "$OUT/plant" "wrote ${label#/private}/repo/x" "$label"
+        _plant_run "$OUT/plant" "wrote $spelling/repo/x ok" "$physical"
         if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
-            && ! grep -q 'sbplant' "$OUT/plant-out/RS1.stream.jsonl"; then
-            ok "sanitize redacts the unprefixed spelling of a physical sandbox path ($label)"
+            && ! grep -q 'sbplant' "$OUT/plant-out/RS1.stream.jsonl" \
+            && grep -q 'wrote /sandbox/repo/x ok' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts the spelling $spelling of the physical sandbox $physical"
         else
-            bad "sanitize failed on the unprefixed spelling of $label -- $(head -1 "$OUT/plant-alias.txt")"
+            bad "sanitize failed on the spelling $spelling of $physical -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
 }

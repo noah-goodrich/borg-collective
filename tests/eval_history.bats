@@ -51,15 +51,19 @@ setup() {
     ln -sf "$real" "$BATS_TEST_TMPDIR/bin/python3"
     run env PATH="$BATS_TEST_TMPDIR/bin" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" "$(command -v bash)" "$BORG_HOME/evals/link-next/live.sh"
     [ "$status" -eq 2 ]
-    run jq -r '"\(.harness)/\(.case) \(.verdict) \(.reason)"' "$BORG_EVAL_HISTORY"
-    [ "$output" = "link-next/preflight error claude CLI not found on PATH" ]
+    run jq -r '"\(.harness)/\(.case) \(.verdict) \(.reason) \(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "link-next/preflight error claude CLI not found on PATH null" ]
 }
 
 _stub_claude_bin() {
-    local dir="$1" version="$2" plugin_rc="${3:-0}"
+    local dir="$1" version="$2" plugin_rc="${3:-0}" partial="${4:-}" body=""
     mkdir -p "$dir"
-    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "%s (Claude Code)" ;;\n    plugin) exit %s ;;\nesac\n' \
-        "$version" "$plugin_rc" > "$dir/claude"
+    if [ -n "$partial" ]; then
+        body='while [ $# -gt 0 ]; do [ "$1" = --output-dir ] && out="$2"; shift; done; mkdir -p "$out"; '
+        body="$body"'echo "{\"partialReason\":\"cost_ceiling\"}" > "$out/aggregate-result.json"; '
+    fi
+    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "%s (Claude Code)" ;;\n    plugin) %sexit %s ;;\nesac\n' \
+        "$version" "$body" "$plugin_rc" > "$dir/claude"
     chmod +x "$dir/claude"
 }
 
@@ -73,18 +77,85 @@ _stub_claude_bin() {
     [ "$output" = "error:runner interrupted (exit 130):6.6.6" ]
 }
 
-@test "link-next live.sh: a fail and a skip after the launch name the binary, a preflight abort names none" {
+@test "link-next live.sh: a fail and a skip after the launch each name the binary that ran" {
     _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6 1
     run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" \
         bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
     run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
     [ "$output" = "fail:6.6.6" ]
     rm "$BORG_EVAL_HISTORY"
+    _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6 2 ceiling
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" \
+        bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
+    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "skip:6.6.6" ]
+}
+
+@test "link-next live.sh: a relative PATH entry still records the version of the claude that ran" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/rel/bin" 6.6.6 130
+    cd "$BATS_TEST_TMPDIR/rel"
+    run env PATH="bin:$PATH" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" \
+        bash "$BORG_HOME/evals/link-next/live.sh" --case next-rows-chooser
+    [ "$status" -eq 1 ]
+    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "error:6.6.6" ]
+}
+
+# A copy of the checkout for a harness that rm -rf's its own evals/*/out, and a stub claude that answers the probe, a
+# plain `-p` (one result object) and --version.
+_checkout_copy() {
+    SANDBOX="$BATS_TEST_TMPDIR/checkout"
+    mkdir -p "$SANDBOX" "$BATS_TEST_TMPDIR/stubbin"
+    rsync -a --exclude=.git --exclude=.venv --exclude=node_modules --exclude='evals/*/out' "$BORG_HOME/" "$SANDBOX/"
+    cat > "$BATS_TEST_TMPDIR/stubbin/claude" <<'STUB'
+#!/bin/sh
+case "$*" in
+  --version*) echo "6.6.6 (Claude Code)"; exit 0 ;;
+  *"reply with the single word READY"*) echo READY; exit 0 ;;
+esac
+printf '{"type":"result","subtype":"success","total_cost_usd":0.1,"num_turns":1,"usage":{},"modelUsage":{}}\n'
+STUB
+    chmod +x "$BATS_TEST_TMPDIR/stubbin/claude"
+}
+
+@test "lifecycle-manifests run.sh: a launched case names the claude that ran, a refused launch names none" {
+    _checkout_copy
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
+        bash "$SANDBOX/evals/lifecycle-manifests/run.sh"
+    run jq -r 'select(.case == "P1") | .cli_version' "$BORG_EVAL_HISTORY"
+    [ "$output" = "6.6.6" ]
+    rm "$BORG_EVAL_HISTORY"
+    sed -i.bak 's/Objective: %s/Objective: manifest %s/' "$SANDBOX/evals/lifecycle-manifests/fixtures.sh"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
+        bash "$SANDBOX/evals/lifecycle-manifests/run.sh"
+    run jq -r 'select(.case == "P1") | .cli_version' "$BORG_EVAL_HISTORY"
+    [ "$output" = "null" ]
+}
+
+@test "agent-gates live.sh: a retry whose setup fails keeps the version of the claude attempt 1 ran" {
+    _checkout_copy
     local real
     real="$(command -v python3)"
-    mkdir -p "$BATS_TEST_TMPDIR/bin"
-    ln -sf "$real" "$BATS_TEST_TMPDIR/bin/python3"
-    run env PATH="$BATS_TEST_TMPDIR/bin" BORG_EVAL_HISTORY="$BORG_EVAL_HISTORY" "$(command -v bash)" "$BORG_HOME/evals/link-next/live.sh"
-    run jq -r '"\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
-    [ "$output" = "error:null" ]
+    {
+        printf '#!/bin/sh\nif [ "$2" = setup ]; then\n    n=$(cat "%s/n" 2>/dev/null || echo 0)\n' "$BATS_TEST_TMPDIR"
+        printf '    echo $((n + 1)) > "%s/n"\n' "$BATS_TEST_TMPDIR"
+        printf '    [ "$n" -ge 1 ] && { echo "setup failed" >&2; exit 1; }\n'
+        printf 'fi\nexec "%s" "$@"\n' "$real"
+    } > "$BATS_TEST_TMPDIR/py"
+    chmod +x "$BATS_TEST_TMPDIR/py"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" BORG_EVAL_REPO="$SANDBOX" BORG_EVAL_PYTHON="$BATS_TEST_TMPDIR/py" \
+        bash "$SANDBOX/evals/agent-gates/live.sh" --case NP3
+    [ "$(cat "$BATS_TEST_TMPDIR/n")" -ge 2 ]
+    run jq -r 'select(.case == "NP3") | "\(.verdict):\(.cli_version)"' "$BORG_EVAL_HISTORY"
+    [ "$output" = "error:6.6.6" ]
+}
+
+@test "session-load run.sh: a relative BORG_EVAL_CLAUDE launches and records the version of the claude that ran" {
+    _checkout_copy
+    mkdir -p "$BATS_TEST_TMPDIR/rel"
+    cp "$BATS_TEST_TMPDIR/stubbin/claude" "$BATS_TEST_TMPDIR/rel/claude"
+    cd "$BATS_TEST_TMPDIR"
+    run env BORG_EVAL_CLAUDE=rel/claude BORG_EVAL_REPO="$SANDBOX" bash "$SANDBOX/evals/session-load/run.sh"
+    run jq -r '.cli_version' "$BORG_EVAL_HISTORY"
+    [ "${lines[0]}" = "6.6.6" ]
 }

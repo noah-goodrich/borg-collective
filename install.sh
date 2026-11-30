@@ -396,7 +396,7 @@ info "  launchd agent bootstrapped (runs daily; logs -> $LOG_DIR/memory-gate.{st
 info "  kickstarting first run..."
 launchctl kickstart -k "gui/$UID/$MEMORY_GATE_LABEL" 2>/dev/null || true
 
-# ── 3d2. Weekly eval sweep (opt-in: it SPENDS MONEY, at most $10 a run) ──────
+# ── 3d2. Weekly eval sweep (opt-in: it SPENDS MONEY, capped by sweep_cap_usd) ──────
 #
 # BORG_EVAL_SWEEP=1 installs and bootstraps the agent; BORG_EVAL_SWEEP=0 is the teardown (booted out, plist
 # removed); unset leaves whatever is there alone. Opt-in, like borg-pr-watch, because a paid job must not appear on

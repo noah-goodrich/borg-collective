@@ -37,3 +37,20 @@ borg_resolve_claude_bin() {
     unset BORG_CLAUDE_BIN
     return 1
 }
+
+# borg_abs_bin [NAME_OR_PATH] -- print the ABSOLUTE PHYSICAL path of the executable `command -v` finds for NAME_OR_PATH
+# (default: claude). `command -v` hands back a relative path when PATH holds a relative entry or NAME_OR_PATH is
+# relative, and a history record given a relative path drops its version; this makes the path absolute (directory
+# resolved with pwd -P) so a harness can launch exactly that path and pass the same path as --claude-bin. Prints
+# nothing and returns 1 when nothing executable is found (a builtin or function has no file to run). Bash 3.2 safe.
+borg_abs_bin() {
+    local _p _d
+    _p="$(command -v "${1:-claude}" 2>/dev/null)" || return 1
+    [ -n "$_p" ] && [ -f "$_p" ] && [ -x "$_p" ] || return 1
+    case "$_p" in
+        */*) _d="${_p%/*}"; [ -n "$_d" ] || _d=/ ;;
+        *) _d=. ;;
+    esac
+    _d="$(cd "$_d" 2>/dev/null && pwd -P)" || return 1
+    printf '%s/%s\n' "${_d%/}" "${_p##*/}"
+}

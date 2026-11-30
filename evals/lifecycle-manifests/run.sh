@@ -67,6 +67,12 @@ source "$HERE/fixtures.sh"
 
 # THE INTERPRETER IS AN INPUT, derived like `$REPO` -- see `_eval_python` for the ladder.
 PYTHON="$(_eval_python "$REPO")"
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
+# CLAUDE_BIN is the one absolute path of the claude this run probes and launches (set once, below). CLAUDE_RAN is that
+# path once a case's claude process has started, and is empty before: _rec stamps it on the case's record and clears it.
+CLAUDE_BIN=""
+CLAUDE_RAN=""
 
 # GUARD BEFORE THE rm -rf. A mis-derived or mis-overridden REPO must not be able to point the
 # cleanup at an arbitrary directory. `borg.zsh` is the marker because it is TRACKED and sits at the
@@ -117,10 +123,10 @@ _rec() {
     if [ "$verdict" = fail ] && [ -n "$result" ] && [ ! -s "$result" ]; then
         verdict=error; reason="no result captured"
     fi
-    # model_off is empty only on the path that launches `claude -p` for the cases, so every record written with it
-    # empty follows a launch and names the claude PATH resolves; a record with it set (skip, unavailable) names none.
-    local ran=""
-    [ -z "$model_off" ] && ran="$(command -v claude)"
+    # CLAUDE_RAN is set by _run_skill only after its launch, so a refused prompt, a skip and an unavailable claude
+    # name no binary. A case writes one record, so it is cleared once read.
+    local ran="$CLAUDE_RAN"
+    CLAUDE_RAN=""
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness lifecycle-manifests \
         --case "$case_id" --verdict "$verdict" --reason "$reason" --repo "$REPO" ${result:+--result "$result"} \
         ${ran:+--claude-bin "$ran"} \
@@ -182,9 +188,10 @@ EVAL_EFFORT="${EVAL_EFFORT:-xhigh}"
 EVAL_ALLOWED_TOOLS='Bash(PYTHONPATH=*) Bash(BORG_PLANSTATE_SUITE_TIMEOUT=*) Bash(borg:*) Bash(python3:*) Bash(command:*) Bash(xargs:*) Bash(readlink:*) Bash(dirname:*) Bash(git:*) Bash(gh:*) Bash(test:*) Bash(ls:*) Bash(cat:*) Bash(mkdir:*)'
 if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
-elif ! command -v claude >/dev/null 2>&1; then
+elif ! CLAUDE_BIN="$(borg_abs_bin claude)"; then
     model_off="claude unavailable"
-elif ! probe="$(claude -p 'reply with the single word READY and nothing else' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
+elif ! probe="$("$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
+        --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
      || ! printf '%s' "$probe" | grep -q 'READY'; then
     echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
     model_off="claude unavailable"
@@ -268,8 +275,9 @@ _run_skill() {
     # startup (so a non-interactive shebang run has one), which put the REAL `gh` ahead of the sandbox's
     # stub whenever a skill ran `borg checkpoint-prepare`: the prepare step then asked real GitHub about a
     # temp-dir repository and reported "no pull request for this branch". Measured 2026-10-30.
+    CLAUDE_RAN="$CLAUDE_BIN"
     ( cd "$dir" && PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
-        claude -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" --permission-mode acceptEdits \
+        "$CLAUDE_BIN" -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" --permission-mode acceptEdits \
             --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
             ${EVAL_PLUGIN_DIR:+--plugin-dir "$EVAL_PLUGIN_DIR"} \
             ${EVAL_MAX_BUDGET_USD:+--max-budget-usd "$EVAL_MAX_BUDGET_USD"} \
