@@ -175,7 +175,7 @@ def latest_counts(bodies: list[str]) -> Counts:
 
     Raises ValueError when that comment does not parse: a counter nobody can read must not restart at zero.
     """
-    mine = [body for body in bodies if body.startswith(COUNTER_PREFIX)]
+    mine = [body.strip() for body in bodies if body.strip().startswith(COUNTER_PREFIX)]
     if not mine:
         return Counts()
     for numbers in _COUNTER.findall(mine[-1]):

@@ -89,7 +89,7 @@ one_action_per_code() {
     region '^4[.] [*][*]CI must be green' '^5[.] ' | grep -q 'set the Bash tool timeout to 600000 ms'
 }
 
-@test "borg-verify: item 5 calls borg pr land with --sha and --diff and names one action for every documented exit code" {
+@test "borg-verify: item 5 calls borg pr land with --sha and --diff, one action per documented exit code" {
     local item codes
     item="$(region '^5[.] [*][*]Land the merge' '^## ')"
     echo "$item" | grep -q 'borg pr land <PR-number> --repo <owner/repo> --sha <sha> --diff <diff-file>'
@@ -189,7 +189,7 @@ one_action_per_code() {
     [ "$(sed -n "${line}p" "$VERIFY" | awk '{print length($0)}')" -le 100 ]
 }
 
-@test "borg-verify: the only --admin merge is borg-collective's own contract-macos rule, ordered after the final gate call" {
+@test "borg-verify: the only --admin merge is borg-collective's contract-macos rule, after the final gate call" {
     local merges rule
     merges="$(grep -n 'gh pr merge .*--admin' "$VERIFY")"
     [ "$(echo "$merges" | wc -l)" -eq 1 ]

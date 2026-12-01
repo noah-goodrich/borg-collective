@@ -631,6 +631,13 @@ def test_tally_starts_from_zero_and_posts_the_new_counters(fake, capsys):
     assert posted(fake) == [counter(1, 0, 0, V)]
 
 
+def test_tally_reads_a_hand_edited_counter_comment_that_starts_with_whitespace(fake, capsys):
+    bodies = (counter(1, 0, 0), "\n  " + counter(2, 1, 1) + "\n")
+    fake.scenario(views={"9": [comments(*bodies)]})
+    assert run(capsys, "tally", "9", "--head-move", "--sha", V, "--json")[0] == 0
+    assert posted(fake) == [counter(2, 2, 1, V)]
+
+
 def test_tally_carries_the_latest_counter_comment_and_skips_other_borg_verify_comments(fake, capsys):
     bodies = (counter(1, 0, 0), counter(2, 1, 1), "borg-verify: contract-macos local run passed at abc")
     fake.scenario(views={"9": [comments(*bodies)]})
