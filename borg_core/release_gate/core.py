@@ -51,6 +51,8 @@ def derive_plugin_paths(build_text: str, source: str) -> list[str]:
     if len(hooks) == 0:
         raise GateError(f"derive plugin paths: no $HOOKS_SRC/<file> found in {source}.")
     libs = _scrape_sources("LIB_SRC", "lib", code)
+    if len(libs) == 0:
+        raise GateError(f"derive plugin paths: no $LIB_SRC/<file> found in {source}.")
     return sorted(set(hooks + libs + [SKILLS_GLOB, AGENTS_GLOB, BUILD_SCRIPT]))
 
 
@@ -149,8 +151,8 @@ def compare_semver(a: str, b: str) -> int:
 
 
 def has_label(labels: str, wanted: str = UNRELEASED_LABEL) -> bool:
-    """True when `wanted` is exactly one of the comma separated labels."""
-    return wanted in labels.split(",")
+    """True when `wanted` is one of the comma separated labels, compared stripped and case-folded."""
+    return wanted.strip().casefold() in (label.strip().casefold() for label in labels.split(","))
 
 
 def _is_tagged(version: str, tags: list[str]) -> bool:

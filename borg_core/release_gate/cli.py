@@ -29,11 +29,21 @@ def _check(root: Path, base: str, head: str, labels: str) -> int:
     return 0 if verdict.passed else 1
 
 
+def _usage_ok(command: str, args: list[str]) -> bool:
+    """`paths` takes nothing; `check` takes BASE HEAD [LABELS], BASE and HEAD non-empty and not starting with `-`
+    (git would read such a ref as an option)."""
+    if command == "paths":
+        return len(args) == 1
+    if command == "check":
+        return 3 <= len(args) <= 4 and all(ref and not ref.startswith("-") for ref in args[1:3])
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     args = list(sys.argv[1:] if argv is None else argv)
     command = args[0] if args else ""
-    if command not in ("paths", "check") or (command == "check" and (len(args) < 3 or not args[1] or not args[2])):
+    if not _usage_ok(command, args):
         print(USAGE, file=sys.stderr)
         return 2
     try:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 
 from borg_core.release_gate import core, shell
 
-BUILD = '_b "$HOOKS_SRC/bash-guard.sh" "$HOOKS_DST/bash-guard.sh" 0\n'
+BUILD = '_b "$HOOKS_SRC/bash-guard.sh" "$HOOKS_DST/bash-guard.sh" 0\n_l "$LIB_SRC/x.sh"\n'
 
 
 def _git(root: Path, *args: str) -> None:
@@ -51,6 +52,19 @@ def test_plugin_paths_missing_script_and_bad_ref_fail_closed(repo):
         shell.plugin_paths(repo, "nope")
     (repo / "scripts/build-plugin.sh").unlink()
     with pytest.raises(core.GateError, match="build-plugin.sh is missing"):
+        shell.plugin_paths(repo)
+
+
+def test_a_non_utf8_build_script_is_a_named_gate_error(repo):
+    (repo / "scripts/build-plugin.sh").write_bytes(b"\xff\xfe not utf-8")
+    with pytest.raises(core.GateError, match="derive plugin paths: could not read .*build-plugin.sh"):
+        shell.plugin_paths(repo)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_build_script_is_a_named_gate_error(repo):
+    (repo / "scripts/build-plugin.sh").chmod(0)
+    with pytest.raises(core.GateError, match="derive plugin paths: could not read .*build-plugin.sh"):
         shell.plugin_paths(repo)
 
 

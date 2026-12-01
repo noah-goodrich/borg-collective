@@ -24,7 +24,19 @@ def stub(monkeypatch):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["bogus"], ["check"], ["check", "main"], ["check", "", "head"], ["check", "base", ""], ["check", "", ""]],
+    [
+        [],
+        ["bogus"],
+        ["check"],
+        ["check", "main"],
+        ["check", "", "head"],
+        ["check", "base", ""],
+        ["check", "", ""],
+        ["check", "--output=x", "head"],
+        ["check", "base", "-h"],
+        ["paths", "extra"],
+        ["check", "base", "head", "", "extra"],
+    ],
 )
 def test_usage_exits_2(capsys, argv):
     assert cli.main(argv) == 2

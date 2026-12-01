@@ -408,6 +408,35 @@ set_base() { # <version> [tag]
     [[ "$output" == *"usage:"* ]]
 }
 
+@test "a build-plugin.sh that yields no lib paths fails closed, naming the step" {
+    printf '#!/usr/bin/env bash\n_b "$HOOKS_SRC/bash-guard.sh"\n' > "$R/scripts/build-plugin.sh"
+    commit_file skills/x/SKILL.md b
+    run gate check main pr ""
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no \$LIB_SRC/<file> found"* ]]
+}
+
+@test "a CDPATH naming a directory with its own scripts/ never redirects the wrapper" {
+    mkdir -p "${BATS_TEST_TMPDIR}/cdp/scripts"
+    cd "${BATS_TEST_DIRNAME}/.."
+    CDPATH="${BATS_TEST_TMPDIR}/cdp" run scripts/release-gate.sh paths
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"hooks/borg-nanoprobe-guard.sh"* ]] || false
+    [[ "$output" != *"cdp"* ]]
+}
+
+@test "a BASE or HEAD starting with a dash, or an extra argument, is usage exit 2" {
+    run gate check "--output=${BATS_TEST_TMPDIR}/pwned" pr ""
+    [ "$status" -eq 2 ]
+    [ ! -e "${BATS_TEST_TMPDIR}/pwned" ]
+    run gate check main -h ""
+    [ "$status" -eq 2 ]
+    run gate paths extra
+    [ "$status" -eq 2 ]
+    run gate check main pr "" extra
+    [ "$status" -eq 2 ]
+}
+
 @test "an agents/ dotfile is not plugin content (build-plugin.sh's bash glob skips it)" {
     commit_file agents/.draft.md b
     run gate check main pr ""

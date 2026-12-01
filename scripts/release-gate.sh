@@ -11,6 +11,7 @@
 # value is overwritten. It runs from that repository's root so `python3 -m` imports that repository's borg_core, not
 # one in the caller's working directory (`-P` would do it but needs python 3.11).
 set -u
+unset CDPATH
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="${here%/*}"

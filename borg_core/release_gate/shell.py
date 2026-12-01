@@ -50,7 +50,11 @@ def plugin_paths(root: Path, ref: str = "") -> list[str]:
         build = root / BUILD_SCRIPT
         if not build.is_file():
             raise GateError(f"derive plugin paths: {build} is missing.")
-        source, text = str(build), build.read_text(encoding="utf-8")
+        source = str(build)
+        try:
+            text = build.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise GateError(f"derive plugin paths: could not read {build} ({exc}).") from exc
     return derive_plugin_paths(text, source)
 
 

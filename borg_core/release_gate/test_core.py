@@ -76,6 +76,11 @@ def test_derive_plugin_paths_fails_closed_without_hooks():
         core.derive_plugin_paths("#!/usr/bin/env bash\necho nothing\n", "X")
 
 
+def test_derive_plugin_paths_fails_closed_without_libs():
+    with pytest.raises(core.GateError, match=r"derive plugin paths: no \$LIB_SRC/<file> found in X"):
+        core.derive_plugin_paths('_b "$HOOKS_SRC/a.sh" "$HOOKS_DST/a.sh" 0\n', "X")
+
+
 @pytest.mark.parametrize(
     ("path", "want"),
     [
@@ -120,6 +125,11 @@ def test_label_must_match_exactly():
     assert core.has_label("bug,unreleased")
     assert not core.has_label("not-unreleased")
     assert not core.has_label("")
+
+
+@pytest.mark.parametrize("labels", ["Unreleased", "bug, unreleased", " UNRELEASED ,bug", "unreleased\t"])
+def test_label_compares_stripped_and_casefolded(labels):
+    assert core.has_label(labels)
 
 
 def test_bump_past_base_untagged_passes():
@@ -180,10 +190,10 @@ def test_read_errors_propagate():
 
 def test_derive_plugin_paths_accepts_the_quoted_variable_forms():
     text = (
-        "_b \"$HOOKS_SRC\"/quoted.sh x\n"
-        "_b \"${HOOKS_SRC}\"/bracequoted.sh x\n"
-        "y=\"$LIB_SRC\"/qlib.sh\n"
-        "z=\"${LIB_SRC}\"/bqlib.sh\n"
+        '_b "$HOOKS_SRC"/quoted.sh x\n'
+        '_b "${HOOKS_SRC}"/bracequoted.sh x\n'
+        'y="$LIB_SRC"/qlib.sh\n'
+        'z="${LIB_SRC}"/bqlib.sh\n'
     )
     paths = core.derive_plugin_paths(text, "X")
     for want in ("hooks/quoted.sh", "hooks/bracequoted.sh", "lib/qlib.sh", "lib/bqlib.sh"):
@@ -218,5 +228,11 @@ def test_agents_dotfiles_never_ship_and_never_trip_the_gate():
 
 
 def test_manifest_skills_reads_a_tree_listing():
-    listing = ["skills/x/SKILL.md", "skills/y/references/SKILL.md", "skills/SKILL.md", "skills/z/skill.md", "skills/w/SKILL.md"]
+    listing = [
+        "skills/x/SKILL.md",
+        "skills/y/references/SKILL.md",
+        "skills/SKILL.md",
+        "skills/z/skill.md",
+        "skills/w/SKILL.md",
+    ]
     assert core.manifest_skills(listing) == {"x", "w"}
