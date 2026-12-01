@@ -271,7 +271,8 @@ def test_an_ask_whose_text_cannot_be_read_covers_the_turn(tmp_path):
 
 
 def _peer(uuid):
-    return _user("hello from another session", origin={"kind": "peer"}, uuid=uuid)
+    """A peer message as real transcripts hold it: a meta entry with the origin and no content."""
+    return {"type": "user", "message": {"role": "user"}, "isMeta": True, "uuid": uuid, "origin": {"kind": "peer"}}
 
 
 def test_a_peer_driven_session_that_ends_two_turns_with_lists_blocks_both(tmp_path):
@@ -287,6 +288,13 @@ def test_a_peer_driven_session_that_ends_two_turns_with_lists_blocks_both(tmp_pa
 def test_an_old_ask_does_not_exempt_a_turn_a_peer_message_opened(tmp_path):
     entries = [*_asked("Asked #97 above."), _peer("p1"), _assistant(_text(DECISION))]
     assert _blocks(_payload(tmp_path, entries))
+
+
+def test_other_meta_entries_open_no_turn(tmp_path):
+    hook_output = _user("hook output", isMeta=True, uuid="m1")
+    reminder = _user([_text("<system-reminder>x</system-reminder>")], isMeta=True, uuid="m2")
+    for meta in (hook_output, reminder):
+        assert hook.verdict(_payload(tmp_path, _asked_then(meta))) is None
 
 
 def test_an_injected_entry_after_a_tool_result_stays_in_the_turn(tmp_path):
@@ -340,7 +348,8 @@ def _full_ask(**fields):
 
 def test_a_ref_that_is_only_reported_is_not_unasked(tmp_path):
     final = "Merged #10 earlier. Decide: #12 merge or close?"
-    assert hook.verdict(_payload(tmp_path, _asked(final, ask=_ask_for("Merge or close #12? It blocks the release.")))) is None
+    ask = _ask_for("Merge or close #12? It blocks the release.")
+    assert hook.verdict(_payload(tmp_path, _asked(final, ask=ask))) is None
 
 
 @pytest.mark.parametrize(
@@ -401,3 +410,33 @@ def test_a_prompt_that_cannot_be_found_is_judged_with_no_ask_credit(tmp_path, mo
     assert hook.verdict(payload) is None
     paint = [_user("/borg-link", uuid="u1"), *_bulk(30), _assistant(_text("Decide: A or B"))]
     assert _blocks(_payload(tmp_path, paint, session_id="s2"))
+
+
+# Round 6 (PR 553): one backward read, and the asks inside a window that holds no turn start.
+def test_a_long_turn_is_read_backwards_once_and_each_line_parsed_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "TAIL_BYTES", 50_000)
+    monkeypatch.setattr(hook, "MAX_BYTES", 2_000_000)
+    head = [_user("what is open?", origin={"kind": "human"}, uuid="u1"), _assistant(ASK_97), _user([RESULT])]
+    final = "Asked #97 above.\n\nNeeds Noah: #98, #99 merge or close"
+    entries = [*head, *_bulk(150, 10_000), _assistant(_text(final))]
+    payload = _payload(tmp_path, entries)
+    assert os.path.getsize(payload["transcript_path"]) > 1_000_000
+    parsed = []
+    original = hook._event
+    monkeypatch.setattr(hook, "_event", lambda entry: parsed.append(1) or original(entry))
+    assert _blocks(payload)
+    assert len(parsed) <= len(entries)
+    covered = [*head, *_bulk(150, 10_000), _assistant(_text("Needs Noah: #97 close or restate"))]
+    assert hook.verdict(_payload(tmp_path, covered, session_id="s2")) is None
+
+
+def test_the_asks_inside_a_window_with_no_turn_start_still_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook, "MAX_BYTES", hook.TAIL_BYTES)
+    head = [_user("what is open?", origin={"kind": "human"}, uuid="u1")]
+    tail = [_assistant(ASK_97), _user([RESULT])]
+    covered = [*head, *_bulk(30), *tail, _assistant(_text("Asked #97 above.\n\nNeeds Noah: #97 close or restate"))]
+    payload = _payload(tmp_path, covered)
+    assert os.path.getsize(payload["transcript_path"]) > hook.TAIL_BYTES
+    assert hook.verdict(payload) is None
+    other = [*head, *_bulk(30), *tail, _assistant(_text("Asked #97 above.\n\nNeeds Noah: #98 merge or close"))]
+    assert _blocks(_payload(tmp_path, other, session_id="s2"))

@@ -74,6 +74,7 @@ class _Event(NamedTuple):
     text: str
     names: frozenset[str]
     asked: str
+    key: str = ""
 
 
 class _Turn(NamedTuple):
@@ -89,16 +90,6 @@ class _Turn(NamedTuple):
 
 def _split(text: str) -> list[str]:
     return text.splitlines()
-
-
-def _tail_lines(path: str, window: int = TAIL_BYTES) -> tuple[list[str], bool]:
-    """The last `window` bytes of a file as lines, the first (possibly cut) line dropped, and whether it was cut."""
-    with open(path, "rb") as handle:
-        size = handle.seek(0, os.SEEK_END)
-        handle.seek(max(0, size - window))
-        raw = handle.read().decode("utf-8", errors="replace")
-    lines = _split(raw)
-    return (lines[1:], True) if size > window else (lines, False)
 
 
 def _blocks(content: Any) -> list[dict[str, Any]]:
@@ -176,11 +167,18 @@ def _event(entry: dict[str, Any]) -> _Event | None:
         names = {n for n in map(_tool_name, blocks) if n}
         names |= {f"skill:{n}" for n in map(_skill_name, blocks) if n}
         return _Event("assistant", text, frozenset(names), " ".join(filter(None, map(_ask_text, blocks))))
-    if role != "user" or entry.get("isMeta"):
+    if role != "user" or (entry.get("isMeta") and not _is_peer(entry)):
         return None
     if any(b.get("type") == "tool_result" for b in blocks):
         return _Event("result", "", frozenset(), "")
     return _user_event(entry, blocks)
+
+
+def _is_peer(entry: dict[str, Any]) -> bool:
+    """True for a peer message (another session or subagent hand-back). The harness writes it as a meta entry with
+    `origin.kind` `peer`, unlike hook output and system reminders, which are meta too and open nothing."""
+    origin = entry.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") == "peer"
 
 
 def _user_event(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> _Event | None:
@@ -223,6 +221,11 @@ def _is_image_prompt(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> boo
     return any(b.get("type") == "image" for b in blocks)
 
 
+def _opens(events: list[_Event], index: int) -> bool:
+    """True when the event at `index` opens a turn: a prompt, or an injected entry that `_opens_turn`."""
+    return events[index].kind == "prompt" or (events[index].kind == "injected" and _opens_turn(events, index))
+
+
 def _opens_turn(events: list[_Event], index: int) -> bool:
     """True when the injected entry at `index` starts a turn: the assistant had ended a run just before it (not a tool
     result, which is mid-turn) and answers it after. A trailing one, answered by nothing, opens nothing."""
@@ -233,37 +236,42 @@ def _opens_turn(events: list[_Event], index: int) -> bool:
     )
 
 
-def _scan(lines: list[str], truncated: bool = False) -> _Turn:
-    """The current `_Turn` from transcript lines of either format: the final assistant message, whether the turn asked,
-    the text of its questions, whether it is a /borg-link paint, and the key of the entry that opened it.
-
-    `truncated` says `lines` is only the tail of the transcript. With no turn start in it the turn's start, an earlier
-    ask and the borg-link prompt are out of the window: the turn comes back `lost`, with no ask credit, for the caller
-    to read further back (`_read_turn`) or to judge as it is."""
+def _parse(lines: list[str]) -> list[_Event]:
+    """The `_Event`s of transcript lines of either format; an event that can open a turn carries its key."""
     events: list[_Event] = []
-    keys: list[str] = []
     for raw in lines:
         try:
             entry = json.loads(raw)
         except ValueError:
             continue
         event = _event(entry) if isinstance(entry, dict) else None
+        if event and event.kind in ("prompt", "injected"):
+            event = event._replace(key=_turn_key(entry, event.text or json.dumps(entry.get("message", entry))))
         if event:
             events.append(event)
-            opens = event.kind in ("prompt", "injected")
-            keys.append(_turn_key(entry, event.text or json.dumps(entry.get("message", entry))) if opens else "")
-    start = max(
-        (i for i, e in enumerate(events) if e.kind == "prompt" or (e.kind == "injected" and _opens_turn(events, i))),
-        default=-1,
-    )
-    if truncated and start < 0:
-        return _Turn(_final_text(events), False, "", False, "", True)
+    return events
+
+
+def _scan(lines: list[str], truncated: bool = False) -> _Turn:
+    """The current `_Turn` from transcript lines: see `_turn_of`."""
+    return _turn_of(_parse(lines), truncated)
+
+
+def _turn_of(events: list[_Event], truncated: bool = False) -> _Turn:
+    """The current `_Turn` of `events`: the final assistant message, whether the turn asked, the text of its questions,
+    whether it is a /borg-link paint, and the key of the entry that opened it.
+
+    `truncated` says `events` is only the tail of the transcript. With no turn start in it the turn's start and the
+    borg-link prompt are out of the window: the turn comes back `lost` for the caller to judge as it is. The asks and
+    borg-link Skill calls inside the window still count, as the turn's own."""
+    start = max((i for i in range(len(events)) if _opens(events, i)), default=-1)
     turn = events[start + 1 :]
     prompt = events[start].text if start >= 0 and events[start].kind == "prompt" else ""
     skills = {name[len("skill:") :] for event in turn for name in event.names if name.startswith("skill:")}
     asked = any(event.names & core.ASK_TOOL_NAMES for event in turn)
     ask_text = " ".join(event.asked for event in turn if event.asked)
-    return _Turn(_final_text(turn), asked, ask_text, _is_board_paint(prompt, skills), keys[start] if start >= 0 else "")
+    key = events[start].key if start >= 0 else ""
+    return _Turn(_final_text(turn), asked, ask_text, _is_board_paint(prompt, skills), key, truncated and start < 0)
 
 
 def _final_text(turn: list[_Event]) -> str:
@@ -295,16 +303,27 @@ def _marker(payload: dict[str, Any], transcript: str) -> Path:
 
 
 def _read_turn(path: str) -> _Turn:
-    """The current turn of the transcript at `path`, reading its tail and then further back (4x per read, up to
-    `MAX_BYTES`) while the turn's opening prompt is not in the window. A prompt still not found comes back `lost`."""
+    """The current turn of the transcript at `path`. Reads backwards once, a chunk at a time (the first is
+    `TAIL_BYTES`, then 4x the last, up to `MAX_BYTES` in all), parsing each line once, and stops at the first chunk
+    that holds the turn's opening entry. One not found comes back `lost`."""
     if path.endswith(".json"):
         path = path[: -len(".json")] + ".history.jsonl"
-    window = TAIL_BYTES
-    while True:
-        turn = _scan(*_tail_lines(path, window))
-        if not turn.lost or window >= MAX_BYTES:
-            return turn
-        window = min(window * 4, MAX_BYTES)
+    events: list[_Event] = []
+    carry = b""
+    with open(path, "rb") as handle:
+        end = handle.seek(0, os.SEEK_END)
+        floor = max(0, end - MAX_BYTES)
+        pos, size = end, TAIL_BYTES
+        while True:
+            low = max(floor, pos - size)
+            handle.seek(low)
+            parts = (handle.read(pos - low) + carry).split(b"\n")
+            carry = parts[0] if low > 0 else b""
+            lines = parts[1:] if low > 0 else parts
+            events = _parse([line.decode("utf-8", errors="replace") for line in lines]) + events
+            if low == floor or any(_opens(events, i) for i in range(len(events))):
+                return _turn_of(events, low > 0)
+            pos, size = low, size * 4
 
 
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
