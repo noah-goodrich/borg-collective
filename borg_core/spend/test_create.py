@@ -101,21 +101,39 @@ def test_a_command_that_only_mentions_it_or_reads_a_pr_opens_none(command):
 
 
 def test_an_apostrophe_in_a_heredoc_body_does_not_hide_the_create():
-    """Round-3 finding 1: the quote the body opens never closes, so shlex gives up; the raw words still show it."""
+    """Round-3 finding 1: a quote the body opens and never closes leaves its lines apart, so the create is read."""
     assert pr_count(HEREDOC_BODY) > 0
     assert pr_count("cat <<'EOF'\nDon't gh pr view\nEOF") == 0
+    assert pr_count("cat <<'EOF'\nDon't\nEOF\ngh pr create --fill") == 1
 
 
-def test_a_quote_a_heredoc_body_leaves_odd_does_not_swallow_the_lines_after_it():
-    """A line is read on its own: four quotes in all pair up across lines on a whole-text read and hide the create."""
-    body = "python3 - <<'EOF'\ns = 'a'b'\nEOF\ngit push -q && gh pr create --title y'"
-    assert pr_count(body) > 0
-    assert pr_count(body.replace("gh pr create", "gh pr view")) == 0
+@pytest.mark.parametrize("opener", ["<<EOF", "<<'EOF'", '<<"EOF"', "<<-EOF"])
+def test_heredoc_body_lines_are_data_so_apostrophes_in_them_never_join_lines(opener):
+    """Round-6: two apostrophes in a heredoc body must not pair up and join the lines between, nor hide what follows."""
+    body = f"cat {opener}\nDon't do this\nnor xargs that, it's\nEOF\ngh pr create --fill"
+    assert pr_count(body) == 1
+    assert pr_count(f"cat {opener}\nDon't\nEOF\ngit push -q && gh pr create --fill\nit's") == 1
+    assert pr_count(f"cat {opener}\nrun gh pr view 5\nEOF\ngh pr create --fill") == 1
 
 
 def test_a_command_shlex_cannot_read_is_never_an_error():
     assert pr_count("echo 'unterminated") == 0
-    assert pr_count("gh pr create --title 'unterminated") > 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --title 'unterminated",
+        'gh pr create --title "Fix api retry" --body "$(cat <<\'EOF\'',
+        'gh pr create --title "Search view list status" --body "x',
+        'git push -q && gh pr create --title "gh api" --body "$(cat <<\'EOF\'\nbody\nEOF\n',
+        'for b in a b; do gh pr create --title "x" --body "y',
+        "ls | xargs -n1 gh pr create --title x --body 'y",
+    ],
+)
+def test_a_line_shlex_cannot_read_counts_nothing(command):
+    """Round-6 item 4: no raw-regex fallback. An unclosed quote hides the create; `--cross-check` shows the gap."""
+    assert pr_count(command) == 0
 
 
 @pytest.mark.parametrize(
@@ -175,14 +193,12 @@ TITLE_WITH_API = 'gh pr create --title "Fix api retry" --body "$(cat <<\'EOF\'\n
     "command",
     [
         TITLE_WITH_API,
-        'gh pr create --title "Fix api retry" --body "$(cat <<\'EOF\'',
-        'gh pr create --title "Search view list status" --body "x',
-        "gh pr create --title 'api search' --body 'x",
-        'git push -q && gh pr create --title "gh api" --body "$(cat <<\'EOF\'\nbody\nEOF\n',
+        'gh pr create --title "Search view list status" --body "x"',
+        "gh pr create --title 'api search' --body 'x'",
     ],
 )
 def test_a_create_title_that_names_another_gh_command_does_not_zero_the_count(command):
-    """Round-5 finding 1: the raw fallback read `api` in the create's own title as a second gh command."""
+    """Round-5 finding 1: a word in the create's own title is not a second gh command."""
     assert pr_count(command) == 1
 
 
@@ -196,7 +212,7 @@ def test_a_create_title_that_names_another_gh_command_does_not_zero_the_count(co
         'gh pr create --title "x" --body "oops `gh pr status',
     ],
 )
-def test_a_raw_line_still_counts_another_gh_command_that_starts_after_a_separator(command):
+def test_an_unreadable_line_with_another_gh_command_counts_none(command):
     assert pr_count(command) == 0
 
 
@@ -207,8 +223,8 @@ def test_a_raw_line_still_counts_another_gh_command_that_starts_after_a_separato
         'gh pr create --title "what to do" --body "y"',
         "gh pr create --title t --body \"$(cat <<'EOF'\nWe do not xargs this\nEOF\n)\"",
         'gh pr create --title "x" --body "to do\nfor later: do it"',
-        'gh pr create --title "xargs in the title" --body "x',
-        'gh pr create --title "the do word" --body "x',
+        'gh pr create --title "xargs in the title" --body "x"',
+        'gh pr create --title "the do word" --body "x"',
         "git push -q\n# for x in y; do\ngh pr create --fill",
         "gh pr create --fill  # xargs\n# find . -exec x ()  {",
         'echo "foo() {" && gh pr create --fill',
@@ -233,12 +249,35 @@ def test_the_word_do_in_a_comment_title_or_body_does_not_uncap_a_create(command)
         "mk() { gh pr create --head $1; }; mk a; mk b",
         "function mk { gh pr create --head $1; }; mk a",
         "ls | xargs -n1 sh -c 'gh pr create --head \"$0\"'",
-        'for b in a b; do gh pr create --title "x" --body "y',
-        "ls | xargs -n1 gh pr create --title x --body 'y",
+        'for b in a b; do gh pr create --title "x" --body "y"; done',
+        "while gh pr create --fill; do sleep 1; done",
     ],
 )
 def test_a_loop_function_or_xargs_command_word_still_uncaps_a_create(command):
     assert pr_count(command) == UNBOUNDED
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for i in 1 2; do sleep 1; done; gh pr create --fill; cat notes.md",
+        "for i in 1 2\ndo\n  sleep 1\ndone\ngh pr create --fill",
+        "f() { echo hi; }; gh pr create --fill",
+        "ls | xargs echo; gh pr create --fill",
+        "find . -exec echo {} \\;; gh pr create --fill",
+    ],
+)
+def test_a_loop_that_does_not_wrap_the_create_does_not_uncap_it(command):
+    """Round-6 item 3: a loop word anywhere in the call made the count unbounded; only a wrapping one does."""
+    assert pr_count(command) == 1
+
+
+def test_a_multi_line_quoted_string_is_one_line_whatever_the_command():
+    """Round-6 item 2: only a `gh` line was joined, so a commit message's body line hid the create after it."""
+    commit = 'git commit -q -m "fix: spend\n\ngh pr view 5 showed it"; git push -q; gh pr create --fill'
+    assert pr_count(commit) == 1
+    for word in ("for x in y; do", "do", "xargs echo", "function f {"):
+        assert pr_count(f'git commit -q -m "fix\n{word}\nend"; gh pr create --fill') == 1
 
 
 @pytest.mark.parametrize(

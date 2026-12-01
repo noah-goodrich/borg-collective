@@ -420,7 +420,17 @@ def test_a_long_call_that_returned_before_the_person_answered_is_not_the_cause()
     assert core.classify_cold(mixed, _req("10:41:00", "10:41:01"), []) == core.IDLE
     agent_only = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("AskUserQuestion", 2400.0)])
     assert core.classify_cold(agent_only, _req("10:41:00", "10:41:01"), []) == core.IDLE
-    ci = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 600.0), ("ExitPlanMode", 1800.0)])
+    ci = _req("10:00:00", "10:00:10", [("ExitPlanMode", 1800.0), ("Bash:wait-ci", 600.0)])
     assert core.classify_cold(ci, _req("10:31:00", "10:31:01"), []) == core.IDLE
+    read_only = _req("10:00:00", "10:00:10", [("Bash:read", 1200.0), ("AskUserQuestion", 1500.0)])
+    assert core.classify_cold(read_only, _req("10:26:00", "10:26:01"), []) == core.IDLE
     no_person = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("Bash:read", 3.0)])
     assert core.classify_cold(no_person, _req("10:16:00", "10:16:01"), []) == "long tool call (Agent)"
+
+
+def test_a_call_that_ran_before_the_question_was_shown_is_the_cause():
+    """Round-6 finding 1: Bash runs in order, so the question's duration holds the Bash run before it."""
+    serial = _req("10:00:00", "10:00:10", [("Bash:test", 1200.0), ("AskUserQuestion", 1500.0)])
+    assert core.classify_cold(serial, _req("10:25:00", "10:25:01"), []) == "long tool call (Bash:test)"
+    slept = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 1200.0), ("ExitPlanMode", 40000.0)])
+    assert core.classify_cold(slept, _req("21:00:00", "21:00:01"), []) == core.HOURS

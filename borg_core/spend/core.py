@@ -140,8 +140,11 @@ def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]
 
     A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is every call
     that returned before the person answered (it ended inside their wait, which set the gap), and the person's time
-    inside a call that returned after the answer: such a call keeps only the time after the answer. A Bash call held
-    at a permission prompt cannot be told apart from a long command, so it still counts as a long tool call.
+    inside a call that returned after the answer: such a call keeps only the time after the answer. The exception is a
+    Bash call (not a read-only one) listed before the question: Claude Code runs those one at a time in message order,
+    so it ran before the question was shown and its whole duration is work, not the person's wait. Every call is timed
+    from the message end, so the question's own duration includes that run. A Bash call held at a permission prompt
+    cannot be told apart from a long command, so it still counts as a long tool call.
     """
     if prev is None:
         return FIRST
@@ -155,6 +158,13 @@ def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]
     # A call that returned before the person answered ended inside their wait: the wait set the gap, so it is no cause.
     timed = [
         (dur - human, kind) for kind, dur in prev.calls if dur is not None and kind not in HUMAN_TOOLS and dur > human
+    ]
+    # A non-read-only Bash call listed before the question ran before it was shown: all of its time is its own.
+    asked = next((i for i, (kind, _) in enumerate(prev.calls) if kind in HUMAN_TOOLS), len(prev.calls))
+    timed += [
+        (dur, kind)
+        for kind, dur in prev.calls[:asked]
+        if dur is not None and kind.startswith("Bash:") and kind != "Bash:read"
     ]
     dur, kind = max(timed, default=(0.0, ""))
     # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
