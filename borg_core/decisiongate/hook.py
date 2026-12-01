@@ -53,7 +53,7 @@ from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
 TAIL_BYTES = 2 * 1024 * 1024
-# A turn's opening prompt can be far back on a long autonomous turn: the window grows 4x per read up to this bound.
+# A turn's opening prompt can be far back on a long autonomous turn: the backward read grows 4x per chunk to this bound.
 MAX_BYTES = 64 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
 # The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
@@ -193,7 +193,8 @@ def _user_event(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> _Event |
         if _is_feedback(text):
             return _Event("feedback", "", frozenset(), "")
     kind = "prompt" if text else _empty_user_kind(entry, blocks)
-    return _Event(kind, text, frozenset(), "") if kind else None
+    key = _turn_key(entry, text or json.dumps(entry.get("message", entry)))
+    return _Event(kind, text, frozenset(), "", key) if kind else None
 
 
 def _empty_user_kind(entry: dict[str, Any], blocks: list[dict[str, Any]]) -> str:
@@ -237,7 +238,7 @@ def _opens_turn(events: list[_Event], index: int) -> bool:
 
 
 def _parse(lines: list[str]) -> list[_Event]:
-    """The `_Event`s of transcript lines of either format; an event that can open a turn carries its key."""
+    """The `_Event`s of transcript lines of either format."""
     events: list[_Event] = []
     for raw in lines:
         try:
@@ -245,8 +246,6 @@ def _parse(lines: list[str]) -> list[_Event]:
         except ValueError:
             continue
         event = _event(entry) if isinstance(entry, dict) else None
-        if event and event.kind in ("prompt", "injected"):
-            event = event._replace(key=_turn_key(entry, event.text or json.dumps(entry.get("message", entry))))
         if event:
             events.append(event)
     return events

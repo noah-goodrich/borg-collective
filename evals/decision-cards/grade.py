@@ -10,7 +10,8 @@ whose every question carries what the rest of the card needs: a question text of
 options, each option described, and the first option marked (Recommended). A turn that made an AskUserQuestion call
 has that call graded, and a final message that still asks for a decision must name only issues or PRs (#N, or a GitHub
 URL) an ask covered, in its decision lines, and a decision line with no ref must say nothing the ask did not
-(core.uncovered). A turn with no call whose final message asks for no decision passes. Exit 0 pass, 1 fail, 2 unreadable trace or any unexpected error.
+(core.uncovered). A turn with no call whose final message asks for no decision passes. Exit 0 pass, 1 fail, 2
+unreadable trace or any unexpected error.
 """
 
 import json

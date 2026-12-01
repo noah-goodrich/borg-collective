@@ -454,9 +454,8 @@ def test_refs_are_counted_in_decision_lines_only():
     final = "Merged #10 earlier. Decide: #12 merge or close?\n\nAlso fixed #11."
     assert core.uncovered(final, "Merge or close #12?") == []
     assert core.uncovered("Decide: #12 merge or close?", "Merge #13?") == ["#12"]
-    assert core.uncovered("Needs Noah: #98, #99 merge or close; https://github.com/o/r/pull/100", "noah/repo#98 and #100") == [
-        "#99"
-    ]
+    final = "Needs Noah: #98, #99 merge or close; https://github.com/o/r/pull/100"
+    assert core.uncovered(final, "noah/repo#98 and #100") == ["#99"]
     assert core.uncovered("nothing to say", "Merge #13?") == []
 
 
@@ -512,3 +511,67 @@ def test_a_borg_link_turn_judges_what_is_outside_the_fence(tmp_path):
     assert _turn(tmp_path, "/borg-link", PAGE + "Done. Decide whether to merge #12.")["decision"] == "block"
     assert _turn(tmp_path, "/borg-link", "```bash echo hi```\nWaits on you: pick A or B")["decision"] == "block"
     assert _turn(tmp_path, "/borg-link", PAGE + BOARD_FINAL) is None
+
+
+# Round 6 (PR 553): refinements that keep each pattern and stop it blocking a report.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- Does CI pass? Yes, all five checks are green.\n- Is the head pushed? Yes, abc123 matches.",
+        "1. Merged #12? Yes\n2. Closed #13? Yes",
+        "- Is it green? No, two checks failed.\n- Did it ship? Done, in #12.",
+    ],
+)
+def test_an_answered_question_list_is_a_report(text):
+    assert not core.asks_for_decision(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1. Should I merge #12? Recommended: yes\n2. Should I close #13? Recommended: no",
+        "- Merge #12?\n- Close #13?",
+        "- Does CI pass? Yes. Merge #12 now?\n- Close #13?",
+    ],
+)
+def test_an_unanswered_question_list_still_asks(text):
+    assert core.asks_for_decision(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Plan:\n1. Read the diff.\n2. Decide whether the fix belongs in core or hook.\n3. Ship.",
+        "1. Read the diff.\n2. Decide whether the fix belongs in core or hook.\n3. Run the tests.",
+    ],
+)
+def test_a_decide_step_in_the_models_own_plan_is_not_a_request(text):
+    assert not core.asks_for_decision(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Decide whether to merge #12 or close it.",
+        "Done. You should decide whether to merge #12 or close it.",
+        "Steps:\n1. Read the diff.\n2. Please decide whether to merge #12.",
+        "- Decide whether to merge #12 or close it.\n- Merge #13.",
+    ],
+)
+def test_a_decide_request_outside_the_models_own_plan_still_asks(text):
+    assert core.asks_for_decision(text)
+
+
+def test_a_research_paragraph_under_open_questions_is_a_report():
+    unknown = "How the cache behaves under load is unknown; the eval will measure it."
+    assert not core.asks_for_decision("## Open questions\n\n" + unknown)
+    assert not core.asks_for_decision("Open questions: " + unknown)
+    assert core.asks_for_decision("## Open questions\n\n" + unknown + " Merge #12 or hold?")
+    assert core.asks_for_decision("## Open questions\n\nWhich name does #12 ship under.")
+
+
+@pytest.mark.parametrize("ask", ["Merge PR 98?", "Merge PR #98?", "Merge pull 98?", "Merge issue 98?", "Merge o/r#98?"])
+def test_every_ref_form_names_the_same_ref(ask):
+    assert core.uncovered("Needs Noah: #98 merge or close", ask) == []
+    assert core.uncovered("Needs Noah: PR 98 merge or close", "Merge #98?") == []
+    assert core.uncovered("Needs Noah: #99 merge or close", ask) == ["#99"]

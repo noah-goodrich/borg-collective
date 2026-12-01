@@ -115,7 +115,43 @@ _RECAP_HEAD = re.compile(
     r"\b(?:you\s+(?:asked|raised|wondered)|your\s+questions?|asked\s+by\s+you|questions?\s+(?:from|by)\s+you)\b",
     re.IGNORECASE,
 )
-_REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)")
+# One ref form: `#98`, `owner/repo#98`, a GitHub URL, `PR 98`, `PR #98`, `pull 98` and `issue 98` all name `#98`.
+_REF = re.compile(
+    r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)|\b(?:pr|pull(?:\s+request)?|issue)s?\s*#?(\d+)",
+    re.IGNORECASE,
+)
+# What follows the last `?` of a list item when the item is an answered question ("Does CI pass? Yes, all green."), so
+# the item reports and does not ask. "Recommended: yes" after the `?` is a request and stays one.
+_ANSWER = re.compile(
+    r"^[\s*_`\"'(]*(?:yes|yep|yeah|no|nope|ok|okay|pass(?:es|ed|ing)?|fail(?:s|ed|ing)?|done|true|false|correct"
+    r"|confirmed)\b",
+    re.IGNORECASE,
+)
+# A paragraph under an Open questions heading that states an unknown and names what settles it is research, not a
+# request: "How the cache behaves under load is unknown; the eval will measure it."
+_UNKNOWN = re.compile(
+    r"\b(?:unknown|unclear|untested|unmeasured|tbd|not\s+(?:yet\s+)?(?:known|measured|tested|determined))\b",
+    re.IGNORECASE,
+)
+_SETTLER = re.compile(
+    r"\bwill\s+(?:measure|show|tell|reveal|settle|resolve|answer|determine)\b"
+    r"|\b(?:the|an?)\s+(?:eval|experiment|benchmark|test|measurement|spike|study)\b"
+    r"|\bto\s+be\s+(?:measured|determined)\b|\b(?:measured|settled|resolved|answered)\s+by\b",
+    re.IGNORECASE,
+)
+# The head of a list of the model's own steps, and the verbs such a step opens with: "Decide whether the fix belongs in
+# core or hook" among them is a step the model takes, not a request.
+_PLAN_HEAD = re.compile(r"^\W*(?:the\s+)?(?:plan|steps?|next(?:\s+steps?)?|to-?do|approach)\b", re.IGNORECASE)
+_BARE_DECIDE = re.compile(r"decide\b", re.IGNORECASE)
+_STEP_VERBS = frozenset(
+    "read run write add fix update check test ship review open commit push build grep search look inspect verify "
+    "create edit remove refactor implement deploy release investigate find list collect draft".split()
+)
+
+
+def _is_research(text: str) -> bool:
+    """True when `text` states an unknown and names what settles it, with no choice cue."""
+    return not _CUE.search(text) and bool(_UNKNOWN.search(text) and _SETTLER.search(text))
 
 
 def _prose_lines(text: str) -> list[str]:
@@ -224,7 +260,7 @@ def _is_closed(content: str) -> bool:
     if _CUE.search(content):
         return False
     text = _MARKER_PREFIX.sub("", content.strip())
-    if _CLOSED_OPEN.match(text):
+    if _is_research(text) or _CLOSED_OPEN.match(text):
         return True
     return any(word.lower() in _CLOSED_WORDS or _is_past_word(word) for word in _WORD.findall(text))
 
@@ -294,22 +330,55 @@ def _request_text(lines: list[str], index: int, page: bool = False) -> str:
     block = _block_after(lines, index)
     if not block:
         return head
-    kept = [item for item in block if not _is_closed(item)]
+    research = not _MARKER_PREFIX.match(block[0]) and _is_research(" ".join(block))
+    kept = [] if research else [item for item in block if not _is_closed(item)]
     if any(_CUE.search(item) for item in kept) or (kept and not chore):
         return "\n".join([head, *kept])
     return ""
 
 
+def _asks(item: str) -> bool:
+    """True when a list item ends a clause with a `?` and does not answer it: nothing after the last `?`, or something
+    that is no answer ("Recommended: yes"). "Does CI pass? Yes, all five checks are green." and "Merged #12? Yes" are
+    reports: what follows the `?` opens with an answer (`_ANSWER`) or says the matter is closed (`_is_closed`)."""
+    ends = [m.end() for m in re.finditer(r"\?(?=[\s)\]}\"'”’*_`]|$)", item)]
+    if not ends:
+        return False
+    tail = _plain(item[ends[-1] :]).strip()
+    return not tail or not (_ANSWER.match(tail) or _is_closed(tail))
+
+
+def _own_step(lines: list[str], index: int) -> bool:
+    """True when the list item at `index` is a step in the model's own plan: its list sits under a Plan, Steps or Next
+    label, or a sibling item of the same list opens with a work verb ("Read the diff.", "Ship.")."""
+
+    def inside(line: str) -> bool:
+        return not line.strip() or bool(_MARKER_PREFIX.match(line)) or line[0].isspace()
+
+    low = high = index
+    while low > 0 and inside(lines[low - 1]):
+        low -= 1
+    while high + 1 < len(lines) and inside(lines[high + 1]):
+        high += 1
+    if low > 0 and _PLAN_HEAD.match(_plain(lines[low - 1])):
+        return True
+    for number in range(low, high + 1):
+        words = _WORD.findall(_plain(_MARKER_PREFIX.sub("", lines[number], count=1)))
+        if number != index and _MARKER_PREFIX.match(lines[number]) and words and words[0].lower() in _STEP_VERBS:
+            return True
+    return False
+
+
 def _question_items(lines: list[str]) -> list[str]:
-    """The list items that ask (a `?` that ends a clause), not counting a list under a recap head ("What you asked:",
-    "Your questions:"): the head is the last line before the list that is not a list item."""
+    """The list items that ask (`_asks`), not counting a list under a recap head ("What you asked:", "Your
+    questions:"): the head is the last line before the list that is not a list item."""
     head = ""
     items: list[str] = []
     for line in lines:
         if not line.strip():
             continue
         if _MARKER_PREFIX.match(line) or line[0].isspace():
-            if _QUESTION_ITEM.match(line) and not _RECAP_HEAD.search(head):
+            if _QUESTION_ITEM.match(line) and _asks(line) and not _RECAP_HEAD.search(head):
                 items.append(line)
         else:
             head = line
@@ -327,6 +396,8 @@ def decision_texts(text: str, page: bool = False) -> list[str]:
         if not request and not (_LABEL.match(_plain(line)) or _INLINE_LABEL.search(_plain(line))):
             sentence = _DECIDE_SENTENCE.search(_plain(line))
             request = sentence["ask"] if sentence else ""
+            if request and _MARKER_PREFIX.match(line) and _BARE_DECIDE.match(request) and _own_step(lines, index):
+                request = ""
         if request:
             texts.append(request)
     items = _question_items(lines)
@@ -354,7 +425,7 @@ def ask_text(questions: list[Any]) -> str:
 
 
 def _refs(text: str) -> set[str]:
-    return {"#" + (hash_n or url_n) for hash_n, url_n in _REF.findall(text)}
+    return {"#" + (hash_n or url_n or word_n) for hash_n, url_n, word_n in _REF.findall(text)}
 
 
 def _stems(text: str) -> set[str]:
