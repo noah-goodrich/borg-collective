@@ -529,6 +529,25 @@ _sanitize_cases() {
             bad "sanitize left a plugin or checkout spelled ${spelling}name -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
+    # Two owned paths that share a prefix: the shorter must not redact the front of the longer one, whichever string
+    # sorts first. A checkout beside its `-plugin` build, and a sandbox beside a plugin whose name extends it.
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /var/folders/zz/T/bcplant/x b /var/folders/zz/T/bcplant-plugin/y" "$OUT/plant" \
+        /var/folders/zz/T/bcplant-plugin
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" /var/folders/zz/T/bcplant \
+        > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /checkout/x b /plugin/y' "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a checkout and a plugin whose name extends it, each to its own placeholder"
+    else
+        bad "sanitize corrupted a checkout or plugin sharing a prefix -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /tmp/sbplant/repo/x b /tmp/sbplant2/y" /private/tmp/sbplant /private/tmp/sbplant2
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+        && grep -q 'a /sandbox/repo/x b /plugin/y' "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a sandbox and a plugin whose name extends it, each to its own placeholder"
+    else
+        bad "sanitize corrupted a sandbox or plugin sharing a prefix -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
 }
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then

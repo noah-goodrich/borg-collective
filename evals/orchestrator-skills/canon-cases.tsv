@@ -1,7 +1,7 @@
 # input<TAB>expected. ONE table for check.py _canon_path and allow-write.sh canon(); run.sh drives both
 # (ALLOWWRITE canon).
-# /private is stripped from /var and /tmp only where a path starts: the string start, or after whitespace, a quote,
-# a backtick, = ( [ < , or :
+# /private is stripped from /var and /tmp where a path starts: the string start, or after any character except a
+# word character, . ~ % + @ or - (so whitespace, quotes, = ( [ < , : * > | ; and the rest all count)
 /private/var/folders/zz/T/sb/x	/var/folders/zz/T/sb/x
 /private/tmp/sb/x	/tmp/sb/x
 /var/folders/zz/T/sb/x	/var/folders/zz/T/sb/x

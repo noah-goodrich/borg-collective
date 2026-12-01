@@ -41,8 +41,8 @@ borg_resolve_claude_bin() {
 # borg_abs_bin [NAME_OR_PATH] -- print the ABSOLUTE PHYSICAL path of the executable `command -v` finds for NAME_OR_PATH
 # (default: claude). `command -v` hands back a relative path when PATH holds a relative entry or NAME_OR_PATH is
 # relative, and a history record given a relative path drops its version; this makes the path absolute (directory
-# resolved with pwd -P) so a harness can launch exactly that path and pass the same path as --claude-bin. Prints
-# nothing and returns 1 when nothing executable is found (a builtin or function has no file to run). Bash 3.2 safe.
+# resolved with pwd -P) so a harness can launch exactly that path. Prints nothing and returns 1 when nothing
+# executable is found (a builtin or function has no file to run). Bash 3.2 safe.
 borg_abs_bin() {
     local _p _d
     _p="$(command -v "${1:-claude}" 2>/dev/null)" || return 1
@@ -83,12 +83,31 @@ borg_claude_resolve() {
 }
 
 # borg_claude_version [BINARY] -- print the first `--version` token (e.g. 2.1.300) of BINARY (default CLAUDE_BIN), or
-# nothing when it prints no version. Returns 0 either way. Builtins only: a launch may run under a PATH of a few
-# directories (the lifecycle harness's sandbox PATH has no head or awk), and a version that silently came back empty
-# would record null.
+# nothing when it prints no version or does not finish within BORG_CLAUDE_VERSION_TIMEOUT seconds (default 20: an
+# unattended sweep must not hang on a blocked --version before the paid run). Returns 0 either way. No external
+# command runs under the caller's PATH (a launch may run under a PATH of a few directories, the lifecycle harness's
+# sandbox PATH has no head, awk or sleep, and a version that silently came back empty would record null): the wait is
+# `command -p sleep`, which looks in the system default PATH. The probe runs in its own process group (set -m) so a
+# timeout kills any child that holds the output pipe open too.
 borg_claude_version() {
-    local _out
-    _out="$("${1:-$CLAUDE_BIN}" --version 2>/dev/null)" || true
+    local _out _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
+    case "$_limit" in ''|*[!0-9]*) _limit=20 ;; esac
+    _out="$(
+        set -m
+        "${1:-$CLAUDE_BIN}" --version 2>/dev/null </dev/null &
+        _pid=$!
+        _n=0
+        while kill -0 "$_pid" 2>/dev/null; do
+            if [ "$_n" -ge $((_limit * 10)) ]; then
+                kill -9 -- "-$_pid" 2>/dev/null
+                printf '\nBORG_VERSION_TIMEOUT\n'
+                break
+            fi
+            command -p sleep 0.1
+            _n=$((_n + 1))
+        done
+    )" 2>/dev/null || true
+    case "$_out" in *BORG_VERSION_TIMEOUT*) return 0 ;; esac
     _out="${_out%%$'\n'*}"
     _out="${_out%% *}"
     case "$_out" in [0-9]*) printf '%s\n' "$_out" ;; esac
@@ -96,12 +115,13 @@ borg_claude_version() {
 }
 
 # borg_claude_launch [--cwd DIR] [--env ARG]... ARGS... -- run `$CLAUDE_BIN ARGS...` (resolving it first when no one
-# has), recording CLAUDE_RAN and CLAUDE_RAN_VERSION in THIS shell before the run starts. Returns claude's exit status, 127
-# when no claude is found. Environment prefixes and redirections on the call apply to claude. Call it in the main
-# shell, never inside $( ) or a pipeline or ( ): those would drop the state this function exists to record. --cwd runs
-# claude from DIR (the helper does the cd in its own subshell). Each --env ARG is one word of an `env` command line put
-# in front of claude (NAME=VALUE, or `-u` then `--env NAME` to unset one), for a harness that scrubs or sets the
-# environment of the run; the version is read before any of it applies.
+# has), recording CLAUDE_RAN and CLAUDE_RAN_VERSION in THIS shell before the run starts. Returns claude's exit status,
+# 127 when no claude is found, 126 when --cwd names a directory it cannot enter (no claude started, so nothing is
+# recorded). Environment prefixes and redirections on the call apply to claude. Call it in the main shell, never inside
+# $( ) or a pipeline or ( ): those would drop the state this function exists to record. --cwd runs claude from DIR
+# (the helper does the cd in its own subshell). Each --env ARG is one word of an `env` command line put in front of
+# claude (NAME=VALUE, or `-u` then `--env NAME` to unset one), for a harness that scrubs or sets the environment of
+# the run; the version is read before any of it applies.
 borg_claude_launch() {
     local _cwd="" _env=()
     while [ $# -gt 0 ]; do
@@ -112,9 +132,13 @@ borg_claude_launch() {
         esac
     done
     borg_claude_resolve || return 127
+    if [ -n "$_cwd" ] && ! ( cd "$_cwd" ) 2>/dev/null; then
+        printf 'borg_claude_launch: cannot enter %s\n' "$_cwd" >&2
+        return 126
+    fi
     CLAUDE_RAN_VERSION="$(borg_claude_version "$CLAUDE_BIN")"
     CLAUDE_RAN="$CLAUDE_BIN"
-    ( [ -z "$_cwd" ] || cd "$_cwd" || exit 127
+    ( [ -z "$_cwd" ] || cd "$_cwd" || exit 126
       if [ ${#_env[@]} -gt 0 ]; then exec env "${_env[@]}" "$CLAUDE_BIN" "$@"; fi
       exec "$CLAUDE_BIN" "$@" )
 }

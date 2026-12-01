@@ -185,24 +185,9 @@ def _version_of(store: Path):
     return json.loads(store.read_text())["cli_version"]
 
 
-def test_record_asks_exactly_the_binary_the_harness_names(tmp_path):
-    store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "pass", "--claude-bin", _fake_claude(tmp_path / "claude-a", "1.1.1")))
-    assert _version_of(store) == "1.1.1"
-
-
-def test_record_prefers_the_version_the_run_reported_over_the_binary(tmp_path):
-    store = tmp_path / "h.jsonl"
-    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
-    claude = _fake_claude(tmp_path / "claude-a", "9.9.9")
-    history.main(_record_args(store, "pass", "--result", stream, "--claude-bin", claude))
-    assert _version_of(store) == "2.1.300"
-
-
 def test_an_error_recorded_after_launch_keeps_the_version(tmp_path):
     store = tmp_path / "h.jsonl"
-    claude = _fake_claude(tmp_path / "claude-a", "3.3.3")
-    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--claude-bin", claude))
+    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--cli-version", "3.3.3"))
     assert _version_of(store) == "3.3.3"
 
 
@@ -216,59 +201,11 @@ def test_a_record_without_the_flag_gets_no_version_whatever_the_verdict(tmp_path
     assert _version_of(store) is None
 
 
-def test_a_skip_without_the_flag_never_runs_a_binary(tmp_path, monkeypatch):
-    def boom(_binary):
-        raise AssertionError("no flag, no binary asked")
-
-    monkeypatch.setattr(history, "_cli_version", boom)
-    store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "skip", "--reason", "cap"))
-    assert _version_of(store) is None
-
-
 def test_a_cortex_record_drops_the_version_its_stream_carries(tmp_path):
     store = tmp_path / "h.jsonl"
     stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.326")
     history.main(_record_args(store, "pass", "--result", stream, harness="cortex-agents"))
     assert _version_of(store) is None
-
-
-def test_the_flag_wins_over_BORG_CLAUDE_BIN(tmp_path, monkeypatch):  # pylint: disable=invalid-name
-    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-b", "2.2.2"))
-    store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "pass", "--claude-bin", _fake_claude(tmp_path / "claude-a", "1.1.1")))
-    assert _version_of(store) == "1.1.1"
-
-
-def test_a_relative_or_non_executable_flag_gives_null_and_never_falls_back(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-env", "2.2.2"))
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    _fake_claude(tmp_path / "claude", "2.2.2")
-    plain = tmp_path / "plain"
-    plain.write_text("#!/bin/sh\necho 4.4.4\n")
-    plain.chmod(0o644)
-    for bad in ("claude-env", "./claude-env", "claude", str(plain), str(tmp_path / "missing"), str(tmp_path)):
-        store = tmp_path / f"{abs(hash(bad))}.jsonl"
-        history.main(_record_args(store, "pass", "--claude-bin", bad))
-        assert _version_of(store) is None, bad
-
-
-def test_the_launch_time_version_is_recorded_without_asking_any_binary(tmp_path, monkeypatch):
-    def boom(_binary):
-        raise AssertionError("the version was read at launch; nothing is asked at record time")
-
-    monkeypatch.setattr(history, "_cli_version", boom)
-    store = tmp_path / "h.jsonl"
-    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--cli-version", "6.6.6"))
-    assert _version_of(store) == "6.6.6"
-
-
-def test_the_launch_time_version_beats_the_binary_as_it_is_now(tmp_path):
-    store = tmp_path / "h.jsonl"
-    updated = _fake_claude(tmp_path / "claude-a", "7.7.7")
-    history.main(_record_args(store, "pass", "--cli-version", "6.6.6", "--claude-bin", updated))
-    assert _version_of(store) == "6.6.6"
 
 
 def test_the_version_the_stream_observed_wins_over_the_launch_time_one(tmp_path):

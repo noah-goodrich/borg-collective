@@ -1745,10 +1745,12 @@ def scan(rec: Path) -> list[tuple[str, str, str]]:
 
 def _root_regex(root: str) -> str:
     """A regex for every spelling of a path that _canon_path folds: any run of slashes between components, a trailing
-    slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched."""
+    slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched. The
+    match ends at a component boundary: not before a word character, a hyphen or a dot that starts a suffix (`.git`), so
+    /x/repo does not match inside /x/repo-plugin or /x/repo2."""
     parts = [p for p in _canon_path(root).split("/") if p]
     prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
-    return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts)
+    return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts) + r"(?![\w-]|\.\w)"
 
 
 def _redact(text: str, paths: list[tuple[str, str]]) -> str:
@@ -1775,14 +1777,24 @@ _SANDBOX_PARTS = (
 
 def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
     """Every (path, placeholder) _redact applies, in order: the sandbox's parts, then the plugin and the checkout,
-    each under its given and its resolved spelling, the deeper path first."""
+    each under its given and its resolved spelling, the deeper path first and, at one depth, the longer path first (a
+    sibling that shares a prefix is redacted before the shorter name could touch it). A spelling that canonicalises to
+    one already listed is dropped: it would match the same text."""
     sandbox = Path(meta["sandbox"])
-    roots = sorted({str(sandbox), str(sandbox.resolve())})
+    roots = sorted({str(sandbox), str(sandbox.resolve())}, key=lambda root: (-len(root), root))
     paths = [(f"{root}{sub}", repl) for sub, repl in _SANDBOX_PARTS for root in roots]
     owned = {(str(co), "/checkout") for co in (repo, repo.resolve())}
     if meta.get("plugin"):
         owned |= {(str(plugin), "/plugin") for plugin in (Path(meta["plugin"]), Path(meta["plugin"]).resolve())}
-    return paths + sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), pair))
+    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), -len(pair[0]), pair))
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for path, repl in paths:
+        key = (_canon_path(path).rstrip("/"), repl)
+        if key not in seen:
+            seen.add(key)
+            unique.append((path, repl))
+    return unique
 
 
 def sanitize(rundir: Path, dest: Path, repo: Path) -> None:

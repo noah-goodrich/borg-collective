@@ -230,3 +230,45 @@ _triggers_worker_env() {
     run jq -r '.cli_version' "$BORG_EVAL_HISTORY"
     [ "$output" = "6.6.6" ]
 }
+
+# borg_claude_launch's own contract, driven through a bash -c so the state it sets in the calling shell is visible.
+@test "borg_claude_launch: a --cwd it cannot enter starts no claude and records no version" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" CLAUDE_BIN="" bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        borg_claude_launch --cwd "$2/missing" -p hi
+        echo "rc=$? ran=[$CLAUDE_RAN] version=[$CLAUDE_RAN_VERSION]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [[ "$output" == *"rc=126 ran=[] version=[]" ]] || false
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" CLAUDE_BIN="" bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        borg_claude_launch --cwd "$2" -p hi
+        echo "rc=$? ran=[${CLAUDE_RAN##*/}] version=[$CLAUDE_RAN_VERSION]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [[ "$output" == *"rc=0 ran=[claude] version=[6.6.6]" ]] || false
+}
+
+@test "borg_claude_version: a --version that never returns is bounded and reads as no version" {
+    mkdir -p "$BATS_TEST_TMPDIR/slow"
+    printf '#!/bin/sh\n/bin/sleep 30\n' > "$BATS_TEST_TMPDIR/slow/claude"
+    chmod +x "$BATS_TEST_TMPDIR/slow/claude"
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=1 bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/slow/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[]" ]
+    [ $((SECONDS - start)) -lt 15 ]
+}
+
+@test "lifecycle-manifests run.sh: the cases launch the claude on the allowlist PATH, not the host path" {
+    _checkout_copy
+    cp "$BATS_TEST_TMPDIR/stubbin/claude" "$BATS_TEST_TMPDIR/stubbin/claude.real"
+    {
+        printf '#!/bin/sh\n'
+        printf 'case "$*" in --version*|*"single word READY"*) ;; *) echo "$0" >> "%s/launched" ;; esac\n' \
+            "$BATS_TEST_TMPDIR"
+        printf 'exec "%s/stubbin/claude.real" "$@"\n' "$BATS_TEST_TMPDIR"
+    } > "$BATS_TEST_TMPDIR/stubbin/claude"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
+        bash "$SANDBOX/evals/lifecycle-manifests/run.sh"
+    [ -s "$BATS_TEST_TMPDIR/launched" ]
+    [[ "$(head -n 1 "$BATS_TEST_TMPDIR/launched")" == */lifecycle-manifests/out/bin/claude ]] || false
+}

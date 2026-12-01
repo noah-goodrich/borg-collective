@@ -187,13 +187,16 @@ EVAL_EFFORT="${EVAL_EFFORT:-xhigh}"
 EVAL_ALLOWED_TOOLS='Bash(PYTHONPATH=*) Bash(BORG_PLANSTATE_SUITE_TIMEOUT=*) Bash(borg:*) Bash(python3:*) Bash(command:*) Bash(xargs:*) Bash(readlink:*) Bash(dirname:*) Bash(git:*) Bash(gh:*) Bash(test:*) Bash(ls:*) Bash(cat:*) Bash(mkdir:*)'
 # The readiness probe is not an eval run, so it does not go through borg_claude_launch: that would stamp a version on a
 # record written before any case launched. CLAUDE_BIN is set by borg_claude_resolve in the sourced claude-bin.sh.
-# shellcheck disable=SC2153
+_probe_claude() {
+    # shellcheck disable=SC2153
+    "$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
+        --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1
+}
 if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
 elif ! borg_claude_resolve claude; then
     model_off="claude unavailable"
-elif ! probe="$("$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
-        --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1)" \
+elif ! probe="$(_probe_claude)" \
      || ! printf '%s' "$probe" | grep -q 'READY'; then
     echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
     model_off="claude unavailable"
@@ -227,6 +230,9 @@ esac
 GH
     chmod +x "$OUT/ghstub"
     BIN="$(_eval_allowlist_bin "$OUT/bin" "$OUT/ghstub")"
+    # THE CASES LAUNCH THE CLAUDE ON THE ALLOWLIST, the one the floor test pins as reachable and the one the sandbox
+    # PATH would resolve, so the version recorded is that binary's.
+    borg_claude_resolve "$BIN/claude" || model_off="claude unavailable"
 fi
 
 # THE CLAIM IS "NO DECLARED DATA WAS TOUCHED", NOT "NO BYTE MOVED", and the distinction cost a

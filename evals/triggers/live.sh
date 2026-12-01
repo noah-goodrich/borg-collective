@@ -27,9 +27,10 @@ PYTHON="${BORG_EVAL_PYTHON:-python3}"
 cli() { PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.triggers_cli "$@"; }
 
 if [ "${1:-}" = "--worker" ]; then
-    # live.sh --worker MODE SKILL ID  (environment: PLUGIN OUT EXPECT MODEL BUDGET RECORD SBX_ROOT; optional: CLAUDE_BIN,
-    # the absolute claude to launch, and CLIVER, the CLI version a stored stream must carry to be reused: both are
-    # resolved here from PATH when unset, which is what a hand run does; RERECORD=1 records the reused streams again)
+    # live.sh --worker MODE SKILL ID  (environment: PLUGIN OUT EXPECT MODEL BUDGET RECORD SBX_ROOT; optional:
+    # CLAUDE_BIN, the absolute claude to launch, and CLIVER, the CLI version a stored stream must carry to be reused:
+    # both are resolved here from PATH when unset, which is what a hand run does; RERECORD=1 records the reused streams
+    # again)
     borg_claude_resolve || { echo "SKIP: claude not found"; exit 0; }
     CLIVER="${CLIVER:-$(borg_claude_version)}"
     mode="$2"; skill="$3"; id="$4"

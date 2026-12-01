@@ -114,9 +114,9 @@ _report() {
 # read from the kept session stream. `--skip-model` never reaches LIVE and records nothing. See
 # borg_core/evals/history.py; BORG_EVAL_HISTORY overrides the file.
 # CLAUDE_ASKED is what was asked for (BORG_EVAL_CLAUDE or `claude`); LIVE resolves it once (CLAUDE_BIN, an absolute
-# path) and launches through borg_claude_launch, which reads its version before the run. CLAUDE_RAN is set by that launch
-# (empty until then): a record written after it (a premise-broken or no-grade error included) carries the launch-time
-# version, a skip before it carries none.
+# path) and launches through borg_claude_launch, which reads its version before the run. CLAUDE_RAN is set by that
+# launch (empty until then): a record written after it (a premise-broken or no-grade error included) carries the
+# launch-time version, a skip before it carries none.
 _rec_one() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness session-load --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
