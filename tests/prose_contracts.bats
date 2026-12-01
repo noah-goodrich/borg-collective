@@ -689,7 +689,8 @@ PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLA
 @test "assimilate: archival moves the directive captured in Step 1, never the link's readlink" {
     local arch
     arch=$(_assimilate_section '^### Plan Archival Format')
-    [[ "$arch" == *'`git mv` the `directive` captured in Step 1'* ]] || { echo "does not use the captured path"; false; }
+    [[ "$arch" == *'`git mv` the `directive` captured in Step 1'* ]] \
+        || { echo "does not use the captured path"; false; }
     [[ "$arch" != *'git mv` the directive the link points at'* ]] || { echo "readlink move is back"; false; }
     [[ "$arch" == *'only when this checkout has its own'* ]] || { echo "ln -sfn is unconditional"; false; }
 }
@@ -712,10 +713,12 @@ PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLA
 # a subagent. The prose may SAY `$(...)` (the rule); a fenced line may not USE it.
 @test "skills: no fenced snippet of a changed skill uses command substitution" {
     local f hits=""
-    for f in skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md skills/borg-plan/references/follow-up-directives.md \
-        skills/borg-plan/references/output.md skills/borg-verify/SKILL.md skills/borg-review/SKILL.md \
-        skills/borg-link-up/SKILL.md skills/borg-link-up/references/criteria.md skills/borg-link-up/references/fallback.md \
-        skills/borg-link/references/recon.md skills/adhd-guardrails/SKILL.md skills/borg-collective-review/SKILL.md; do
+    for f in skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md \
+        skills/borg-plan/references/follow-up-directives.md skills/borg-plan/references/output.md \
+        skills/borg-verify/SKILL.md skills/borg-review/SKILL.md skills/borg-link-up/SKILL.md \
+        skills/borg-link-up/references/criteria.md skills/borg-link-up/references/fallback.md \
+        skills/borg-link/references/recon.md skills/adhd-guardrails/SKILL.md \
+        skills/borg-collective-review/SKILL.md agents/borg-nanoprobe.md; do
         hits+=$(awk -v f="$f" '/^```/ { fence = !fence; next } fence && /\$\(/ { print f ":" NR ": " $0 }' \
             "${REPO_ROOT}/${f}")
     done

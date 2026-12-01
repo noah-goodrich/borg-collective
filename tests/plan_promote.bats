@@ -962,3 +962,59 @@ _cortex_accepted() {
     [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/widgets.md")" = "older plan" ]
 }
+
+@test "plan_promote: a Write then Edit of the directive gets no copy when the approved plan declares no slug" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    local target="${FAKE_REPO}/docs/plans/directives/2026-11-30-foo.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    [ "$status" -eq 0 ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives" ]
+
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Gadget Rework\n\n- Plan-slug: `2026-11-30-foo`\n\nTemplate text, not the approved text\n' > "$target"
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ -z "$HOOK_OUT" ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: an Edit to an unrelated existing directive still promotes a slug-less plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Something Else\n\nOlder work.\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-01-older.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/2026-11-01-older.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a directive whose name only starts with the declared slug is not reused for it" {
+    local text=$'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    _write_jsonl_with_plan "$JSONL_PATH" "$text"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '%s\n' "$text" > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth-rework.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth.md" ]
+}
+
+@test "plan_promote: a -HHMMSS variant of the declared slug, with collision x suffixes, is still reused" {
+    local text=$'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    _write_jsonl_with_plan "$JSONL_PATH" "$text"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'older plan\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth.md"
+    printf '%s\n' "$text" > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth-123456x.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth-123456x.md" ]
+}

@@ -33,7 +33,7 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _parse_quietly(argv: list[str] | None) -> argparse.Namespace | str:
+def parse_quietly(argv: list[str] | None) -> argparse.Namespace | str:
     """The parsed arguments, or the parser's complaint as a string. argparse's usage text goes nowhere."""
     errors = io.StringIO()
     try:
@@ -45,10 +45,17 @@ def _parse_quietly(argv: list[str] | None) -> argparse.Namespace | str:
         return lines[-1] if lines else "unparseable"
 
 
-def build(argv: list[str] | None = None) -> str:
-    """The document for `argv`. Never raises: a failure here is a skeleton document with a fallback STATUS."""
+def _names_plan_path(token: str) -> bool:
+    """True when `token` is `--plan-path` or an unambiguous argparse abbreviation of it, with or without `=value`.
+
+    `--p` is the shortest: `--plan-path` is the only option that starts with it."""
+    name = token.split("=", 1)[0]
+    return len(name) >= len("--p") and "--plan-path".startswith(name)
+
+
+def build(args: argparse.Namespace | str) -> str:
+    """The document for the parsed `args` (or the parse error). Never raises: a failure is a skeleton document."""
     try:
-        args = _parse_quietly(argv)
         if isinstance(args, str):
             return prepare.skeleton(f"bad arguments: {args}")
         return prepare.render(prepare_shell.gather(args.cwd, args.session))
@@ -57,12 +64,11 @@ def build(argv: list[str] | None = None) -> str:
         return prepare.skeleton(f"internal error: {type(exc).__name__}: {exc}")
 
 
-def plan_path_run(argv: list[str]) -> tuple[str, str, int]:
+def plan_path_run(args: argparse.Namespace | str) -> tuple[str, str, int]:
     """`(stdout, stderr, exit code)` for `--plan-path`: the resolved path, or nothing.
 
     Never the skeleton document: a caller captures this stdout AS the plan path, so a failure must be an empty stdout
     and a non-zero exit, and "no plan" is an empty stdout and exit 0. A bad argument exits 2, a crash exits 1."""
-    args = _parse_quietly(argv)
     if isinstance(args, str):
         return "", f"borg checkpoint-prepare: bad arguments: {args}\n", 2
     try:
@@ -83,14 +89,17 @@ def main(argv: list[str] | None = None) -> int:
     code = 0
     # Dispatch on what argparse parsed, not on the spelling: it accepts an abbreviation (`--plan`), which must reach
     # plan mode too, never print the whole document to a caller that captures stdout as a path. An unparseable
-    # argument list that names the flag exactly stays in plan mode so its error is the plan-path error (exit 2).
-    parsed = _parse_quietly(given)
-    if (isinstance(parsed, str) and "--plan-path" in given) or (not isinstance(parsed, str) and parsed.plan_path):
-        text, err, code = plan_path_run(given)
+    # argument list that names the flag, or an unambiguous abbreviation of it, stays in plan mode so its error is the
+    # plan-path error (exit 2, nothing on stdout).
+    parsed = parse_quietly(given)
+    if (isinstance(parsed, str) and any(_names_plan_path(token) for token in given)) or (
+        not isinstance(parsed, str) and parsed.plan_path
+    ):
+        text, err, code = plan_path_run(parsed)
         if err:
             print(err, end="", file=sys.stderr)
     else:
-        text = build(given)
+        text = build(parsed)
     data = _to_bytes(text)
     try:
         # JUSTIFICATION: the binary half of stdout, so the encoding never depends on the locale; stdlib, not a layer.

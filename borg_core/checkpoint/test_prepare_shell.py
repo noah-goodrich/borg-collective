@@ -411,7 +411,7 @@ def test_gather_flags_an_unreadable_cwd(tmp_path):
 
 
 def test_build_with_bad_arguments_is_a_skeleton_with_a_fallback(capsys):
-    text = prepare_cli.build(["--no-such-flag"])
+    text = prepare_cli.build(prepare_cli.parse_quietly(["--no-such-flag"]))
     assert text.splitlines()[0] == "borg checkpoint-prepare v1"
     assert text.splitlines()[-1].startswith("STATUS: fallback: bad arguments:")
     assert capsys.readouterr().err == ""
@@ -422,7 +422,10 @@ def test_build_turns_a_crash_into_a_skeleton(monkeypatch):
         raise RuntimeError("kaput")
 
     monkeypatch.setattr(prepare_cli.prepare_shell, "gather", boom)
-    assert prepare_cli.build([]).splitlines()[-1] == "STATUS: fallback: internal error: RuntimeError: kaput"
+    assert (
+        prepare_cli.build(prepare_cli.parse_quietly([])).splitlines()[-1]
+        == "STATUS: fallback: internal error: RuntimeError: kaput"
+    )
 
 
 def test_build_passes_cwd_and_session_through(tmp_path, monkeypatch):
@@ -433,7 +436,7 @@ def test_build_passes_cwd_and_session_through(tmp_path, monkeypatch):
         return prepare.Facts()
 
     monkeypatch.setattr(prepare_cli.prepare_shell, "gather", spy)
-    prepare_cli.build(["--cwd", str(tmp_path), "--session", "abc"])
+    prepare_cli.build(prepare_cli.parse_quietly(["--cwd", str(tmp_path), "--session", "abc"]))
     assert seen == [(str(tmp_path), "abc")]
 
 

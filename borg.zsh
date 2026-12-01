@@ -3986,7 +3986,12 @@ cmd_help() {
     down                Tear down everything: containers, windows, session
     regenerate          Archive stale repositories (idle >48h)
     start <slug>        Link PROJECT_PLAN.md to a directive (one in-flight per repository)
-    plan <verb>         Plan helpers for skills: slug <file> | children <dir> <slug> | directive <root> | next <dir> [shipped] | unlink-shipped <root> <slug>
+    plan <verb>         Plan helpers for skills, one verb each:
+                          slug <file>                    Declared Plan-slug of a plan
+                          children <dir> <slug>          Directives still parented to a plan
+                          directive <root>               The in-flight directive of a repository
+                          next <dir> [shipped] [root]    Step 4c outcome: AUTO, ASK or NOOP
+                          unlink-shipped <root> <slug>   Remove a shipped plan's link
     setup               Register Claude Code hooks, skills, and config
     checkpoint-name     Print the collision-proof filename stem for a new checkpoint
     checkpoint-prepare  Print every input /borg-link-up needs in one call (read-only, always exit 0)

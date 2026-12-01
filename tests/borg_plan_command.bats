@@ -51,6 +51,19 @@ setup() {
     [ "$output" = "NOOP" ]
 }
 
+@test "borg plan next survives zsh NOMATCH on an empty directives dir and on one with only README.md" {
+    EMPTY="${BATS_TEST_TMPDIR}/empty-repo"
+    mkdir -p "$EMPTY/docs/plans/directives"
+    run zsh "$BORG" plan next "$EMPTY/docs/plans/directives"
+    [ "$status" -eq 0 ]
+    [ "$output" = "NOOP" ]
+    printf '# Readme\n' > "$EMPTY/docs/plans/directives/README.md"
+    run zsh "$BORG" plan next "$EMPTY/docs/plans/directives"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"no matches found"* ]]
+    [ -n "$output" ]
+}
+
 @test "borg plan unlink-shipped removes the shipped plan's link here and keeps another plan's link" {
     run zsh "$BORG" plan unlink-shipped "$OTHER" some-other-slug
     [ -L "$OTHER/PROJECT_PLAN.md" ]

@@ -75,17 +75,29 @@ _declared_slug() {
     if [[ -n "$slug" && "$slug" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then printf '%s' "$slug"; fi
 }
 
+# True (0) when the directive file $1 holds the plan $2 under the stem $3: the slug itself, or one of its -HHMMSS
+# variants with any run of collision `x` suffixes (what _promote_plan writes), never another directive whose name merely
+# starts with the slug (2026-11-30-auth-rework.md for 2026-11-30-auth).
+_is_variant_of() {
+    local name="${1##*/}" slug="$2" rest
+    name="${name%.md}"
+    [[ "$name" == "$slug" ]] && return 0
+    [[ "$name" == "${slug}-"* ]] || return 1
+    rest="${name#"${slug}"-}"
+    [[ "$rest" =~ ^[0-9]{6}x*$ ]]
+}
+
 # Promote PLAN_TEXT (argument 2) for the repository at argument 1: write the directive docs/plans/directives/<slug>.md,
 # then `borg start <slug>` links PROJECT_PLAN.md to it and excludes the link through the shared info/exclude (#538).
+# Argument 3 is the plan's declared slug ("" when it declares none), computed once per hook run by the caller.
 # PROJECT_PLAN.md is never tracked, so editing the plan edits the directive, which is what gets merged and archived.
 # Sets PLAN_DIRECTIVE to the directive's repository-relative path once one is on disk. Returns 0 when the directive is
 # written (or already there) and PROJECT_PLAN.md is linked; 1 when no directive was written (a debug line says why);
 # 2 when the directive is on disk but not linked (borg missing from PATH, or `borg start` failed).
 _promote_plan() {
-    local root="$1" text="$2" slug rel declared=0
+    local root="$1" text="$2" slug="$3" rel declared=0
     PLAN_NOTE=""
     # Only a plan that declares no slug gets the dated fallback.
-    slug=$(_declared_slug "" "$text")
     if [[ -n "$slug" ]]; then
         declared=1
     else
@@ -98,7 +110,7 @@ _promote_plan() {
     local reuse="" f
     for f in "${root}/${rel}" "${root}/docs/plans/directives/${slug}"*.md; do
         [[ -f "$f" ]] || continue
-        if _same_plan "$f" "$text"; then
+        if _is_variant_of "$f" "$slug" && _same_plan "$f" "$text"; then
             reuse="$f"
             break
         fi
@@ -137,6 +149,27 @@ _promote_plan() {
     (cd "$root" && borg start "${stem%.md}") >/dev/null 2>&1 \
         || { _debug "borg start ${stem%.md} failed in ${root}"; return 2; }
     return 0
+}
+
+# Print the text of the first markdown heading on stdin, without its hashes: the plan's title.
+_title() {
+    grep -m1 '^#' 2>/dev/null | sed -E 's/^#+[[:space:]]*//; s/[[:space:]]+$//' || true
+}
+
+# True (0) when the existing directive file $1 is the approved plan $2's own, so an Edit to it is the skill finishing
+# the plan it just Wrote and must not promote a second copy. It is the plan's own when it holds the approved text, or
+# has the plan's declared slug $3 (as its file name or its own `- Plan-slug:`), or has the plan's title. The title is
+# what a plan that declares no slug has in common with the directive /borg-plan wrote from it: the template adds the
+# slug there.
+_is_own_directive() {
+    local file="$1" text="$2" want="$3" stem="${1##*/}" title
+    stem="${stem%.md}"
+    _same_plan "$file" "$text" && return 0
+    if [[ -n "$want" ]]; then
+        [[ "$stem" == "$want" || "$(_declared_slug "$file")" == "$want" ]] && return 0
+    fi
+    title=$(printf '%s\n' "$text" | _title)
+    [[ -n "$title" && "$(_title < "$file")" == "$title" ]]
 }
 
 # Print $2 (a tool-call path, absolute or relative to $1) as an absolute path with . and .. collapsed and NO symlink
@@ -280,7 +313,7 @@ if [[ "$HOOK_EVENT" == "PostToolUse" ]]; then
 
     # Return 2 (written, not linked) still syncs the team plan below; only a failed directive write skips it.
     _rc=0
-    _promote_plan "$REPO_ROOT" "$PLAN_TEXT" || _rc=$?
+    _promote_plan "$REPO_ROOT" "$PLAN_TEXT" "$(_declared_slug "" "$PLAN_TEXT")" || _rc=$?
     [[ "$_rc" -eq 1 ]] && exit 0
     _debug "cortex: promoted plan to $PLAN_DIRECTIVE (rc=$_rc)"
 
@@ -447,22 +480,16 @@ fi
 # the plan's own file, which `borg start` links, so promoting here would write a second copy that fights the skill's
 # link. The file is the plan's own when it holds the approved text, or declares the approved plan's slug (as its
 # `- Plan-slug:` or as its file name). An Edit to any other directive is ordinary work and still promotes.
-if [[ "$_target_is_directive" -eq 1 ]]; then
-    _want_slug=$(_declared_slug "" "$PLAN_TEXT")
-    _file_stem="${_target_path##*/}"
-    _file_stem="${_file_stem%.md}"
-    if _same_plan "$_target_path" "$PLAN_TEXT" \
-        || { [[ -n "$_want_slug" ]] \
-            && { [[ "$_file_stem" == "$_want_slug" ]] || [[ "$(_declared_slug "$_target_path")" == "$_want_slug" ]]; }; }; then
-        _debug "edit targets the approved plan's own directive ${_target_path}; not promoting a copy"
-        exit 0
-    fi
+PLAN_SLUG=$(_declared_slug "" "$PLAN_TEXT")
+if [[ "$_target_is_directive" -eq 1 ]] && _is_own_directive "$_target_path" "$PLAN_TEXT" "$PLAN_SLUG"; then
+    _debug "edit targets the approved plan's own directive ${_target_path}; not promoting a copy"
+    exit 0
 fi
 
 # ── Promote the plan: directive under docs/plans/directives/, PROJECT_PLAN.md linked to it ────────
 
 _rc=0
-_promote_plan "$REPO_ROOT" "$PLAN_TEXT" || _rc=$?
+_promote_plan "$REPO_ROOT" "$PLAN_TEXT" "$PLAN_SLUG" || _rc=$?
 [[ "$_rc" -eq 1 ]] && exit 0
 
 # PreToolUse stderr on exit 0 goes to the debug log only (https://code.claude.com/docs/en/hooks,

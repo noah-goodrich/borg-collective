@@ -70,18 +70,18 @@ _borg_plan_is_finished() {
 }
 
 # `$1`, a link target read from some checkout's PROJECT_PLAN.md, as the relative path another worktree of the same
-# repository can use: sets `_borg_plan_copied` to it and returns 0, or returns 1. Only a relative path under
-# docs/plans/ that does not climb out with `..` and is not a finished plan qualifies; a leading `./` is dropped. It
-# sets a variable rather than printing so a caller forks nothing. The Python twin is `copyable_target`.
+# repository can use: prints it and returns 0, or prints nothing and returns 1. Only a relative path under
+# docs/plans/ that does not climb out with `..` and is not a finished plan qualifies; a leading `./` is dropped. The
+# Python twin is `copyable_target`, which returns the same path or "".
 _borg_plan_copy_target() {
-    _borg_plan_copied="${1#./}"
-    case "$_borg_plan_copied" in
+    local copied="${1#./}"
+    case "$copied" in
         "" | /* | *..*) return 1 ;;
         docs/plans/*) ;;
         *) return 1 ;;
     esac
-    _borg_plan_is_finished "$_borg_plan_copied" && return 1
-    return 0
+    _borg_plan_is_finished "$copied" && return 1
+    printf '%s' "$copied"
 }
 
 # The main worktree's PROJECT_PLAN.md target when `$1` is a linked worktree, or nothing.
@@ -111,7 +111,7 @@ _borg_plan_main_target() {
 }
 
 _borg_plan_resolve() {
-    local root="${1%/}" plan target
+    local root="${1%/}" plan target copied
     [ -n "$root" ] || return 1
     plan="$root/PROJECT_PLAN.md"
     if [ -L "$plan" ] || [ -e "$plan" ]; then
@@ -123,9 +123,9 @@ _borg_plan_resolve() {
         return 0
     fi
     target=$(_borg_plan_main_target "$root")
-    _borg_plan_copy_target "$target" || return 1
-    [ -f "$root/$_borg_plan_copied" ] || return 1
-    printf '%s\n' "$root/$_borg_plan_copied"
+    copied=$(_borg_plan_copy_target "$target") || return 1
+    [ -f "$root/$copied" ] || return 1
+    printf '%s\n' "$root/$copied"
 }
 
 # The in-flight link of the checkout at `$1` in the form a NEW worktree can copy (`drone feature`), or nothing: the
@@ -136,8 +136,7 @@ _borg_plan_link_target() {
     [ -L "$root/PROJECT_PLAN.md" ] || return 0
     [ -n "$(_borg_plan_inflight "$root")" ] || return 0
     target=$(readlink "$root/PROJECT_PLAN.md" 2>/dev/null || true)
-    _borg_plan_copy_target "$target" || return 0
-    printf '%s' "$_borg_plan_copied"
+    _borg_plan_copy_target "$target" || true
 }
 
 _borg_plan_inflight() {

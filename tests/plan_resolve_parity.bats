@@ -171,7 +171,7 @@ print(plan_resolve.copyable_target(sys.argv[1]), end="")
 }
 
 _copy_sh() {
-    "$1" -c "source '$LIB'; if _borg_plan_copy_target \"\$1\"; then printf '%s' \"\$_borg_plan_copied\"; fi" _ "$2"
+    "$1" -c "source '$LIB'; _borg_plan_copy_target \"\$1\" || true" _ "$2"
 }
 
 @test "parity: the copyable link target rule agrees in bash, zsh and Python" {

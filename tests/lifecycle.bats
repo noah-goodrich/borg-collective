@@ -1076,6 +1076,22 @@ _hook_without_borg_core() {
     [[ "$output" != *"git mv"* ]] || false
 }
 
+@test "start hook fallback hint keeps the placeholder for a tracked link outside docs/plans/directives" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/notes"
+    : > "$TEST_CWD/notes/some-notes.md"
+    ln -s notes/some-notes.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start some-notes"* ]] || false
+}
+
 @test "start hook fallback hint still says git mv for a tracked plain file" {
     git -C "$TEST_CWD" init -q
     : > "$TEST_CWD/PROJECT_PLAN.md"

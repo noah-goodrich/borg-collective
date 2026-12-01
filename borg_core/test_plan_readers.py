@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from borg_core.checkpoint import prepare_cli, prepare_shell
 from borg_core.conftest import PLAN_DIRECTIVE, add_worktree, git
 from borg_core.link import shell as link_shell
@@ -77,9 +79,9 @@ def test_checkpoint_prepare_plan_path_resolves_in_a_worktree(plan_repo: Path) ->
 def test_checkpoint_prepare_plan_path_flag_prints_only_the_resolved_path(plan_repo: Path) -> None:
     worktree = add_worktree(plan_repo, "with", "main")
     bare = add_worktree(plan_repo, "bare", "main~1")
-    found = prepare_cli.plan_path_run(["--plan-path", "--cwd", str(worktree)])
+    found = prepare_cli.plan_path_run(prepare_cli.parse_quietly(["--plan-path", "--cwd", str(worktree)]))
     assert found == (str(worktree / PLAN_DIRECTIVE) + "\n", "", 0)
-    assert prepare_cli.plan_path_run(["--plan-path", "--cwd", str(bare)]) == ("", "", 0)
+    assert prepare_cli.plan_path_run(prepare_cli.parse_quietly(["--plan-path", "--cwd", str(bare)])) == ("", "", 0)
 
 
 def test_plan_path_flag_never_prints_the_skeleton_on_a_crash(monkeypatch, capfd) -> None:
@@ -95,6 +97,17 @@ def test_plan_path_flag_never_prints_the_skeleton_on_a_crash(monkeypatch, capfd)
 
 def test_plan_path_flag_never_prints_the_skeleton_on_a_bad_argument(capfd) -> None:
     assert prepare_cli.main(["--plan-path", "--bogus"]) == 2
+    seen = capfd.readouterr()
+    assert seen.out == ""
+    assert "bad arguments" in seen.err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--plan", "--bogus"], ["--plan-path=1"], ["--plan", "--cwd"], ["--p", "--bogus"], ["--plan-p=1"]],
+)
+def test_a_plan_path_spelling_that_fails_to_parse_prints_nothing_and_exits_2(argv: list[str], capfd) -> None:
+    assert prepare_cli.main(argv) == 2
     seen = capfd.readouterr()
     assert seen.out == ""
     assert "bad arguments" in seen.err

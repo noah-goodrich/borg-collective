@@ -41,7 +41,8 @@ _borg_promote_next_candidates() {
     local dir="$1" f slug inflight
     [ -d "$dir" ] || return 0
     inflight=$(_borg_promote_inflight "$dir" "${2:-}")
-    for f in "$dir"/*.md; do
+    # `find`, not a bare `"$dir"/*.md` glob: under zsh NOMATCH a directory with no .md file is a fatal "no matches found".
+    find "$dir" -maxdepth 1 -name '*.md' | LC_ALL=C sort | while IFS= read -r f; do
         [ -f "$f" ] || continue
         grep -q '^\*Parent plan:' "$f" && continue
         [ -n "$inflight" ] && [ "$(_borg_phys_path "$f")" = "$inflight" ] && continue
