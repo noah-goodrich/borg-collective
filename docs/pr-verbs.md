@@ -2,7 +2,7 @@
 
 Named verbs replace the recurring ad-hoc `gh pr checks | ...` and merge pipelines. All shell out to `gh` with argv lists, print one human summary line to stderr, print JSON to stdout when `--json` is given or stdout is not a TTY, and carry the verdict in the exit code. Code: `borg_core/gh/`.
 
-## borg pr gate <n> [--repo R] [--wait] [--required] [--timeout S] [--json]
+## borg pr gate <n> [--repo R] [--wait] [--timeout S] [--json]
 
 Reads the check rollup and reports `{n, head, state, verdict, checks:{pass, fail, pending, cancelled_no_runner}, failing, rerun_run_ids}`.
 
@@ -15,32 +15,33 @@ Reads the check rollup and reports `{n, head, state, verdict, checks:{pass, fail
 
 `--wait` keeps an empty check list pending for 3 polls (checks may not have registered yet), as merge-train does, so a PR whose CI has not started is never green on the first poll; after the grace an empty list is green (a repository with no checks). Without `--wait` an empty list is green at once.
 
-`--required` judges only the checks branch protection requires (`gh pr checks --required`), so a failing optional check is not a failure. A repository with no required checks judges nothing.
+Every check in the rollup counts: a failing optional check is a failure like any other.
 
 ## borg pr land <n> --sha SHA --diff FILE [--repo R] [--json]
 
-The merge step of the borg-verify gate. `SHA` is the verified head and `FILE` is the `gh pr diff` saved at that head. It reads the merge method the repository allows (squash, else merge, else rebase), compares the live head with `SHA`, and merges with `--match-head-commit SHA`. When the head moved it compares `git patch-id --verbatim` of the live diff with the saved one, and the new head is in the JSON `head`. A refused merge re-reads the head and `mergeStateStatus`: a moved head takes the patch-id rule whatever the status, BEHIND runs `gh pr update-branch` (a merge, never a rebase) and then takes the patch-id rule, any other refusal exits 4 with gh's message. It never uses `--admin` and never deletes the branch.
+The merge step of the borg-verify gate. `SHA` is the full 40-hex verified head (anything shorter is a usage error) and `FILE` is the `gh pr diff` saved at that head. It reads the merge method the repository allows (squash, else merge, else rebase), compares the live head with `SHA`, and merges with `--match-head-commit SHA`. When the head moved it compares `git patch-id --verbatim` of the live diff with the saved one, and the new head is in the JSON `head`. A refused merge re-reads the head and `mergeStateStatus`: a moved head takes the patch-id rule whatever the status; when the state is BEHIND and gh's refusal says the branch is out of date, it runs `gh pr update-branch` (a merge, never a rebase), waits up to 30 seconds for the head to change, and takes the patch-id rule; any other refusal exits 4 with gh's message. A diff with a binary change is never the same diff (patch-id cannot see binary content). It never uses `--admin` and never deletes the branch.
 
 - 0 merged at `SHA`
 - 1 head moved and the diff changed: the verdict no longer covers this head, re-run the gate on it
 - 2 head moved and the diff is the same: gate CI again at the new head, then land with the new head as `SHA`
 - 3 the saved or live diff is empty or unreadable, the patch-id is empty, or the head kept moving while the diff was read: never a match
 - 4 gh declined the merge for another reason, or update-branch failed or left the head unchanged; the message is on stderr
+- 5 land itself merged the base into the branch (`update-branch`) and the PR's own diff is unchanged: the JSON `head` is the new head, re-gate CI at it and land again; this is not a head move by the author
 - 6 `gh` could not be run or failed, or the repository allows no merge method
-- 64 usage error (`--sha` or `--diff` missing)
+- 64 usage error (`--sha` or `--diff` missing, or `--sha` is not 40 hex)
 
-Exits 1 and 2 are head moves and exit 3 is a diff nobody could read: the exits name what happened, and the borg-verify skill maps each to one action.
+Exits 1 and 2 are head moves by someone else, exit 5 is the move land made, and exit 3 is a diff nobody could read: the exits name what happened, and the borg-verify skill maps each to one action.
 
 ## borg pr tally <n> [--round] [--head-move] [--fix] [--sha SHA] [--repo R] [--json]
 
-The counters of the borg-verify gate, one scope per PR. It reads the latest comment on the PR that starts `borg-verify: counters`, adds one to each counter named, and posts the updated comment `borg-verify: counters rounds N/3, head moves M/2, fix attempts F/2 at SHA`, so a later session carries the counts. With no flag it only reads. A round is counted only when `/code-review` ran. A fix attempt also needs a round to re-run it, so `--fix` with the 3 rounds spent exits as the rounds ceiling. When a ceiling would be exceeded nothing is posted and the counters stay as they were. Other `borg-verify:` comments (a contract-macos result, for example) are ignored.
+The counters of the borg-verify gate, one scope per PR. It reads the latest comment on the PR that starts `borg-verify: counters`, adds one to each counter named (`--sha` is the full 40-hex head), and posts the updated comment `borg-verify: counters rounds N/3, head moves M/2, fix attempts F/2 at SHA`, so a later session carries the counts. With no flag it only reads. A round is counted only when `/code-review` ran. A fix attempt also needs a round to re-run it, so `--fix` with the 3 rounds spent exits as the rounds ceiling. When a ceiling would be exceeded nothing is posted and the counters stay as they were. Other `borg-verify:` comments (a contract-macos result, for example) are ignored.
 
 - 0 recorded (the JSON has the new counts)
-- 2 rounds ceiling (3 `/code-review` rounds per PR)
-- 3 head-move ceiling (2 head moves per PR)
-- 4 fix-attempt ceiling (2 fix attempts per PR)
+- 2 rounds spent (3 `/code-review` rounds per PR)
+- 3 head moves spent (2 per PR)
+- 4 fix attempts spent (2 per PR)
 - 6 `gh` failed, or the latest counter comment cannot be parsed (it never restarts at zero)
-- 64 usage error (`--sha` missing when a counter is named)
+- 64 usage error (`--sha` missing when a counter is named, or not 40 hex)
 
 ## borg pr merge-train <n...> [--repo R] [--method squash] [--dry-run] [--yes]
 

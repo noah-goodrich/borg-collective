@@ -68,10 +68,10 @@ borg nanoprobe-log <id>  Fetch the transcript/summary for a nanoprobe run
 borg spend               Summarize accurate token spend from ~/.claude/token-spend.jsonl
 borg spend --session <id>  Live cost report for one session read from its transcripts (borg_core/spend): total, main vs agent, cold rewrites by cause, PRs opened; --since/--until (request start, UTC ISO), --json, --projects-dir, --cross-check (vs gh pr list)
 borg pr gate <n>         CI verdict as an exit code (docs/pr-verbs.md)
-                           --wait polls; --required: required checks
+                           --wait polls
 borg pr land <n>         Merge pinned to the verified head
-                           --sha S --diff F; exits 0-4, 6
-borg pr tally <n>        Per-PR borg-verify counters, ceilings 2/3/4
+                           --sha S --diff F (40-hex); exits 0-6
+borg pr tally <n>        Per-PR borg-verify counters; exit 2/3/4 when rounds (3) / head moves (2) / fix attempts (2) are spent
                            --round --head-move --fix, with --sha S
 borg pr merge-train <n...>  MERGES: human or main loop, NEVER agents
 borg doctor              Environment/dependency health check

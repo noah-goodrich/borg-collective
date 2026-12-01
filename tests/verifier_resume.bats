@@ -74,10 +74,10 @@ one_action_per_code() {
     [ -z "$(grep -i 'proceed to merge' "$VERIFY")" ]
 }
 
-@test "borg-verify: item 4 calls borg pr gate --wait --required and names one action for every documented exit code" {
+@test "borg-verify: item 4 calls borg pr gate --wait and names one action for every documented exit code" {
     local item codes
     item="$(region '^4[.] [*][*]CI must be green' '^5[.] ')"
-    echo "$item" | grep -q 'borg pr gate <PR-number> --repo <owner/repo> --wait --required --timeout 540'
+    echo "$item" | grep -q 'borg pr gate <PR-number> --repo <owner/repo> --wait --timeout 540'
     codes="$(documented_codes 'borg pr gate')"
     [ "$(echo "$codes" | tr '\n' ' ')" = "0 1 2 3 6 " ]
     one_action_per_code "$item" $codes
@@ -94,7 +94,7 @@ one_action_per_code() {
     item="$(region '^5[.] [*][*]Land the merge' '^## ')"
     echo "$item" | grep -q 'borg pr land <PR-number> --repo <owner/repo> --sha <sha> --diff <diff-file>'
     codes="$(documented_codes 'borg pr land')"
-    [ "$(echo "$codes" | tr '\n' ' ')" = "0 1 2 3 4 6 " ]
+    [ "$(echo "$codes" | tr '\n' ' ')" = "0 1 2 3 4 5 6 " ]
     one_action_per_code "$item" $codes
 }
 

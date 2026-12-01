@@ -6,14 +6,18 @@ through `shell`, every decision through `core`.
 
 from __future__ import annotations
 
+import re
+import time
 from pathlib import Path
 
 from borg_core.gh import core, shell
 
-LAND_MERGED, LAND_NEW_DIFF, LAND_SAME_DIFF, LAND_UNREADABLE, LAND_REFUSED = 0, 1, 2, 3, 4
+LAND_MERGED, LAND_NEW_DIFF, LAND_SAME_DIFF, LAND_UNREADABLE, LAND_REFUSED, LAND_BASE_MERGED = 0, 1, 2, 3, 4, 5
 TALLY_OK, TALLY_ROUNDS, TALLY_HEAD_MOVES, TALLY_FIXES = 0, 2, 3, 4
 GH_ERROR = 6
 READ_ATTEMPTS = 3
+UPDATE_WAIT_S, UPDATE_POLL_S = 30.0, 2.0
+_OUT_OF_DATE = re.compile(r"out of date|not up to date", re.IGNORECASE)
 _CEILING_CODE = {core.ROUNDS: TALLY_ROUNDS, core.HEAD_MOVES: TALLY_HEAD_MOVES, core.FIXES: TALLY_FIXES}
 
 Outcome = tuple[int, dict, str]
@@ -23,7 +27,7 @@ def _out(code: int, n: int, result: str, sha: str, message: str, **extra) -> Out
     return code, {"n": n, "result": result, "verified": sha, **extra}, message
 
 
-def _moved(n: int, repo: str, sha: str, saved_id: str) -> Outcome:
+def _moved(n: int, repo: str, sha: str, saved: str) -> Outcome:
     """The live head is not `sha`: say whether the diff changed. Reads head, diff, head until two reads agree."""
     head = ""
     for _ in range(READ_ATTEMPTS):
@@ -34,49 +38,63 @@ def _moved(n: int, repo: str, sha: str, saved_id: str) -> Outcome:
     else:
         return _out(LAND_UNREADABLE, n, core.UNREADABLE, sha, f"#{n} head kept moving while its diff was read")
     if head == sha:  # update-branch succeeded but the rollup has not caught up: nothing moved yet
-        return _out(LAND_REFUSED, n, "head-unchanged", sha, f"#{n} update-branch did not move the head from {sha[:12]}")
-    verdict = core.compare_diffs(saved_id, shell.patch_id(text))
+        return _out(LAND_REFUSED, n, "head-unchanged", sha, f"#{n} update-branch did not move the head from {sha}")
+    verdict = core.compare_diffs(shell.patch_id(saved), shell.patch_id(text), saved, text)
     if verdict == core.UNREADABLE:
-        return _out(LAND_UNREADABLE, n, verdict, sha, f"#{n} diff unreadable at {head[:12]} (empty diff or patch-id)")
+        return _out(LAND_UNREADABLE, n, verdict, sha, f"#{n} diff unreadable at {head} (empty diff or patch-id)")
     code = LAND_SAME_DIFF if verdict == core.SAME_DIFF else LAND_NEW_DIFF
-    return _out(code, n, verdict, sha, f"#{n} head moved {sha[:12]} -> {head[:12]}: {verdict}", head=head)
+    return _out(code, n, verdict, sha, f"#{n} head moved {sha} -> {head}: {verdict}", head=head)
 
 
-def _refused(n: int, repo: str, sha: str, saved_id: str, msg: str) -> Outcome:
-    """gh refused the merge: a moved head takes the diff rule, a BEHIND branch is updated by merge, else exit 4."""
-    now = shell.view(n, repo)
-    if now.get("headRefOid", "") != sha:
-        return _moved(n, repo, sha, saved_id)
-    if now.get("mergeStateStatus") != "BEHIND":
-        return _out(LAND_REFUSED, n, "refused", sha, f"#{n} merge refused ({now.get('mergeStateStatus')}): {msg}")
+def _update_branch(n: int, repo: str, sha: str, saved: str) -> Outcome:
+    """Merge the base into the branch, wait for the head to change, then apply the diff rule to the new head."""
     urc, umsg = shell.update_branch(n, repo, rebase=False)
     if urc != 0:
         return _out(LAND_REFUSED, n, "update-branch-failed", sha, f"#{n} update-branch failed: {umsg}")
-    return _moved(n, repo, sha, saved_id)
+    waited = 0.0
+    while shell.view(n, repo).get("headRefOid", "") == sha and waited < UPDATE_WAIT_S:
+        time.sleep(UPDATE_POLL_S)
+        waited += UPDATE_POLL_S
+    code, doc, message = _moved(n, repo, sha, saved)
+    if code == LAND_SAME_DIFF:  # the base merge landed and the PR's own diff is unchanged: re-gate, no head move
+        return LAND_BASE_MERGED, {**doc, "result": "base-merged"}, f"#{n} base merged into the branch: {message}"
+    if code == LAND_REFUSED:
+        return code, doc, f"#{n} update-branch did not move the head from {sha}: {umsg}"
+    return code, doc, message
+
+
+def _refused(n: int, repo: str, sha: str, saved: str, msg: str) -> Outcome:
+    """gh refused the merge: a moved head takes the diff rule, an out-of-date branch is updated by merge, else 4."""
+    now = shell.view(n, repo)
+    if now.get("headRefOid", "") != sha:
+        return _moved(n, repo, sha, saved)
+    if now.get("mergeStateStatus") != "BEHIND" or not _OUT_OF_DATE.search(msg):
+        return _out(LAND_REFUSED, n, "refused", sha, f"#{n} merge refused ({now.get('mergeStateStatus')}): {msg}")
+    return _update_branch(n, repo, sha, saved)
 
 
 def land(n: int, repo: str, sha: str, diff_file: str) -> Outcome:
     """Merge PR `n` at the verified `sha`, or say why not.
 
     0 merged; 1 head moved and the diff changed; 2 head moved and the diff is the same; 3 a diff or patch-id is
-    empty or unreadable; 4 refused for another reason (gh's message); 6 gh failed. Never `--admin`.
+    empty or unreadable; 4 refused for another reason (gh's message); 5 the base was merged into the branch by
+    this call and the PR's own diff is unchanged (re-gate the new head); 6 gh failed. Never `--admin`.
     """
     try:
         saved = Path(diff_file).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         saved = ""
-    saved_id = shell.patch_id(saved)
-    if not saved_id:
+    if not shell.patch_id(saved):
         return _out(LAND_UNREADABLE, n, core.UNREADABLE, sha, f"#{n} saved diff {diff_file} is empty or unreadable")
     method = core.merge_method(shell.repo_settings(repo))
     if not method:
         raise shell.GhError("the repository allows no merge method (squash, merge, rebase)")
     if shell.view(n, repo).get("headRefOid", "") != sha:
-        return _moved(n, repo, sha, saved_id)
+        return _moved(n, repo, sha, saved)
     rc, msg = shell.merge(n, sha, method, repo, delete_branch=False)
     if rc == 0:
-        return _out(LAND_MERGED, n, "merged", sha, f"#{n} merged at {sha[:12]} ({method})", method=method)
-    return _refused(n, repo, sha, saved_id, msg)
+        return _out(LAND_MERGED, n, "merged", sha, f"#{n} merged at {sha} ({method})", method=method)
+    return _refused(n, repo, sha, saved, msg)
 
 
 def tally(n: int, repo: str, sha: str, add: core.Counts) -> Outcome:

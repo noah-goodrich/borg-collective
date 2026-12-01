@@ -48,19 +48,6 @@ def update_branch(n: int, repo: str = "", rebase: bool = True) -> tuple[int, str
     return rc, (err or out).strip()
 
 
-def required_names(n: int, repo: str = "") -> set[str]:
-    """Names of the checks branch protection requires on PR `n`. No required checks gives an empty set."""
-    rc, out, err = run(["pr", "checks", str(n), "--required", "--json", "name", *_repo(repo)])
-    if out.strip():  # gh exits 1 or 8 for failing or pending checks and still prints the list
-        try:
-            return {item["name"] for item in json.loads(out)}
-        except (ValueError, KeyError, TypeError) as exc:
-            raise GhError(f"gh pr checks {n} --required returned unreadable output") from exc
-    if "no required checks" in err.lower():
-        return set()
-    raise GhError(f"gh pr checks {n} --required failed (exit {rc}): {err.strip()}")
-
-
 def repo_settings(repo: str = "") -> dict:
     """Which merge methods the repository allows (`squashMergeAllowed`, `mergeCommitAllowed`, `rebaseMergeAllowed`)."""
     fields = "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"

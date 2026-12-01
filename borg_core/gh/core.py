@@ -122,12 +122,6 @@ def wait_for_verdict(  # pylint: disable=too-many-arguments,too-many-positional-
         sleep()
 
 
-def only_required(view: dict, required: set[str]) -> dict:
-    """Return `view` with its rollup cut to the checks named in `required` (a failing optional check drops out)."""
-    kept = [check for check in view.get("statusCheckRollup") or [] if _name(check) in required]
-    return {**view, "statusCheckRollup": kept}
-
-
 # The merge methods in the order land tries them: the first one the repository allows wins.
 METHOD_ORDER = (("squash", "squashMergeAllowed"), ("merge", "mergeCommitAllowed"), ("rebase", "rebaseMergeAllowed"))
 SAME_DIFF, NEW_DIFF, UNREADABLE = "same-diff", "new-diff", "unreadable"
@@ -141,11 +135,25 @@ def merge_method(settings: dict) -> str:
     return ""
 
 
-def compare_diffs(saved_id: str, live_id: str) -> str:
-    """Compare two `git patch-id` values; an empty id on either side is UNREADABLE, never a match."""
+_BINARY = re.compile(r"^(Binary files .* differ|GIT binary patch)$", re.MULTILINE)
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def is_full_sha(text: str) -> bool:
+    """True for a full 40-hex lowercase commit SHA, the only form land and tally accept."""
+    return bool(_SHA.fullmatch(text))
+
+
+def compare_diffs(saved_id: str, live_id: str, saved: str = "", live: str = "") -> str:
+    """Compare two `git patch-id` values; an empty id on either side is UNREADABLE, never a match.
+
+    `git patch-id` ignores the content of a binary change, so equal ids are SAME_DIFF only when neither diff has one.
+    """
     if not saved_id or not live_id:
         return UNREADABLE
-    return SAME_DIFF if saved_id == live_id else NEW_DIFF
+    if saved_id != live_id or _BINARY.search(saved) or _BINARY.search(live):
+        return NEW_DIFF
+    return SAME_DIFF
 
 
 MAX_ROUNDS, MAX_HEAD_MOVES, MAX_FIXES = 3, 2, 2

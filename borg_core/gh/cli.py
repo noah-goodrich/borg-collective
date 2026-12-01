@@ -1,16 +1,16 @@
 """`python3 -m borg_core.gh.cli` -- the engine behind `borg pr gate`, `land`, `tally` and `merge-train`.
 
-    gate <n> [--repo R] [--wait] [--required] [--timeout S] [--json]
+    gate <n> [--repo R] [--wait] [--timeout S] [--json]
         Exit 0 green, 1 failing, 2 pending (or --wait timeout), 3 cancelled without ever getting a runner.
         --wait keeps an empty check list pending for a few polls (checks may not have registered yet).
-        --required judges only the checks branch protection requires.
     land <n> --sha SHA --diff FILE [--repo R]
         Merge pinned to the verified SHA, by the method the repository allows. Exit 0 merged, 1 head moved and
         the diff changed, 2 head moved and the diff is the same, 3 diff or patch-id empty or unreadable,
-        4 gh declined the merge for another reason, 6 gh error. Never --admin.
+        4 gh declined the merge for another reason, 5 land merged the base into the branch (re-gate the new
+        head), 6 gh error. SHA is the full 40-hex head. Never --admin.
     tally <n> [--round] [--head-move] [--fix] [--sha SHA] [--repo R]
-        Add one to each counter named and post the PR comment that carries them. Exit 0 recorded, 2 rounds
-        ceiling (3), 3 head-move ceiling (2), 4 fix-attempt ceiling (2), 6 gh error.
+        Add one to each counter named and post the PR comment that carries them. Exit 0 recorded, 6 gh error;
+        2 / 3 / 4 when the rounds (3) / head moves (2) / fix attempts (2) are spent.
     merge-train <n...> [--repo R] [--method squash] [--dry-run] [--yes]
         Per PR in order: update-branch if behind, wait for checks on the new head, rerun a runner-less cancel
         once, merge pinned to the gated head. Stops at the first problem: 1 failing, 2 timeout (one deadline
@@ -49,19 +49,12 @@ def _emit(doc, args: argparse.Namespace) -> None:
         print(json.dumps(doc, indent=2))
 
 
-def _fetcher(n: int, args: argparse.Namespace):
-    """The gate's view source: the whole rollup, or only the required checks with --required."""
-    if not getattr(args, "required", False):
-        return lambda: shell.view(n, args.repo)
-    return lambda: core.only_required(shell.view(n, args.repo), shell.required_names(n, args.repo))
-
-
 # JUSTIFICATION: independent keyword-passed knobs of the poll loop; a config object would just rename them
 def _waiter(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     n: int, args: argparse.Namespace, deadline: float, on_no_runner=None, stale_head: str = "", empty_grace: int = 0
 ) -> dict:
     return core.wait_for_verdict(
-        _fetcher(n, args),
+        lambda: shell.view(n, args.repo),
         lambda: time.sleep(args.interval),
         lambda: time.monotonic() >= deadline,
         on_no_runner,
@@ -75,7 +68,7 @@ def _gate(args: argparse.Namespace) -> int:
     if args.wait:
         doc = _waiter(n, args, time.monotonic() + args.timeout, empty_grace=EMPTY_ROLLUP_GRACE_POLLS)
     else:
-        doc = core.classify(_fetcher(n, args)())
+        doc = core.classify(shell.view(n, args.repo))
     out = {
         "n": n,
         "head": doc["head"],
@@ -223,6 +216,9 @@ def _land(args: argparse.Namespace) -> int:
     if not args.sha or not args.diff:
         _say("borg pr land: --sha and --diff are required")
         return USAGE
+    if not core.is_full_sha(args.sha):
+        _say("borg pr land: --sha must be the full 40-hex head SHA")
+        return USAGE
     code, doc, message = land.land(args.pr, args.repo, args.sha, args.diff)
     _say(message)
     _emit(doc, args)
@@ -232,6 +228,9 @@ def _land(args: argparse.Namespace) -> int:
 def _tally(args: argparse.Namespace) -> int:
     if (args.round or args.head_move or args.fix) and not args.sha:
         _say('borg pr tally: --sha is required to record a counter')
+        return USAGE
+    if args.sha and not core.is_full_sha(args.sha):
+        _say("borg pr tally: --sha must be the full 40-hex head SHA")
         return USAGE
     code, doc, message = land.tally(args.pr, args.repo, args.sha, core.Counts(args.round, args.head_move, args.fix))
     _say(message)
@@ -286,7 +285,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo", default="", help="owner/name (default: the current checkout's repo)")
     parser.add_argument("--json", action="store_true", help="JSON on stdout (automatic when not a TTY)")
     parser.add_argument("--wait", action="store_true", help="gate: poll until a terminal verdict")
-    parser.add_argument("--required", action="store_true", help="gate: judge only the required checks")
     parser.add_argument("--sha", default="", help="land: the verified head SHA; tally: the SHA to record")
     parser.add_argument("--diff", default="", help="land: the saved gh pr diff of the verified head")
     parser.add_argument("--round", action="store_true", help="tally: a /code-review round ran")
