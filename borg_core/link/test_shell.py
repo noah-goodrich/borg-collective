@@ -343,6 +343,11 @@ def test_read_directives_leaves_out_the_in_flight_directive(isolated_env):
     assert shell.read_directives(path) == [{"slug": "2026-01-02-b", "title": "Second"}]
 
 
+def test_read_directives_skips_the_directory_readme(isolated_env):
+    path = _repository(isolated_env, "p", directives=[("README.md", "# About\n"), ("2026-01-01-a.md", "# First\n")])
+    assert shell.read_directives(path) == [{"slug": "2026-01-01-a", "title": "First"}]
+
+
 def test_read_directives_empty_when_the_directory_is_absent(isolated_env):
     assert shell.read_directives(_repository(isolated_env, "bare")) == []
 

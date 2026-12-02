@@ -318,7 +318,7 @@ def read_directives(repository_path: str | None) -> list[dict]:
 
     The shell emits a leading COUNT line on every path, including the failures ("0"); that is a TSV
     transport artifact, not a contract. Here the count is len().
-    The in-flight directive (the PROJECT_PLAN.md symlink's target, #538) is the plan, not pending: left out.
+    The in-flight directive (PROJECT_PLAN.md's link target, #538) is the plan, not pending: left out, as is README.md.
     """
     directory = _usable_path(repository_path)
     if directory is None:
@@ -327,7 +327,7 @@ def read_directives(repository_path: str | None) -> list[dict]:
     return [
         {"slug": core.slug_from_filename(f.name), "title": core.heading_title(_read_text(f))}
         for f in _markdown_files(directory / "docs" / "plans" / "directives")
-        if plan_resolve.physical_path(f) != in_flight
+        if f.name != "README.md" and plan_resolve.physical_path(f) != in_flight
     ]
 
 

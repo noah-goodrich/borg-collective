@@ -13,10 +13,7 @@ Rules owned by this directory, moved verbatim from the top-level CLAUDE.md. Clau
   forks per call.
   **The tests pin the direction only.** Any ratio below is an observation with a machine attached, and absolute
   figures swing with load and hardware (about 35% between runs on one machine), so none is a contract. Method:
-  20 sequential runs, total wall clock / 20, `printf '%s' "$P" | bash hooks/bash-guard.sh`. On one Darwin arm64
-  machine (M3 Pro) the hook measured 63.5 ms/call on a typical payload, 80.1 ms on one built to defeat early
-  exit, and `python3 -c pass` 24.1 ms, about 2.6x; a second machine measured 4.4 to 4.8x. The direction held in
-  every 20-run mean on both.
+  mean of 20 runs of `hooks/bash-guard.sh`.
     1. **At most one helper process** (env vars, paths, exit codes, a single `jq` read) → **shell**. Genuinely
        cheaper, and this is the majority of the 13 hooks.
     2. **Two or more** (JSON parse PLUS string work — the shape of every real policy hook) → **Python 3,
@@ -55,6 +52,9 @@ Rules owned by this directory, moved verbatim from the top-level CLAUDE.md. Clau
   edit target inside repo, no existing `PROJECT_PLAN.md` (file, link or dangling link) nor the
   legacy `docs/plans/PROJECT_PLAN.md`, cwd is a git repo. No-op when a plan exists;
   `borg-link-down.sh` flags a TRACKED one.
+  An Edit to an existing directive is skipped only when it is the plan's own: by slug or exact
+  text, or by exact text alone with no `- Plan-slug:`. Limit: if /borg-plan wrote a slug-less plan's directive
+  with different text, a dated `<date>-session-plan.md` copy is linked beside it (delete it).
 - **`cmd >> file 2>/dev/null` does NOT silence a redirect-open error**: bash opens redirection
   targets left-to-right BEFORE the command runs, so it opens `>> file` while fd2 is still the
   terminal — a missing directory prints `<script>: line N: <path>: No such file or directory` to

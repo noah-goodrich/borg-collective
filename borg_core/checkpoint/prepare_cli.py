@@ -33,14 +33,19 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def parse_quietly(argv: list[str] | None) -> argparse.Namespace | str:
-    """The parsed arguments, or the parser's complaint as a string. argparse prints nothing, to stdout or stderr."""
+def parse_quietly(argv: list[str] | None, quiet_stdout: bool = False) -> argparse.Namespace | str:
+    """The parsed arguments, or the parser's complaint as a string. argparse's usage text goes nowhere.
+
+    `quiet_stdout` also swallows stdout, where `--help` prints its usage: a plan-mode caller captures stdout AS the plan
+    path. Outside plan mode `--help` prints its usage as argparse does, and exits 0."""
     errors = io.StringIO()
+    out = io.StringIO() if quiet_stdout else sys.stdout
     try:
-        # stdout too: `--help` prints its usage there, and a plan-mode caller captures stdout AS the plan path.
-        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(out):
             return _parse(argv)
-    except SystemExit:
+    except SystemExit as exit_:
+        if exit_.code == 0 and not quiet_stdout:
+            raise
         # JUSTIFICATION: stdlib StringIO/str accessors on a buffer this function just created, not a layer reach.
         lines = errors.getvalue().strip().splitlines()  # pylint: disable=clean-arch-demeter
         return lines[-1] if lines else "unparseable"
@@ -92,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     # plan mode too, never print the whole document to a caller that captures stdout as a path. An unparseable
     # argument list that names the flag, or an unambiguous abbreviation of it, stays in plan mode so its error is the
     # plan-path error (exit 2, nothing on stdout).
-    parsed = parse_quietly(given)
+    parsed = parse_quietly(given, quiet_stdout=any(_names_plan_path(token) for token in given))
     if (isinstance(parsed, str) and any(_names_plan_path(token) for token in given)) or (
         not isinstance(parsed, str) and parsed.plan_path
     ):

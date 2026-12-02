@@ -963,22 +963,32 @@ _cortex_accepted() {
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/widgets.md")" = "older plan" ]
 }
 
-@test "plan_promote: a Write then Edit of the directive gets no copy when the approved plan declares no slug" {
+@test "plan_promote: a slug-less plan's directive with different text is not recognised: a dated copy is linked" {
     _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
     local target="${FAKE_REPO}/docs/plans/directives/2026-11-30-foo.md"
 
     _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
-    [ "$status" -eq 0 ]
-    [ ! -e "${FAKE_REPO}/docs/plans/directives" ]
-
     mkdir -p "${FAKE_REPO}/docs/plans/directives"
     printf '# Gadget Rework\n\n- Plan-slug: `2026-11-30-foo`\n\nTemplate text, not the approved text\n' > "$target"
-    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
 
-    [ "$HOOK_RC" -eq 0 ]
-    [ -z "$HOOK_OUT" ]
-    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
-    [ ! -L "$PLAN_PRIMARY" ]
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+}
+
+@test "plan_promote: an unrelated directive Written earlier in the session is never linked for a slug-less plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    local queued="${FAKE_REPO}/docs/plans/directives/2026-12-01-next.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$queued")"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Queued Work\n\nNot this plan.\n' > "$queued"
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$queued")" = $'# Queued Work\n\nNot this plan.' ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
 }
 
 @test "plan_promote: an Edit to an unrelated existing directive still promotes a slug-less plan" {
@@ -1028,23 +1038,6 @@ _cortex_accepted() {
 
     [ "$status" -eq 0 ]
     [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth.md" ]
-}
-
-@test "plan_promote: Write, Edit the directive, then Edit another file leaves ONE directive, linked" {
-    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\nNo slug declared here.'
-    local target="${FAKE_REPO}/docs/plans/directives/2026-11-30-foo.md"
-
-    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
-    mkdir -p "${FAKE_REPO}/docs/plans/directives"
-    printf '# Plan\n\n- Plan-slug: `2026-11-30-foo`\n\nTemplate text\n' > "$target"
-    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
-    [ ! -L "$PLAN_PRIMARY" ]
-
-    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
-
-    [ "$status" -eq 0 ]
-    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
-    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-foo.md" ]
 }
 
 @test "plan_promote: an unrelated older directive with the same generic title is never reused or skipped" {

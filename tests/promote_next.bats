@@ -218,6 +218,15 @@ _mk_plan() {   # <path> <annotation-line-or-empty>
     [[ "$output" != *"unparented.md"* ]] || false
 }
 
+@test "step075: a symlinked directives dir still lists its children" {
+    _mk_child child-a 2026-08-24-real-slug
+    ln -s "$DIR" "${BATS_TEST_TMPDIR}/linked"
+    source "$LIB"
+    run _borg_child_directives "${BATS_TEST_TMPDIR}/linked" 2026-08-24-real-slug
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"child-a.md"* ]] || false
+}
+
 @test "step075: a slug that is a PREFIX of another does not match it" {
     # `2026-08-24-front` must not match `*Parent plan: 2026-08-24-front-door*`.
     _mk_child longer 2026-08-24-front-door

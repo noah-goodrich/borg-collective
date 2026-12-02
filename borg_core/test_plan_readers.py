@@ -119,6 +119,13 @@ def test_a_plan_path_help_request_prints_no_usage_on_stdout_and_exits_2(argv: li
     assert capfd.readouterr().out == ""
 
 
+def test_help_outside_plan_mode_prints_its_usage(capfd) -> None:
+    with pytest.raises(SystemExit) as raised:
+        prepare_cli.main(["--help"])
+    assert raised.value.code == 0
+    assert "--plan-path" in capfd.readouterr().out
+
+
 def test_plan_path_flag_exits_zero_and_prints_nothing_when_there_is_no_plan(tmp_path: Path, capfd) -> None:
     assert prepare_cli.main(["--plan-path", "--cwd", str(tmp_path)]) == 0
     assert capfd.readouterr().out == ""

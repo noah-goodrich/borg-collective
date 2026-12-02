@@ -194,6 +194,8 @@ _borg_read_directives() {
     dir="$ppath/docs/plans/directives"
     [[ -d "$dir" ]] || { echo "0"; return 0; }
     local files=("$dir"/*.md(N))
+    # README.md describes the directory, it is not a directive (`borg plan next` skips it the same way).
+    files=("${(@)files:#$dir/README.md}")
     # The in-flight directive is the plan, not a pending directive: PROJECT_PLAN.md links to it (#538).
     # The shared resolver also finds it in a linked worktree that has no link of its own (lib/plan-resolve.sh).
     local self

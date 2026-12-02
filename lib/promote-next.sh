@@ -232,7 +232,7 @@ _borg_child_directives() {
     # instead of the slug. `-F` makes the slug literal; `-x` anchors both ends, which is stricter
     # than the old leading `^` (that also matched trailing content after the closing `*`).
     # Verified on this repository: the count is unchanged at nine, so `-x` rejects nothing real.
-    find "$dir" -maxdepth 1 -type f -name '*.md' \
+    find -H "$dir" -maxdepth 1 -type f -name '*.md' \
         -exec grep -lxF -e "*Parent plan: ${slug}*" {} + 2>/dev/null || true
     return 0
 }
