@@ -89,34 +89,74 @@ borg_claude_resolve() {
 # caller's PATH (a launch may run under a PATH of a few directories, the lifecycle harness's sandbox PATH has no head,
 # awk or sleep, and a version that silently came back empty would record null): the helpers are `command -p`, which
 # looks in the system default PATH. The probe writes to a temp file, not a pipe, so nothing the probe leaves running can
-# hold the read open. It runs in its own process group (set -m) beside ONE watchdog (its own group too) that kills the
-# probe's whole group at the deadline; the moment the probe exits both groups are killed, so a fast probe returns at
-# once and leaves no timer and no descendant behind. A probe the watchdog killed (status 137) reads as no version.
-borg_claude_version() {
-    local _tmp _rc _out="" _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
+# hold the read open. It runs as a background job of the calling shell in its own process group (set -m), and the
+# caller polls it every 50 ms instead of waiting on it: the deadline is the caller's own count, so a probe that leaves
+# its group, or one a kill does not stop, cannot hold the caller past the deadline. There is no timer process. At the
+# deadline, and when the probe has exited, the probe's group is killed (a descendant that holds nothing open is not
+# left behind), and at the deadline the probe's pid too. Only a probe that did not finish in time reads as no version:
+# a probe that printed a version and then died of a signal still has it. On INT or TERM the probe is killed, the temp
+# file removed, the caller's own traps and job-control setting put back and the signal sent again, so it takes
+# effect as the caller set it up. Called through $( ) the signal reaches the parent shell only, which the subshell
+# cannot see: the probe is then still stopped by the deadline. borg_claude_launch calls the probe directly.
+_borg_cv_restore() {
+    trap - INT TERM
+    eval "$_oint"
+    eval "$_oterm"
+    [ "$_mon" = 1 ] || set +m
+}
+
+_borg_cv_interrupt() {
+    [ -z "$_pid" ] || kill -9 -- "-$_pid" "$_pid" 2>/dev/null || true
+    command -p rm -f "$_tmp"
+    _borg_cv_restore
+    kill -s "$1" "$$"
+}
+
+# _borg_claude_version_run BINARY -- sets _BORG_CLAUDE_VERSION to the version, or to "" (see borg_claude_version).
+_borg_claude_version_run() {
+    local _tmp _out="" _pid="" _n=0 _timedout=0 _mon=0 _oint _oterm _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
+    _BORG_CLAUDE_VERSION=""
     case "$_limit" in ''|*[!0-9]*) _limit=20 ;; esac
     _limit="${_limit#"${_limit%%[!0]*}"}"
     [ -n "$_limit" ] || _limit=20
     _tmp="$(command -p mktemp 2>/dev/null)" || return 0
-    _rc="$(
+    case $- in *m*) _mon=1 ;; esac
+    _oint="$(trap -p INT)"
+    _oterm="$(trap -p TERM)"
+    {
         set -m
+        trap '_borg_cv_interrupt INT' INT
+        trap '_borg_cv_interrupt TERM' TERM
         "${1:-$CLAUDE_BIN}" --version >"$_tmp" 2>/dev/null </dev/null &
         _pid=$!
-        ( command -p sleep "$_limit"; kill -9 -- "-$_pid" ) >/dev/null 2>&1 &
-        _timer=$!
-        _rc=0
-        wait "$_pid" || _rc=$?
-        kill -9 -- "-$_timer" "-$_pid" 2>/dev/null
-        printf '%s\n' "$_rc"
-    )" 2>/dev/null || _rc=137
-    if [ "$_rc" != 137 ]; then
-        IFS= read -r _out < "$_tmp" || true
-        _out="${_out%% *}"
-        case "$_out" in [0-9]*) printf '%s\n' "$_out" ;; esac
-    fi
+        while kill -0 "$_pid"; do
+            if [ "$_n" -ge $((_limit * 20)) ]; then
+                _timedout=1
+                kill -9 "$_pid" || true
+                break
+            fi
+            _n=$((_n + 1))
+            command -p sleep 0.05
+        done
+        kill -9 -- "-$_pid" || true
+        [ "$_timedout" = 1 ] || wait "$_pid" || true
+        if [ "$_timedout" = 0 ]; then
+            IFS= read -r _out < "$_tmp" || true
+            _out="${_out%% *}"
+            case "$_out" in [0-9]*) _BORG_CLAUDE_VERSION="$_out" ;; esac
+        fi
+        _borg_cv_restore
+    } 2>/dev/null
     command -p rm -f "$_tmp"
     return 0
 }
+
+borg_claude_version() {
+    _borg_claude_version_run "$@"
+    [ -z "$_BORG_CLAUDE_VERSION" ] || printf '%s\n' "$_BORG_CLAUDE_VERSION"
+    return 0
+}
+
 
 # borg_claude_launch [--cwd DIR] [--env ARG]... ARGS... -- run `$CLAUDE_BIN ARGS...` (resolving it first when no one
 # has), recording CLAUDE_RAN and CLAUDE_RAN_VERSION in THIS shell before the run starts. Returns claude's exit status,
@@ -140,7 +180,8 @@ borg_claude_launch() {
         printf 'borg_claude_launch: cannot enter %s\n' "$_cwd" >&2
         return 126
     fi
-    CLAUDE_RAN_VERSION="$(borg_claude_version "$CLAUDE_BIN")"
+    _borg_claude_version_run "$CLAUDE_BIN"
+    CLAUDE_RAN_VERSION="$_BORG_CLAUDE_VERSION"
     CLAUDE_RAN="$CLAUDE_BIN"
     ( [ -z "$_cwd" ] || CDPATH= cd -- "$_cwd" || exit 126
       if [ ${#_env[@]} -gt 0 ]; then exec env "${_env[@]}" "$CLAUDE_BIN" "$@"; fi

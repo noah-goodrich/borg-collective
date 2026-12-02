@@ -301,6 +301,70 @@ _triggers_worker_env() {
     ! pgrep -f 'sleep 46' >/dev/null
 }
 
+@test "borg_claude_version: a probe that leaves its group and hangs is bounded, killed, and reads as no version" {
+    mkdir -p "$BATS_TEST_TMPDIR/escape"
+    printf '#!/bin/sh\nexec perl -e "setpgrp(0, getpgrp(getppid())); sleep 33"\n' > "$BATS_TEST_TMPDIR/escape/claude"
+    chmod +x "$BATS_TEST_TMPDIR/escape/claude"
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=1 bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/escape/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[]" ]
+    [ $((SECONDS - start)) -lt 10 ]
+    ! pgrep -f 'sleep 33' >/dev/null
+}
+
+@test "borg_claude_version: a probe that prints a version and is then SIGKILLed still records the version" {
+    mkdir -p "$BATS_TEST_TMPDIR/killed"
+    printf '#!/bin/sh\necho "1.2.3 (Claude Code)"\nkill -9 $$\n' > "$BATS_TEST_TMPDIR/killed/claude"
+    chmod +x "$BATS_TEST_TMPDIR/killed/claude"
+    run env bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/killed/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[1.2.3]" ]
+}
+
+@test "borg_claude_version: a TERM to the caller mid-probe leaves no temp file or probe, and its own trap runs" {
+    mkdir -p "$BATS_TEST_TMPDIR/slowp" "$BATS_TEST_TMPDIR/tmpd"
+    printf "#!/bin/sh\necho \$\$ > %s/started\nexec /bin/sleep 44\n" "$BATS_TEST_TMPDIR" \
+        > "$BATS_TEST_TMPDIR/slowp/claude"
+    chmod +x "$BATS_TEST_TMPDIR/slowp/claude"
+    TMPDIR="$BATS_TEST_TMPDIR/tmpd" BORG_CLAUDE_VERSION_TIMEOUT=40 bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        trap "echo caller-term > \"$2/trapped\"; exit 3" TERM
+        borg_claude_version "$2/slowp/claude" > "$2/out"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR" &
+    local caller=$! i
+    for i in $(seq 1 50); do
+        [ -s "$BATS_TEST_TMPDIR/started" ] && break
+        sleep 0.1
+    done
+    [ -s "$BATS_TEST_TMPDIR/started" ]
+    local start=$SECONDS
+    kill -TERM "$caller"
+    wait "$caller" || true
+    [ $((SECONDS - start)) -lt 10 ]
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ]
+    [ "$(cat "$BATS_TEST_TMPDIR/trapped")" = caller-term ]
+    for i in $(seq 1 30); do
+        pgrep -f 'sleep 44' >/dev/null || break
+        sleep 0.1
+    done
+    ! pgrep -f 'sleep 44' >/dev/null
+}
+
+@test "borg_claude_version: the caller's INT and TERM traps and job-control setting are the same afterwards" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 6.6.6
+    run bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        trap "echo mine" INT
+        before="$(trap -p INT TERM)"
+        borg_claude_version "$2/fast/claude" > /dev/null
+        after="$(trap -p INT TERM)"
+        case $- in *m*) echo job-control-left-on ;; esac
+        [ "$before" = "$after" ] && echo same' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = same ]
+}
+
 @test "borg_claude_launch: CDPATH is ignored by the cwd check, so a directory only CDPATH finds is refused silently" {
     _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6
     mkdir -p "$BATS_TEST_TMPDIR/cd/work" "$BATS_TEST_TMPDIR/empty"
@@ -316,8 +380,10 @@ _triggers_worker_env() {
     cp "$BATS_TEST_TMPDIR/stubbin/claude" "$BATS_TEST_TMPDIR/stubbin/claude.real"
     {
         printf '#!/bin/sh\n'
-        printf 'case "$*" in --version*) ;; *"single word READY"*) echo "$0" >> "%s/probed" ;;\n' "$BATS_TEST_TMPDIR"
-        printf '  *) echo "$0" >> "%s/launched" ;; esac\n' "$BATS_TEST_TMPDIR"
+        printf 'case "$*" in --version*) ;; *"single word READY"*) echo "$0" >> "%s/probed"\n' "$BATS_TEST_TMPDIR"
+        printf '  echo "$PATH" >> "%s/probed.path" ;;\n' "$BATS_TEST_TMPDIR"
+        printf '  *) echo "$0" >> "%s/launched"; echo "$PATH" >> "%s/launched.path" ;; esac\n' \
+            "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR"
         printf 'exec "%s/stubbin/claude.real" "$@"\n' "$BATS_TEST_TMPDIR"
     } > "$BATS_TEST_TMPDIR/stubbin/claude"
     run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
@@ -326,4 +392,21 @@ _triggers_worker_env() {
     [ -s "$BATS_TEST_TMPDIR/probed" ]
     [ "$(head -n 1 "$BATS_TEST_TMPDIR/probed")" = "$(head -n 1 "$BATS_TEST_TMPDIR/launched")" ]
     [[ "$(head -n 1 "$BATS_TEST_TMPDIR/launched")" == */lifecycle-manifests/out/bin/claude ]] || false
+    [ "$(head -n 1 "$BATS_TEST_TMPDIR/probed.path")" = "$(head -n 1 "$BATS_TEST_TMPDIR/launched.path")" ]
+}
+
+@test "lifecycle-manifests run.sh: an allowlist missing a tool claude needs fails the readiness probe, not every case" {
+    _checkout_copy
+    sed -i.bak 's/ date / /' "$SANDBOX/evals/lifecycle-manifests/fixtures.sh"
+    cp "$BATS_TEST_TMPDIR/stubbin/claude" "$BATS_TEST_TMPDIR/stubbin/claude.real"
+    {
+        printf '#!/bin/sh\n'
+        printf 'case "$*" in *"single word READY"*) command -v date >/dev/null || { echo "Not logged in"; exit 1; };;\n'
+        printf '  --version*) ;; *) echo "$0" >> "%s/launched" ;; esac\n' "$BATS_TEST_TMPDIR"
+        printf 'exec "%s/stubbin/claude.real" "$@"\n' "$BATS_TEST_TMPDIR"
+    } > "$BATS_TEST_TMPDIR/stubbin/claude"
+    run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
+        bash "$SANDBOX/evals/lifecycle-manifests/run.sh"
+    [[ "$output" == *"claude is present but not usable: Not logged in"* ]] || false
+    [ ! -e "$BATS_TEST_TMPDIR/launched" ]
 }

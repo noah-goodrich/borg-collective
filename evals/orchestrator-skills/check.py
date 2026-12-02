@@ -217,8 +217,9 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
-# The characters a path component continues with besides a dot (a dot is handled by each caller): the one set the canon
-# rule (here and in allow-write.sh), the /private lookbehind and _root_regex's end boundary all read.
+# The characters a path component continues with besides a dot (a dot is handled by each caller): the set the /private
+# lookbehind and _root_regex's end boundary read here. allow-write.sh canon() hard-codes its own copy of it (a bracket
+# expression); canon-cases.tsv has one row per member, and run.sh drives both through it, so the copies cannot drift.
 _PATH_CHARS = r"\w~%+@-"
 _PRIVATE_RE = re.compile(rf"(?<![.{_PATH_CHARS}])/private/(var|tmp)/")
 
@@ -1754,7 +1755,8 @@ def _root_regex(root: str) -> str:
     /x/repo~."""
     parts = [p for p in _canon_path(root).split("/") if p]
     prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
-    return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts) + rf"(?![{_PATH_CHARS}]|\.\w)"
+    body = "".join("/+" + re.escape(p) for p in parts)
+    return rf"(?<![.{_PATH_CHARS}])" + prefix + body + rf"(?![{_PATH_CHARS}]|\.\w)"
 
 
 def _redact(text: str, paths: list[tuple[str, str]]) -> str:
@@ -1781,16 +1783,18 @@ _SANDBOX_PARTS = (
 
 def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
     """Every (path, placeholder) _redact applies, in order: the sandbox's parts, then the plugin and the checkout,
-    each under its given and its resolved spelling, the deeper path first and, at one depth, in string order (the
-    regex boundary, not the order, keeps a sibling that shares a prefix whole). A spelling that canonicalises to
-    one already listed is dropped: it would match the same text."""
+    each under its given and its resolved spelling, the deeper path first and, at one depth, the longer string first.
+    Both the order and the regex boundary are needed: the boundary (_root_regex) protects only a sibling that continues
+    with a _PATH_CHARS character or a dot and a word, so /w/repo would still redact the front of /w/repo copy,
+    /w/repo(1) or /w/repo,x; the longest-first order lets the longer path claim its text before the shorter one runs.
+    A spelling that canonicalises to one already listed is dropped: it would match the same text."""
     sandbox = Path(meta["sandbox"])
     roots = sorted({str(sandbox), str(sandbox.resolve())}, key=lambda root: (-len(root), root))
     paths = [(f"{root}{sub}", repl) for sub, repl in _SANDBOX_PARTS for root in roots]
     owned = {(str(co), "/checkout") for co in (repo, repo.resolve())}
     if meta.get("plugin"):
         owned |= {(str(plugin), "/plugin") for plugin in (Path(meta["plugin"]), Path(meta["plugin"]).resolve())}
-    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), pair))
+    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), -len(pair[0]), pair))
     seen: set[tuple[str, str]] = set()
     unique = []
     for path, repl in paths:

@@ -31,3 +31,12 @@ a;/private/var/x	a;/var/x
 a&/private/tmp/x	a&/tmp/x
 a{/private/tmp/x}	a{/tmp/x}
 a"/private/tmp/x	a"/tmp/x
+xa/private/tmp/y	xa/private/tmp/y
+x7/private/tmp/y	x7/private/tmp/y
+x_/private/tmp/y	x_/private/tmp/y
+x./private/tmp/y	x./private/tmp/y
+x~/private/tmp/y	x~/private/tmp/y
+x%/private/tmp/y	x%/private/tmp/y
+x+/private/tmp/y	x+/private/tmp/y
+x@/private/tmp/y	x@/private/tmp/y
+x-/private/tmp/y	x-/private/tmp/y

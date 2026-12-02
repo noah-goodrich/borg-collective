@@ -231,7 +231,11 @@ GH
     borg_claude_resolve "$BIN/claude" || model_off="claude unavailable"
     # THE READINESS PROBE RUNS THE BINARY THE CASES LAUNCH ($BIN/claude, set above), so "usable" is a fact about that
     # binary and not about whatever `claude` the host PATH names. It runs once the allowlist exists for that reason.
-    if [ -z "$model_off" ] && { ! probe="$(_probe_claude)" || ! printf '%s' "$probe" | grep -q 'READY'; }; then
+    CASE_PATH="$BIN:$REPO/.venv/bin"
+    # THE PROBE RUNS UNDER THE PATH AND ENVIRONMENT THE CASES GET, so an allowlist missing a tool claude needs (the
+    # `security` of 2026-09-17) fails here once, not as "Not logged in" in every case.
+    if [ -z "$model_off" ] && { ! probe="$(PATH="$CASE_PATH" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" _probe_claude)" \
+        || ! printf '%s' "$probe" | grep -q 'READY'; }; then
         echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
         model_off="claude unavailable"
     fi
@@ -285,7 +289,7 @@ _run_skill() {
     # startup (so a non-interactive shebang run has one), which put the REAL `gh` ahead of the sandbox's
     # stub whenever a skill ran `borg checkpoint-prepare`: the prepare step then asked real GitHub about a
     # temp-dir repository and reported "no pull request for this branch". Measured 2026-10-30.
-    PATH="$BIN:$REPO/.venv/bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
+    PATH="$CASE_PATH" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
         borg_claude_launch --cwd "$dir" -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
             --permission-mode acceptEdits --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
             ${EVAL_PLUGIN_DIR:+--plugin-dir "$EVAL_PLUGIN_DIR"} \

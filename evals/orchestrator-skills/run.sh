@@ -560,6 +560,28 @@ _sanitize_cases() {
     else
         bad "sanitize corrupted a sibling whose name continues with ~ or @ -- $(head -1 "$OUT/plant-alias.txt")"
     fi
+    # A checkout whose name continues with a character the boundary does not protect (a space, `(`, `#`, `,`, `=`) is
+    # claimed by the longer path first: the plugin at the shorter path must not redact its front.
+    for spelling in '~' '@' '%' '+'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "a x${spelling}/nonexist/w/repo/f b /nonexist/w/repo/g" "$OUT/plant" /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && grep -q "a x${spelling}/nonexist/w/repo/f b /plugin/g" "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize leaves a root that follows a ${spelling} as part of another path, and redacts the next one"
+        else
+            bad "sanitize redacted the front of a path after a ${spelling} -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    for spelling in ' copy' '(1)' '#2' ',x' '=y'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "a /nonexist/w/repo/f b /nonexist/w/repo${spelling}/g" "$OUT/plant" /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "/nonexist/w/repo${spelling}" \
+            > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /plugin/f b /checkout/g' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts a checkout named repo${spelling} and the plugin repo, each to its own placeholder"
+        else
+            bad "sanitize corrupted a checkout named repo${spelling} -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
 }
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then
