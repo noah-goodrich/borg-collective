@@ -270,6 +270,7 @@ def test_usage_errors_exit_64_not_argparse_2(fake, capsys):
     for argv in (
         ["gate", "abc"],
         ["gate", "7", "--bogus"],
+        ["gate", "7", "--required"],
         ["nope", "7"],
         ["gate", "7", "--interval", "-1"],
         ["gate", "7", "--timeout", "-5"],
@@ -419,7 +420,9 @@ DIFF_A = "diff --git a/f.py b/f.py\nindex 111..222 100644\n--- a/f.py\n+++ b/f.p
 DIFF_A_REBASED = DIFF_A.replace("index 111..222", "index 333..444").replace("@@ -1,2 +1,2 @@", "@@ -5,2 +5,2 @@")
 DIFF_B = DIFF_A.replace("+b", "+c")
 V, V2 = "a" * 40, "b" * 40
-OUT_OF_DATE = {"merge": {"9": {"rc": 1, "stderr": "Head branch is out of date. Review and try the merge again."}}}
+# The exact line gh prints (cli/cli pkg/cmd/pr/merge/merge.go, blockedReason for BEHIND, via the not-mergeable warning)
+BEHIND_MSG = "X Pull request o/r#9 is not mergeable: the head branch is not up to date with the base branch."
+OUT_OF_DATE = {"merge": {"9": {"rc": 1, "stderr": BEHIND_MSG}}}
 ALL = {"squashMergeAllowed": True, "mergeCommitAllowed": True, "rebaseMergeAllowed": True}
 
 
@@ -564,7 +567,7 @@ def test_land_behind_with_a_changed_diff_after_the_update_is_exit_7_and_never_ta
 
 
 def test_land_update_branch_wait_uses_a_monotonic_deadline_not_summed_sleeps(fake, capsys, saved, monkeypatch):
-    now = [0.0]
+    now: list[float] = [0.0]
 
     def clock() -> float:
         now[0] += 10.0

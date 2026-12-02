@@ -3931,8 +3931,10 @@ cmd_help() {
                           --session <id> [--since T] [--until T] [--json] [--cross-check]   live cost report for one session
     pr <verb>           PR check/merge verbs over gh (exit code = verdict; JSON when piped)
                           gate <n> [--repo R] [--wait]   0 green, 1 failing, 2 pending, 3 cancelled w/o runner
-                          land <n> --sha S --diff F      Merge pinned to the verified head; 1/2/5 head moved, 3 diff unreadable
-                          tally <n> --round|--head-move|--fix --sha S   Per-PR borg-verify counters; exit 2/3/4 when rounds (3) / head moves (2) / fixes (2) are spent
+                          land <n> --sha S --diff F      Merge pinned to the verified head; 1/2 head moved by
+                                                         someone else, 5/7 land merged the base in, 3 diff unreadable
+                          tally <n> --round|--head-move|--fix --sha S   Per-PR borg-verify counters;
+                                                         exit 2/3/4 when rounds (3) / head moves (2) / fixes (2) are spent
                           merge-train <n...> [--dry-run] Update, wait, rerun once, merge in order; MERGES:
                                                          human or orchestrator main loop only, NEVER agents
     reap [--drop-missing]  Persist idle to stale sessions; list (or drop) entries whose directory is gone

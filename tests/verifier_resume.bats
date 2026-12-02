@@ -94,7 +94,7 @@ one_action_per_code() {
     item="$(region '^5[.] [*][*]Land the merge' '^## ')"
     echo "$item" | grep -q 'borg pr land <PR-number> --repo <owner/repo> --sha <sha> --diff <diff-file>'
     codes="$(documented_codes 'borg pr land')"
-    [ "$(echo "$codes" | tr '\n' ' ')" = "0 1 2 3 4 5 6 " ]
+    [ "$(echo "$codes" | tr '\n' ' ')" = "0 1 2 3 4 5 6 7 " ]
     one_action_per_code "$item" $codes
 }
 
@@ -197,11 +197,21 @@ one_action_per_code() {
     echo "$rule" | grep -q 'rule of noah-goodrich/borg-collective only'
     echo "$rule" | grep -q 'only after the final gate call'
     echo "$rule" | grep -q 'checked first among the escalations'
-    echo "$rule" | grep -q '`lint`, `test`, `python`, `eval-changed`, `viz`'
+    echo "$rule" | grep -q 'only when every other check in the rollup is `pass`'
+    echo "$rule" | grep -q 'gh pr checks <PR-number> --json name,bucket,link'
+    [ -z "$(grep -e '--required' "$VERIFY")" ]
     echo "$rule" | grep -q 'bats tests/cli_contract.bats'
     echo "$rule" | grep -q 'This is the only `--admin` in this skill'
     echo "$rule" | grep -q -e '--admin --squash --match-head-commit <sha>'
     [ -z "$(grep -- '--admin' "$VERIFY" | grep -v 'contract-macos' | grep -v -i -e 'never' -e 'no ')" ]
+}
+
+@test "borg-verify: land exits 5 and 7 are not head moves and share a budget of 3" {
+    local item
+    item="$(region '^5[.] [*][*]Land the merge' '^[#]')"
+    echo "$item" | grep -q '7 land merged the base into the branch and the diff changed'
+    echo "$item" | grep -q 'no tally, no head move'
+    echo "$item" | grep -q 'at most 3 exits of 5 or 7 together in all for one PR'
 }
 
 @test "borg-verify: a second runner-less cancel escalates as infrastructure and never spends a fix attempt" {

@@ -70,8 +70,10 @@ borg spend --session <id>  Live cost report for one session read from its transc
 borg pr gate <n>         CI verdict as an exit code (docs/pr-verbs.md)
                            --wait polls
 borg pr land <n>         Merge pinned to the verified head
-                           --sha S --diff F (40-hex); exits 0-6
-borg pr tally <n>        Per-PR borg-verify counters; exit 2/3/4 when rounds (3) / head moves (2) / fix attempts (2) are spent
+                           --sha S --diff F (40-hex); exits 0-7
+borg pr tally <n>        Per-PR borg-verify counters; exit 2/3/4 when
+                           rounds (3) / head moves (2) / fixes (2)
+                           are spent
                            --round --head-move --fix, with --sha S
 borg pr merge-train <n...>  MERGES: human or main loop, NEVER agents
 borg doctor              Environment/dependency health check
