@@ -343,13 +343,50 @@ _triggers_worker_env() {
     kill -TERM "$caller"
     wait "$caller" || true
     [ $((SECONDS - start)) -lt 10 ]
-    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ]
     [ "$(cat "$BATS_TEST_TMPDIR/trapped")" = caller-term ]
+    for i in $(seq 1 30); do
+        [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ] && break
+        sleep 0.1
+    done
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ]
     for i in $(seq 1 30); do
         pgrep -f 'sleep 44' >/dev/null || break
         sleep 0.1
     done
     ! pgrep -f 'sleep 44' >/dev/null
+}
+
+@test "borg_claude_version: an INT to the caller mid-probe leaves no temp file or probe, and its own trap runs" {
+    mkdir -p "$BATS_TEST_TMPDIR/slowi" "$BATS_TEST_TMPDIR/tmpd"
+    printf "#!/bin/sh\necho \$\$ > %s/started\nexec /bin/sleep 45\n" "$BATS_TEST_TMPDIR" \
+        > "$BATS_TEST_TMPDIR/slowi/claude"
+    chmod +x "$BATS_TEST_TMPDIR/slowi/claude"
+    TMPDIR="$BATS_TEST_TMPDIR/tmpd" BORG_CLAUDE_VERSION_TIMEOUT=40 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' \
+        /bin/bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        trap "echo caller-int > \"$2/trapped-int\"; exit 3" INT
+        borg_claude_version "$2/slowi/claude" > "$2/out"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR" &
+    local caller=$! i
+    for i in $(seq 1 50); do
+        [ -s "$BATS_TEST_TMPDIR/started" ] && break
+        sleep 0.1
+    done
+    [ -s "$BATS_TEST_TMPDIR/started" ]
+    local start=$SECONDS
+    kill -INT "$caller"
+    wait "$caller" || true
+    [ $((SECONDS - start)) -lt 10 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/trapped-int")" = caller-int ]
+    for i in $(seq 1 30); do
+        [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ] && break
+        sleep 0.1
+    done
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/tmpd")" ]
+    for i in $(seq 1 30); do
+        pgrep -f 'sleep 45' >/dev/null || break
+        sleep 0.1
+    done
+    ! pgrep -f 'sleep 45' >/dev/null
 }
 
 @test "borg_claude_version: the caller's INT and TERM traps and job-control setting are the same afterwards" {
@@ -363,6 +400,67 @@ _triggers_worker_env() {
         case $- in *m*) echo job-control-left-on ;; esac
         [ "$before" = "$after" ] && echo same' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
     [ "$output" = same ]
+}
+
+@test "borg_claude_version: a timeout prints nothing on the caller's stderr (no 'Killed: 9' job notice)" {
+    mkdir -p "$BATS_TEST_TMPDIR/slow"
+    printf '#!/bin/sh\nexec /bin/sleep 43\n' > "$BATS_TEST_TMPDIR/slow/claude"
+    chmod +x "$BATS_TEST_TMPDIR/slow/claude"
+    BORG_CLAUDE_VERSION_TIMEOUT=1 /bin/bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        v="$(borg_claude_version "$2/slow/claude")"
+        borg_claude_version "$2/slow/claude" > /dev/null
+        echo "version=[$v]" > "$2/out"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR" 2> "$BATS_TEST_TMPDIR/err"
+    [ "$(cat "$BATS_TEST_TMPDIR/out")" = "version=[]" ]
+    [ ! -s "$BATS_TEST_TMPDIR/err" ]
+}
+
+@test "borg_claude_version: the caller's \$! and its own background job are untouched, also from a background caller" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 6.6.6
+    run env CLAUDE_BIN="$BATS_TEST_TMPDIR/fast/claude" /bin/bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        sleep 2 &
+        bg=$!
+        v="$(borg_claude_version "$2/fast/claude")"
+        borg_claude_launch -p hi > /dev/null 2>&1 || true
+        [ "$!" = "$bg" ] && echo bang-same
+        wait "$bg"; echo "wait=$? v=$v"
+        t="$2"; f() { echo "bg-version=$(borg_claude_version "$t/fast/claude")"; }
+        f > "$2/bgout" & wait $!
+        cat "$2/bgout"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "${lines[0]}" = bang-same ]
+    [ "${lines[1]}" = "wait=0 v=6.6.6" ]
+    [ "${lines[2]}" = "bg-version=6.6.6" ]
+}
+
+@test "borg_claude_version: under zsh the caller keeps running and its traps are unchanged (the probe does not run)" {
+    command -v zsh >/dev/null || skip "zsh not installed"
+    run zsh -c '
+        . "$1/lib/borg/claude-bin.sh"
+        trap "echo mine" INT
+        before="$(trap)"
+        _borg_claude_version_run fast
+        echo "after [$_BORG_CLAUDE_VERSION]"
+        [ "$before" = "$(trap)" ] && echo same' _ "$BORG_HOME"
+    [ "${lines[0]}" = "after []" ]
+    [ "${lines[1]}" = same ]
+}
+
+@test "borg_claude_version: the deadline is wall-clock, a hang is bounded, a failing tick sleep cannot cut it short" {
+    mkdir -p "$BATS_TEST_TMPDIR/slow" "$BATS_TEST_TMPDIR/late"
+    printf '#!/bin/sh\nexec /bin/sleep 42\n' > "$BATS_TEST_TMPDIR/slow/claude"
+    printf '#!/bin/sh\n/bin/sleep 1\necho "4.5.6 (Claude Code)"\n' > "$BATS_TEST_TMPDIR/late/claude"
+    chmod +x "$BATS_TEST_TMPDIR/slow/claude" "$BATS_TEST_TMPDIR/late/claude"
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=2 /bin/bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/slow/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[]" ]
+    [ $((SECONDS - start)) -le 4 ]
+    run env BORG_CLAUDE_VERSION_TICK=not-a-number BORG_CLAUDE_VERSION_TIMEOUT=3 /bin/bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/late/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[4.5.6]" ]
 }
 
 @test "borg_claude_launch: CDPATH is ignored by the cwd check, so a directory only CDPATH finds is refused silently" {

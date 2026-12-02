@@ -572,6 +572,19 @@ _sanitize_cases() {
             bad "sanitize redacted the front of a path after a ${spelling} -- $(head -1 "$OUT/plant-alias.txt")"
         fi
     done
+    # A root that begins a git-diff line (`+/x`) or follows a lone `@`, `%` or `~` is not the tail of a longer path:
+    # it is redacted (the recording is accepted), where the same root after a component (`x+/x`, above) is left alone.
+    for spelling in '+' '@' '%' '~'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "${spelling}/nonexist/w/repo/f and a ${spelling}/nonexist/w/repo/g" "$OUT/plant" \
+            /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && grep -q -F "${spelling}/plugin/f and a ${spelling}/plugin/g" "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts a root that starts a line or follows a space and a ${spelling}"
+        else
+            bad "sanitize left a root after a ${spelling} or refused the recording -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
     for spelling in ' copy' '(1)' '#2' ',x' '=y'; do
         rm -rf "$OUT/plant" "$OUT/plant-out"
         _plant_run "$OUT/plant" "a /nonexist/w/repo/f b /nonexist/w/repo${spelling}/g" "$OUT/plant" /nonexist/w/repo

@@ -82,81 +82,93 @@ borg_claude_resolve() {
     CLAUDE_BIN="$(borg_abs_bin "${1:-claude}")" || { CLAUDE_BIN=""; return 1; }
 }
 
-# borg_claude_version [BINARY] -- print the first `--version` token (e.g. 2.1.300) of BINARY (default CLAUDE_BIN), or
-# nothing when it prints no version or does not finish within BORG_CLAUDE_VERSION_TIMEOUT seconds (default 20: an
-# unattended sweep must not hang on a blocked --version before the paid run). The timeout is read as base-10 digits;
-# an empty, non-numeric or zero value means the default. Returns 0 either way. No external command runs under the
-# caller's PATH (a launch may run under a PATH of a few directories, the lifecycle harness's sandbox PATH has no head,
-# awk or sleep, and a version that silently came back empty would record null): the helpers are `command -p`, which
-# looks in the system default PATH. The probe writes to a temp file, not a pipe, so nothing the probe leaves running can
-# hold the read open. It runs as a background job of the calling shell in its own process group (set -m), and the
-# caller polls it every 50 ms instead of waiting on it: the deadline is the caller's own count, so a probe that leaves
-# its group, or one a kill does not stop, cannot hold the caller past the deadline. There is no timer process. At the
-# deadline, and when the probe has exited, the probe's group is killed (a descendant that holds nothing open is not
-# left behind), and at the deadline the probe's pid too. Only a probe that did not finish in time reads as no version:
-# a probe that printed a version and then died of a signal still has it. On INT or TERM the probe is killed, the temp
-# file removed, the caller's own traps and job-control setting put back and the signal sent again, so it takes
-# effect as the caller set it up. Called through $( ) the signal reaches the parent shell only, which the subshell
-# cannot see: the probe is then still stopped by the deadline. borg_claude_launch calls the probe directly.
-_borg_cv_restore() {
-    trap - INT TERM
-    eval "$_oint"
-    eval "$_oterm"
-    [ "$_mon" = 1 ] || set +m
+_BORG_SYS_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+_borg_cv_tick() {
+    PATH="$_BORG_SYS_PATH" sleep "${BORG_CLAUDE_VERSION_TICK:-0.05}" 2>/dev/null || PATH="$_BORG_SYS_PATH" sleep 1
 }
 
-_borg_cv_interrupt() {
-    [ -z "$_pid" ] || kill -9 -- "-$_pid" "$_pid" 2>/dev/null || true
-    command -p rm -f "$_tmp"
-    _borg_cv_restore
-    kill -s "$1" "$$"
+# _borg_cv_watch DIR LIMIT BINARY -- the detached watchdog: run BINARY --version, wait for it by wall clock, and publish
+# DIR/r (the version, or an empty line) atomically. $$ is the caller's pid. Job control is on only while the probe is
+# started (it gets a process group of its own); a background shell that kept it on would stop on its first foreground
+# `sleep` (SIGTTOU, with a terminal) and never answer.
+_borg_cv_watch() {
+    local _d="$1" _pid="" _end _v="" _timedout=0
+    trap '[ -z "$_pid" ] || kill -9 -- "-$_pid" 2>/dev/null; PATH="$_BORG_SYS_PATH" rm -rf "$_d"; exit 1' TERM
+    set -m
+    "$3" --version >"$_d/o" 2>/dev/null </dev/null &
+    _pid=$!
+    set +m
+    _end=$((SECONDS + $2 + 1))
+    while kill -0 "$_pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$_end" ]; then
+            _timedout=1
+            kill -9 "$_pid" 2>/dev/null
+            break
+        fi
+        if ! kill -0 "$$" 2>/dev/null; then
+            kill -9 -- "-$_pid" "$_pid" 2>/dev/null
+            PATH="$_BORG_SYS_PATH" rm -rf "$_d"
+            exit 1
+        fi
+        _borg_cv_tick
+    done
+    kill -9 -- "-$_pid" 2>/dev/null
+    if [ "$_timedout" = 0 ]; then
+        IFS= read -r _v < "$_d/o" || true
+        _v="${_v%% *}"
+        case "$_v" in [0-9]*) ;; *) _v="" ;; esac
+    fi
+    printf '%s\n' "$_v" > "$_d/w"
+    PATH="$_BORG_SYS_PATH" mv "$_d/w" "$_d/r"
 }
 
 # _borg_claude_version_run BINARY -- sets _BORG_CLAUDE_VERSION to the version, or to "" (see borg_claude_version).
 _borg_claude_version_run() {
-    local _tmp _out="" _pid="" _n=0 _timedout=0 _mon=0 _oint _oterm _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
+    local _d _out="" _end _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
     _BORG_CLAUDE_VERSION=""
+    [ -n "${BASH_VERSION:-}" ] || return 0
     case "$_limit" in ''|*[!0-9]*) _limit=20 ;; esac
     _limit="${_limit#"${_limit%%[!0]*}"}"
     [ -n "$_limit" ] || _limit=20
-    _tmp="$(command -p mktemp 2>/dev/null)" || return 0
-    case $- in *m*) _mon=1 ;; esac
-    _oint="$(trap -p INT)"
-    _oterm="$(trap -p TERM)"
-    {
-        set -m
-        trap '_borg_cv_interrupt INT' INT
-        trap '_borg_cv_interrupt TERM' TERM
-        "${1:-$CLAUDE_BIN}" --version >"$_tmp" 2>/dev/null </dev/null &
-        _pid=$!
-        while kill -0 "$_pid"; do
-            if [ "$_n" -ge $((_limit * 20)) ]; then
-                _timedout=1
-                kill -9 "$_pid" || true
-                break
-            fi
-            _n=$((_n + 1))
-            command -p sleep 0.05
-        done
-        kill -9 -- "-$_pid" || true
-        [ "$_timedout" = 1 ] || wait "$_pid" || true
-        if [ "$_timedout" = 0 ]; then
-            IFS= read -r _out < "$_tmp" || true
-            _out="${_out%% *}"
-            case "$_out" in [0-9]*) _BORG_CLAUDE_VERSION="$_out" ;; esac
-        fi
-        _borg_cv_restore
-    } 2>/dev/null
-    command -p rm -f "$_tmp"
+    _d="$(PATH="$_BORG_SYS_PATH" mktemp -d 2>/dev/null)" || return 0
+    ( _borg_cv_watch "$_d" "$_limit" "${1:-$CLAUDE_BIN}" </dev/null >/dev/null 2>&1 & )
+    _end=$((SECONDS + _limit + 3))
+    until [ -e "$_d/r" ] || [ "$SECONDS" -ge "$_end" ]; do
+        _borg_cv_tick
+    done
+    if [ -e "$_d/r" ]; then
+        IFS= read -r _out < "$_d/r" || true
+        _BORG_CLAUDE_VERSION="$_out"
+    fi
+    PATH="$_BORG_SYS_PATH" rm -rf "$_d"
     return 0
 }
 
+# borg_claude_version [BINARY] -- print the first `--version` token (e.g. 2.1.300) of BINARY (default CLAUDE_BIN), or
+# nothing when it prints no version or does not finish in time (BORG_CLAUDE_VERSION_TIMEOUT seconds, default 20: an
+# unattended sweep must not hang on a blocked --version before the paid run). The timeout is read as base-10 digits; an
+# empty, non-numeric or zero value means the default. Returns 0 either way. Bash is the supported caller: under zsh (no
+# `set -m` in a script) the probe does not run and the version is empty. No external command runs under the caller's
+# PATH (a launch may run under a PATH of a few directories, the lifecycle harness's sandbox PATH has no head, awk or
+# sleep, and a version that silently came back empty would record null): the helpers run with PATH set to the system
+# directories for that one command (`command -p` would do, but bash 3.2 ends a background function that calls it). The
+# caller's shell state is never touched: no trap, job-control flag, job or `$!` of the caller is read or written,
+# because the probe runs under a detached watchdog, a subshell of its own (`( ... & )`, so not a job of the caller)
+# that holds the job control, the probe, the deadline and the temp directory. The caller only polls for the watchdog's
+# result file every BORG_CLAUDE_VERSION_TICK seconds (default 0.05; a tick `sleep` cannot take falls back to one
+# second). The deadline is wall-clock ($SECONDS, whole seconds, so it falls between N and N+1 seconds after the start)
+# and the caller gives up on its own at N+3, whatever the watchdog does, so a probe that leaves its process group or
+# ignores a kill cannot hold the caller. At the deadline, and when the probe has exited, the watchdog kills the probe's
+# group (a descendant that holds nothing open is not left behind), and at the deadline the probe's pid too. Only a
+# probe that did not finish in time reads as no version: a probe that printed a version and then died of a signal still
+# has it. The watchdog also watches the caller: once the caller is gone (an INT or TERM that ended it, even SIGKILL) it
+# kills the probe and removes the temp directory within one tick, so nothing is left running. The watchdog holds no
+# stdout of the caller, so a `$( )` caller does not wait for it.
 borg_claude_version() {
     _borg_claude_version_run "$@"
     [ -z "$_BORG_CLAUDE_VERSION" ] || printf '%s\n' "$_BORG_CLAUDE_VERSION"
     return 0
 }
-
 
 # borg_claude_launch [--cwd DIR] [--env ARG]... ARGS... -- run `$CLAUDE_BIN ARGS...` (resolving it first when no one
 # has), recording CLAUDE_RAN and CLAUDE_RAN_VERSION in THIS shell before the run starts. Returns claude's exit status,

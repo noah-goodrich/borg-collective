@@ -218,8 +218,11 @@ def grade_rs1(trace: dict) -> Verdict:
 
 
 # The characters a path component continues with besides a dot (a dot is handled by each caller): the set the /private
-# lookbehind and _root_regex's end boundary read here. allow-write.sh canon() hard-codes its own copy of it (a bracket
-# expression); canon-cases.tsv has one row per member, and run.sh drives both through it, so the copies cannot drift.
+# lookbehind and both of _root_regex's boundaries (its left lookbehind and its end lookahead) read here. allow-write.sh
+# canon() hard-codes its own copy of it (a bracket expression); canon-cases.tsv has one row per member, and run.sh
+# drives both through it. The two match for ASCII only: `\w` here matches non-ASCII letters, while the sed class
+# follows the hook's locale (every canon-cases.tsv row is ASCII), so a non-ASCII letter before /private/tmp can differ
+# between them.
 _PATH_CHARS = r"\w~%+@-"
 _PRIVATE_RE = re.compile(rf"(?<![.{_PATH_CHARS}])/private/(var|tmp)/")
 
@@ -1750,13 +1753,16 @@ def scan(rec: Path) -> list[tuple[str, str, str]]:
 def _root_regex(root: str) -> str:
     """A regex for every spelling of a path that _canon_path folds: any run of slashes between components, a trailing
     slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched. The
-    match ends at a component boundary: not before a character the canon rule counts as part of a component
-    (_PATH_CHARS) or a dot that starts a suffix (`.git`), so /x/repo does not match inside /x/repo-plugin, /x/repo2 or
-    /x/repo~."""
+    match starts at a component boundary: not after a dot or a _PATH_CHARS character, so /x/repo is not found inside
+    /y-/x/repo, except that one of `~%+@` directly before it counts as a boundary when that character does not itself
+    follow a component (a git-diff line `+/x/repo/f`, `@/x/repo`). It ends at a component boundary: not before a
+    _PATH_CHARS character or a dot that starts a suffix (`.git`), so /x/repo does not match inside /x/repo-plugin,
+    /x/repo2 or /x/repo~."""
     parts = [p for p in _canon_path(root).split("/") if p]
     prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
     body = "".join("/+" + re.escape(p) for p in parts)
-    return rf"(?<![.{_PATH_CHARS}])" + prefix + body + rf"(?![{_PATH_CHARS}]|\.\w)"
+    left = rf"(?:(?<![.{_PATH_CHARS}])|(?<=(?<![.{_PATH_CHARS}])[~%+@]))"
+    return left + prefix + body + rf"(?![{_PATH_CHARS}]|\.\w)"
 
 
 def _redact(text: str, paths: list[tuple[str, str]]) -> str:
