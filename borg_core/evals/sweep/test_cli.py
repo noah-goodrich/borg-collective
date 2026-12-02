@@ -105,11 +105,14 @@ def test_each_row_names_its_model_and_agent_gates_reports_the_agents_own_pin(san
 
 
 def test_after_the_window_the_sweep_runs_on_the_25_dollar_cap(sandbox, monkeypatch):
-    fake_harness(monkeypatch, 0.2)
+    # $0.40 a run puts the total spend (N_RUNS * 0.4) between $15 and $25, and later groups decide against that spend:
+    # a sweep that decided against $15 or $10 would skip them, so skip == 0 can only come from the $25 cap.
+    fake_harness(monkeypatch, 0.4)
     monkeypatch.setattr(shell, "today_utc", lambda: AFTER_WINDOW)
-    cli.main(["--repo", str(sandbox)])
+    assert cli.main(["--repo", str(sandbox)]) == 0
     doc = summary()
-    assert doc["cap_usd"] == 25.0 and doc["spend_usd"] <= 25.0
+    assert 15.0 < doc["spend_usd"] <= 25.0
+    assert doc["cap_usd"] == 25.0 and doc["counts"]["skip"] == 0 and doc["counts"]["pass"] == N_CASES
 
 
 def test_dry_run_prints_the_plan_runs_nothing_and_writes_no_summary(sandbox, monkeypatch, capsys):

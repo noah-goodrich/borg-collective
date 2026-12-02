@@ -70,7 +70,7 @@ The sweep's reported spend ($10.7313) is the sum of every case's own cost, skipp
 ## Follow-ups
 
 - #544, #545, #546, #547 are product defects for later PRs; none is fixed here.
-- Records now carry an optional `cli_version`, because Claude Code may move from 2.1.300 to 2.1.326 and a trend across that change is not one population.
+- Records now carry an optional `cli_version`, because Claude Code may move from 2.1.300 to 2.1.326 and a trend across that change is not one population. (Rule as amended 2026-11-29 and again 2026-11-30: the value is the version the harness read from its resolved binary just before the launch and passes with `--cli-version`, null otherwise; see `borg_core/evals/history.py`.)
 
 ## CLI version of each run
 
