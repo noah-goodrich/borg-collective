@@ -835,7 +835,15 @@ cmd_cortex() {
     local claude_pane
     claude_pane=$(get_left_pane "$wname")
     info "Launching Cortex in $repository_name (left pane)..."
-    tmux send-keys -t "$claude_pane" "cortex" Enter
+    local cortex_command="cortex"
+    local policy_receipt="${XDG_STATE_HOME:-$HOME/.local/state}/borg/cortex-cost/installation.json"
+    if [[ -f "$policy_receipt" ]]; then
+        command -v borg >/dev/null 2>&1 || die "Cortex cost policy requires borg on PATH"
+        if ! borg cortex wake-check >/dev/null 2>&1; then
+            cortex_command="borg cortex run --cwd ${(q)repository_dir}"
+        fi
+    fi
+    tmux send-keys -t "$claude_pane" "$cortex_command" Enter
     tmux set-option -t "$SESSION:$wname" @cortex_launched 1
 
     attach_or_switch "$wname"

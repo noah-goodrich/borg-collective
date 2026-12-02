@@ -77,6 +77,46 @@ borg init   # launch the Queen: morning briefing + Claude session
 | `drone toggle [repository]` | Add/remove top-right side pane (2-pane ↔ 3-pane) |
 | `drone scaffold <dir>` | Generate `.devcontainer/` from templates |
 
+### Cortex cost controls
+
+Install portable preferences from the dotfiles checkout:
+
+```bash
+borg cortex policy check
+borg cortex policy install
+borg cortex doctor
+borg cortex run --dry-run
+```
+
+`--policy` accepts another policy file. Settings resolve through `SNOWFLAKE_HOME`; policy and receipts use HOME/XDG paths. Installation merges only owned leaves, journals interrupted writes, and preserves existing connections and permissions. `borg cortex policy rollback` restores original leaves unless a later edit conflicts.
+
+`borg cortex run` pins model, effort, and the native per-round turn limit. `--allow-premium --model <id> --effort high` is an explicit launch-only exception. `--resume` requires an exact session UUID. Conflicting ambient or repository overrides are refused. Unknown models are left for the server to reject; no model fallback is requested. Account-managed settings and runtime slash-command changes are not enforced by this wrapper.
+
+The initial bounded path removes task/team tools until live admission-hook coverage is verified. The configured worker limits are reserved for that follow-up; they are not advertised as active worker enforcement. Installed policy holds Cortex auto-wake and legacy pane wakeups; resume explicitly through the launcher. A machine with no cost policy keeps its existing behavior. Raw `cortex` launches use installed defaults but bypass these launch checks.
+
+Policy check, installation, doctor, cached reports, and ordinary shell bookkeeping make no model calls. These controls do not enforce a dollar ceiling. See [cost-management issue #467](https://github.com/noah-goodrich/borg-collective/issues/467) for rollout and remaining live verification.
+
+For repetitive batches, `borg cortex journal record --file <path> --operation <id> --digest <sha256> --status succeeded --artifact <path>` records an operation receipt. `borg cortex journal pending --file <path> --expected <json>` returns `reuse`, `run`, and `readback` lists without running anything. Hash the operation inputs, revision, policy, and relevant environment together. A started or uncertain write always requires readback; changing a successful operation's input digest makes it pending again. Journals hold at most 500 operations and contain paths and status only.
+
+Use `borg checkpoint-prepare` for mechanical checkpoint inputs and `make eval-changed` for affected offline checks. Save long command output as an artifact, return a bounded result, and wait for process completion instead of asking an LLM to poll. Keep human/model synthesis for decisions and review.
+
+`borg spend --cortex` reads the local billing cache offline. `borg spend --cortex --collect` explicitly queries configured Snowflake connections through the optional `snowflake-connector-python` dependency; it makes no model call. Private configuration lives at `${XDG_CONFIG_HOME:-~/.config}/borg/cortex-cost.local.json`:
+
+```json
+{
+  "accounts": [{"connection": "local-connection-name"}],
+  "lookback_days": 7,
+  "thresholds": {
+    "daily_warning_credits": null,
+    "weekly_warning_credits": null
+  }
+}
+```
+
+Collection covers all CLI users in each configured account. It replaces the entire bounded window (1-30 days), deduplicates requests before aggregation, and counts duplicate account connections once. A 100,000-row ceiling refuses an oversized account result. Failed collections retain the earlier data but exclude it from current totals. Missing cache is `uncollected`, never zero spend. Daily and weekly warnings use observed UTC calendar-cycle totals, which can lag actual consumption. They do not block spending.
+
+Optional `rates` entries contain `identity` (`ORGANIZATION.ACCOUNT_LOCATOR`), `start` (inclusive date), `end` (exclusive date), `currency`, and `per_credit`. No rates means no dollar estimate. Session/repository attribution remains explicitly unavailable and all credits are reported as unattributed until the verified observability join is integrated. Freshness and collection failures are visible in JSON and via a nonzero exit status.
+
 ### Hotkey
 
 `Ctrl+Space >` — Jump to the most pressing repository (runs `borg next --switch`).

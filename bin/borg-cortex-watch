@@ -184,6 +184,12 @@ _resolve_pane() {
 
 _fire_wake() {
     local pane_id="$1" repository="$2" reset_at="$3"
+    if [[ -f "$STATE_ROOT/cortex-cost/installation.json" ]]; then
+        if ! command -v borg >/dev/null 2>&1 || ! borg cortex wake-check >/dev/null 2>&1; then
+            log "held wake: cost-managed session requires explicit resume ($repository)"
+            return 1
+        fi
+    fi
     tmux send-keys -t "$pane_id" "wake up!" Enter 2>/dev/null || {
         log "ERROR: tmux send-keys failed for $pane_id ($repository)"
         return 1

@@ -2820,6 +2820,10 @@ cmd_store_secret() {
 }
 
 cmd_cortex_resume() {
+    local policy_receipt="${XDG_STATE_HOME:-$HOME/.local/state}/borg/cortex-cost/installation.json"
+    if [[ -f "$policy_receipt" ]] && ! _borg_py borg_core.cortex_cost.cli wake-check >/dev/null; then
+        die "Cost policy holds pane wakeups. Use: borg cortex run --resume <session-uuid>"
+    fi
     local target="${1:-}"
     # Read AND rewritten: read the state root's copy (else the pre-move config-dir one), write the state root.
     local wakes_read="${BORG_CORTEX_WAKES:-$(_borg_operational_file cortex-wakes.json)}"
@@ -3673,7 +3677,8 @@ cmd_help() {
     checkpoint-prepare  Print every input /borg-link-up needs in one call (read-only, always exit 0)
     version             Print the installed borg version (alias: --version, -V)
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
-    cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
+    cortex              Portable Cortex policy, doctor, and bounded run (--help)
+    cortex-resume [proj] Force-wake a paused Cortex pane (held by installed cost policy)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4327,11 +4332,18 @@ case "${1:-help}" in
     store-secret) cmd_store_secret "${@:2}" ;;
     start)    cmd_start "${@:2}" ;;
     focus)    cmd_focus "${@:2}" ;;
+    cortex)         _borg_py borg_core.cortex_cost.cli "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
-    spend)          cmd_spend "${@:2}" ;;
+    spend)
+        if [[ "${2:-}" == --cortex ]]; then
+            _borg_py borg_core.cortex_cost.cli spend "${@:3}"
+        else
+            cmd_spend "${@:2}"
+        fi
+        ;;
     reap)           cmd_reap "${@:2}" ;;
     reap-worktrees) cmd_reap_worktrees "${@:2}" ;;
     doctor)         cmd_doctor "${@:2}" ;;
