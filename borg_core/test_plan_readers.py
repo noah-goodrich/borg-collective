@@ -113,6 +113,12 @@ def test_a_plan_path_spelling_that_fails_to_parse_prints_nothing_and_exits_2(arg
     assert "bad arguments" in seen.err
 
 
+@pytest.mark.parametrize("argv", [["--plan", "--help"], ["--plan-path=x", "-h"], ["--plan-path", "--help"]])
+def test_a_plan_path_help_request_prints_no_usage_on_stdout_and_exits_2(argv: list[str], capfd) -> None:
+    assert prepare_cli.main(argv) == 2
+    assert capfd.readouterr().out == ""
+
+
 def test_plan_path_flag_exits_zero_and_prints_nothing_when_there_is_no_plan(tmp_path: Path, capfd) -> None:
     assert prepare_cli.main(["--plan-path", "--cwd", str(tmp_path)]) == 0
     assert capfd.readouterr().out == ""

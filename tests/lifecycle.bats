@@ -1092,6 +1092,28 @@ _hook_without_borg_core() {
     [[ "$output" != *"borg start some-notes"* ]] || false
 }
 
+@test "start hook fallback hint keeps the placeholder for a nested or dangling link under directives" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives/archive"
+    : > "$TEST_CWD/docs/plans/directives/archive/x.md"
+    ln -s docs/plans/directives/archive/x.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start x)"* ]] || false
+
+    git -C "$TEST_CWD" rm -q --cached PROJECT_PLAN.md
+    rm "$TEST_CWD/PROJECT_PLAN.md"
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start gone)"* ]] || false
+}
+
 @test "start hook fallback hint still says git mv for a tracked plain file" {
     git -C "$TEST_CWD" init -q
     : > "$TEST_CWD/PROJECT_PLAN.md"

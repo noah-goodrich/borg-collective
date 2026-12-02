@@ -61,7 +61,20 @@ setup() {
     run zsh "$BORG" plan next "$EMPTY/docs/plans/directives"
     [ "$status" -eq 0 ]
     [[ "$output" != *"no matches found"* ]]
-    [ -n "$output" ]
+    [ "$output" = "NOOP" ]
+}
+
+@test "borg plan next lists a symlinked directives dir's files, and neither dotfiles nor README.md" {
+    REAL="${BATS_TEST_TMPDIR}/real-directives"
+    mkdir -p "$REAL"
+    printf '# A\n' > "$REAL/2026-11-01-a.md"
+    printf '# D\n' > "$REAL/.x.md"
+    printf '# D\n' > "$REAL/._x.md"
+    printf '# R\n' > "$REAL/README.md"
+    ln -s "$REAL" "${BATS_TEST_TMPDIR}/linked-directives"
+    run zsh "$BORG" plan next "${BATS_TEST_TMPDIR}/linked-directives"
+    [ "$status" -eq 0 ]
+    [ "$output" = "AUTO 2026-11-01-a" ]
 }
 
 @test "borg plan unlink-shipped removes the shipped plan's link here and keeps another plan's link" {

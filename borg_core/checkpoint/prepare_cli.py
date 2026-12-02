@@ -34,10 +34,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def parse_quietly(argv: list[str] | None) -> argparse.Namespace | str:
-    """The parsed arguments, or the parser's complaint as a string. argparse's usage text goes nowhere."""
+    """The parsed arguments, or the parser's complaint as a string. argparse prints nothing, to stdout or stderr."""
     errors = io.StringIO()
     try:
-        with contextlib.redirect_stderr(errors):
+        # stdout too: `--help` prints its usage there, and a plan-mode caller captures stdout AS the plan path.
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
             return _parse(argv)
     except SystemExit:
         # JUSTIFICATION: stdlib StringIO/str accessors on a buffer this function just created, not a layer reach.

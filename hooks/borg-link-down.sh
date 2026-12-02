@@ -340,15 +340,14 @@ if [[ -n "$_tracked_plan" ]]; then
         if [[ -L "${_plan_root}/${_tracked_plan}" ]]; then
             # A tracked LINK is untracked, never moved: `git mv` would put a (possibly dangling) link in directives/.
             _link_target=$(readlink "${_plan_root}/${_tracked_plan}" 2>/dev/null || true)
-            # Only a directive under docs/plans/directives/ has a stem `borg start` takes (the Python twin,
-            # prepare_shell.directive_stem, says the same); any other target keeps the placeholder.
+            # Only a LIVE link to a .md file directly inside a directory named `directives` has a stem `borg start`
+            # takes: the rule of its Python twin, prepare_shell.directive_stem. Any other target keeps the placeholder.
             _link_stem=""
-            case "$_link_target" in
-                docs/plans/directives/*.md | */docs/plans/directives/*.md)
-                    _link_stem="${_link_target##*/}"
-                    _link_stem="${_link_stem%.md}"
-                    ;;
-            esac
+            _link_real=$(realpath "${_plan_root}/${_tracked_plan}" 2>/dev/null || true)
+            if [[ -f "$_link_real" && "$_link_real" == *.md && "${_link_real%/*}" == */directives ]]; then
+                _link_stem="${_link_real##*/}"
+                _link_stem="${_link_stem%.md}"
+            fi
             _hint="(tracked by git; still read as the plan. Untrack the link: git rm --cached ${_tracked_plan}, "
             _hint+="commit, then borg start ${_link_stem:-<date>-<slug>})"
         else

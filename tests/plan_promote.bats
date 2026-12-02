@@ -1018,3 +1018,45 @@ _cortex_accepted() {
     [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
     [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth-123456x.md" ]
 }
+
+@test "plan_promote: a plan that declares a slug is not skipped for an older directive with the same title" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Plan\n\nOlder work.\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth.md" ]
+}
+
+@test "plan_promote: Write, Edit the directive, then Edit another file leaves ONE directive, linked" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\nNo slug declared here.'
+    local target="${FAKE_REPO}/docs/plans/directives/2026-11-30-foo.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Plan\n\n- Plan-slug: `2026-11-30-foo`\n\nTemplate text\n' > "$target"
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    [ ! -L "$PLAN_PRIMARY" ]
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-foo.md" ]
+}
+
+@test "plan_promote: an unrelated older directive with the same generic title is never reused or skipped" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\nNo slug declared here.'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    local older="${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md"
+    printf '# Plan\n\nOlder work.\n' > "$older"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$older")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+    [ "$(cat "$older")" = $'# Plan\n\nOlder work.' ]
+}
