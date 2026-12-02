@@ -393,8 +393,6 @@ def test_a_question_list_after_a_recap_does_not_hide_a_second_list_of_questions(
     assert core.asks_for_decision(text)
 
 
-
-
 # Round 4 (PR 553): closed-out reports, "decide whether", a choice after a none-word, question items, bare labels over
 # paragraphs, and request words that end in -ed.
 CLOSED_OUT_REPORTS = [
@@ -592,12 +590,46 @@ CHORE_LINE = "rotate the demo token (#560), confirm the DNS record or renew the 
 def test_a_chore_line_under_the_chores_label_blocks_nothing():
     assert not core.asks_for_decision("Chores: " + CHORE_LINE)
     assert not core.asks_for_decision("**Chores (2):** " + CHORE_LINE)
-    assert not core.asks_for_decision("Chores:\n- rotate the demo token (#560)\n- confirm the DNS record or renew it?")
+    assert not core.asks_for_decision("Chores:\n- rotate the demo token (#560)\n- confirm the DNS record or renew it")
     assert core.uncovered(PAGE + "Chores: " + CHORE_LINE, "Merge #551?") == []
     questions = "- renew the staging cert (#560)?\n- confirm the DNS record?"
-    assert not core.asks_for_decision("Chores:\n" + questions)
     assert core.asks_for_decision(questions)
     assert core.asks_for_decision("Needs you:\n" + questions)
+
+
+# Round 9 (PR 553): the exemption covers exactly what its docs say; a decision cannot hide under it.
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Chores: rotate the token. Needs you: merge #12 or close?",
+        "Chores:\n- rotate token\n\n1. Merge #12?\n2. Close #13?",
+        "Chores:\nrotate the token.\nMerge #12 or close it, your call?",
+        "Chores: merge #12 or close it?",
+        "Chores:\n```\nlog\n```\n- Merge #12?\n- Close #13?",
+        "Chores:\n- rotate the demo token (#560)\n- confirm the DNS record or renew it?",
+        "Chores:\n- renew the staging cert (#560)?\n- confirm the DNS record?",
+    ],
+)
+def test_a_decision_cannot_hide_under_the_chores_label(final):
+    assert core.asks_for_decision(final)
+    assert core.uncovered(final, "Merge #551?") != []
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Chores: rotate the token (#560), renew the cert or the DNS record.",
+        "Chores:\n- rotate token (#560)\n- renew the cert or the DNS record\nDone.",
+        "Chores:\n- confirm the DNS record? Yes, renewed.",
+        "Rotate it. Chores: here is not a label, and nothing here asks.",
+    ],
+)
+def test_a_chore_that_asks_nothing_stays_exempt(final):
+    assert not core.asks_for_decision(final)
+
+
+def test_a_chores_label_mid_sentence_exempts_nothing():
+    assert core.asks_for_decision("Done. Waits on you: merge #12 or close it, plus the Chores: rotate the token")
 
 
 @pytest.mark.parametrize("label", ["Needs you: ", "Waits on you: ", "Decide: "])

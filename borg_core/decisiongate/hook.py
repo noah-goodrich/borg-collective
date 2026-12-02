@@ -4,12 +4,13 @@ Reads the Stop payload on stdin, reads the turn out of the transcript, and print
 when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and no AskUserQuestion call
 covered it. Otherwise it prints nothing.
 
-EXEMPT: a `Chores:` label and its own lines (nothing wider), and a fenced block (`core` blanks it), so a /borg-link
-paint's page, with its own Waits on you block, passes. Prose outside the fence is judged like any other turn's: a
-Needs you list (a chore under it with no choice cue passes), a Decide label, a question list or a "decide whether"
-sentence beside the page still blocks, and so does a paint with no fence (the Queen skeleton). A turn that called
-AskUserQuestion is exempt unless its final message still has a decision the asks did not cover. The Decisions rule is
-"ask every decision", so one ask does not excuse a plain-text
+EXEMPT: a `Chores:` line (inline, up to a second label on the same line) or the list items directly under a bare
+`Chores:` line (to the first blank or non-list line), unless a chore asks (ends in an unanswered `?`),
+and a fenced block (`core` blanks it), so a /borg-link paint's page, with its own Waits on you block, passes. Prose
+outside the fence is judged like any other turn's: a Needs you list (a chore under it with no choice cue passes), a
+Decide label, a question list or a "decide whether" sentence beside the page still blocks, and so does a paint with no
+fence (the Queen skeleton). A turn that called AskUserQuestion is exempt unless its final message still has a decision
+the asks did not cover. The Decisions rule is "ask every decision", so one ask does not excuse a plain-text
 list of the rest: the decision lines of the final message (labels, "decide whether" sentences, question lists; a ref
 in a report such as "Merged #10" does not count) are judged against everything the turn
 asked (question, header, option labels and descriptions; `core.uncovered`, the eval grader's own test): a ref no ask

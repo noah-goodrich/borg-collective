@@ -119,7 +119,8 @@ _RECAP_HEAD = re.compile(
     re.IGNORECASE,
 )
 # A message names a ref only as `#98`, `owner/repo#98` or a GitHub URL: "pull 5 more rows" and "retry the issue 3
-# times" are prose. The word forms (`PR 98`, `PR #98`, `pull 98`, `issue 98`) only widen what an ask's text covers.
+# times" are prose. The word forms (`PR 98`, `PR #98`, `pull 98`, `issue 98`) widen what an ask's text covers, and
+# cover a final-message decision line whose only refs are word forms when every number was asked (never a gap).
 _REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)", re.IGNORECASE)
 _ASK_REF = re.compile(_REF.pattern + r"|\b(?:pr|pull(?:\s+request)?|issue)s?\s*#?(\d+)", re.IGNORECASE)
 # What follows the last `?` of a list item when the item is an answered question ("Does CI pass? Yes, all green."), so
@@ -296,16 +297,57 @@ def _block_after(lines: list[str], index: int) -> list[str]:
 
 
 def _without_chores(lines: list[str]) -> list[str]:
-    """`lines` with the `Chores:` label and its own lines (inline, or the block under a bare label) blanked: a chore
-    is never a decision, so a ref or a cue word there blocks nothing. Only that label is exempt."""
+    """`lines` with the `Chores:` label and its own chores blanked: a chore is never a decision, so a ref or a cue word
+    there blocks nothing. Exempt, and nothing wider:
+
+    - an inline `Chores: ...` line, from the label up to the next decision label on that same line (text after a
+      second label is judged);
+    - the list items directly under a bare `Chores:` line, up to the first blank line or non-list line. A paragraph
+      under a bare label is not exempt.
+
+    A chore that asks (a clause ending in an unanswered `?`) is a decision relabelled: the label becomes `Decide:` and
+    the asking text stays, so it is judged. `Chores:` mid-sentence, quoted or fenced exempts nothing."""
     kept = list(lines)
     for index, line in enumerate(lines):
         found = _CHORES.match(_plain(line))
-        if found:
-            span = [] if found["rest"].strip() else _block_span(lines, index)
-            for number in [index, *span]:
-                kept[number] = ""
+        if not found:
+            continue
+        rest = found["rest"].strip()
+        if rest:
+            label = _INLINE_LABEL.search(rest)
+            chore = rest[: len(rest) - len(label["label"])] if label else rest
+            kept[index] = "Decide: " + rest if _asks(chore) else (label["label"] if label else "")
+            continue
+        numbers = [index + 1 + step for step, _ in enumerate(_leading_items(lines[index + 1 :]))]
+        paragraph = not numbers
+        if paragraph:
+            numbers = _paragraph_numbers(lines, index)
+        asking = [number for number in numbers if _asks(lines[number])]
+        kept[index] = "Decide:" if asking else ""
+        if not paragraph:
+            for number in numbers:
+                kept[number] = kept[number] if number in asking else ""
     return kept
+
+
+def _leading_items(rest: list[str]) -> list[str]:
+    """The list items at the top of `rest`, up to the first blank line or line that is not a list item."""
+    items: list[str] = []
+    for line in rest:
+        if not _MARKER_PREFIX.match(line):
+            break
+        items.append(line)
+    return items
+
+
+def _paragraph_numbers(lines: list[str], index: int) -> list[int]:
+    """The indexes of the non-blank lines right under `lines[index]`, up to the first blank line."""
+    span: list[int] = []
+    for number in range(index + 1, len(lines)):
+        if not lines[number].strip():
+            break
+        span.append(number)
+    return span
 
 
 def _request_text(lines: list[str], index: int) -> str:
@@ -455,8 +497,7 @@ def uncovered(final: str, asked: str) -> list[str]:
     line names that no ask did, and each decision line that names no ref and says nothing the ask did not ("an unasked
     decision: ..."). A line whose only refs are word forms (`PR 98`, `pull 98`, `issue 98`) is covered when every one
     was asked; the word forms never gap. Refs outside decision lines are a report ("Merged #10 earlier") and count for
-    nothing. The hook and
-    the eval grader both use this; `[]` means every decision was asked."""
+    nothing. The hook and the eval grader both use this; `[]` means every decision was asked."""
     asked_refs = _refs(asked, _ASK_REF)
     gaps: set[str] = set()
     for text in decision_texts(final):
