@@ -548,6 +548,18 @@ _sanitize_cases() {
     else
         bad "sanitize corrupted a sandbox or plugin sharing a prefix -- $(head -1 "$OUT/plant-alias.txt")"
     fi
+    # A sibling whose name continues with a character the canon rule counts as part of a component (`~`, `@`) is a
+    # different path: the shorter root must not redact the front of it.
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /tmp/sbplant/repo/x b /tmp/sbplant~/y c /tmp/sbplant@2/z" /private/tmp/sbplant \
+        /private/tmp/sbplant~
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" /private/tmp/sbplant@2 \
+        > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /sandbox/repo/x b /plugin/y c /checkout/z' \
+        "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a sandbox and a plugin or checkout whose name continues with ~ or @, each whole"
+    else
+        bad "sanitize corrupted a sibling whose name continues with ~ or @ -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
 }
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then

@@ -196,10 +196,6 @@ if [ "$SKIP_MODEL" -eq 1 ]; then
     model_off="--skip-model"
 elif ! borg_claude_resolve claude; then
     model_off="claude unavailable"
-elif ! probe="$(_probe_claude)" \
-     || ! printf '%s' "$probe" | grep -q 'READY'; then
-    echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
-    model_off="claude unavailable"
 fi
 
 if [ -z "$model_off" ]; then
@@ -233,6 +229,12 @@ GH
     # THE CASES LAUNCH THE CLAUDE ON THE ALLOWLIST, the one the floor test pins as reachable and the one the sandbox
     # PATH would resolve, so the version recorded is that binary's.
     borg_claude_resolve "$BIN/claude" || model_off="claude unavailable"
+    # THE READINESS PROBE RUNS THE BINARY THE CASES LAUNCH ($BIN/claude, set above), so "usable" is a fact about that
+    # binary and not about whatever `claude` the host PATH names. It runs once the allowlist exists for that reason.
+    if [ -z "$model_off" ] && { ! probe="$(_probe_claude)" || ! printf '%s' "$probe" | grep -q 'READY'; }; then
+        echo "claude is present but not usable: $(printf '%s' "$probe" | head -1)" >&2
+        model_off="claude unavailable"
+    fi
 fi
 
 # THE CLAIM IS "NO DECLARED DATA WAS TOUCHED", NOT "NO BYTE MOVED", and the distinction cost a

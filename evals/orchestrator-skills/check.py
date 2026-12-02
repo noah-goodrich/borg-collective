@@ -217,7 +217,10 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
-_PRIVATE_RE = re.compile(r"(?<![\w.~%+@-])/private/(var|tmp)/")
+# The characters a path component continues with besides a dot (a dot is handled by each caller): the one set the canon
+# rule (here and in allow-write.sh), the /private lookbehind and _root_regex's end boundary all read.
+_PATH_CHARS = r"\w~%+@-"
+_PRIVATE_RE = re.compile(rf"(?<![.{_PATH_CHARS}])/private/(var|tmp)/")
 
 
 def _canon_path(text: str) -> str:
@@ -1746,11 +1749,12 @@ def scan(rec: Path) -> list[tuple[str, str, str]]:
 def _root_regex(root: str) -> str:
     """A regex for every spelling of a path that _canon_path folds: any run of slashes between components, a trailing
     slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched. The
-    match ends at a component boundary: not before a word character, a hyphen or a dot that starts a suffix (`.git`), so
-    /x/repo does not match inside /x/repo-plugin or /x/repo2."""
+    match ends at a component boundary: not before a character the canon rule counts as part of a component
+    (_PATH_CHARS) or a dot that starts a suffix (`.git`), so /x/repo does not match inside /x/repo-plugin, /x/repo2 or
+    /x/repo~."""
     parts = [p for p in _canon_path(root).split("/") if p]
     prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
-    return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts) + r"(?![\w-]|\.\w)"
+    return r"(?<![\w.-])" + prefix + "".join("/+" + re.escape(p) for p in parts) + rf"(?![{_PATH_CHARS}]|\.\w)"
 
 
 def _redact(text: str, paths: list[tuple[str, str]]) -> str:
@@ -1777,8 +1781,8 @@ _SANDBOX_PARTS = (
 
 def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
     """Every (path, placeholder) _redact applies, in order: the sandbox's parts, then the plugin and the checkout,
-    each under its given and its resolved spelling, the deeper path first and, at one depth, the longer path first (a
-    sibling that shares a prefix is redacted before the shorter name could touch it). A spelling that canonicalises to
+    each under its given and its resolved spelling, the deeper path first and, at one depth, in string order (the
+    regex boundary, not the order, keeps a sibling that shares a prefix whole). A spelling that canonicalises to
     one already listed is dropped: it would match the same text."""
     sandbox = Path(meta["sandbox"])
     roots = sorted({str(sandbox), str(sandbox.resolve())}, key=lambda root: (-len(root), root))
@@ -1786,7 +1790,7 @@ def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
     owned = {(str(co), "/checkout") for co in (repo, repo.resolve())}
     if meta.get("plugin"):
         owned |= {(str(plugin), "/plugin") for plugin in (Path(meta["plugin"]), Path(meta["plugin"]).resolve())}
-    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), -len(pair[0]), pair))
+    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), pair))
     seen: set[tuple[str, str]] = set()
     unique = []
     for path, repl in paths:

@@ -84,33 +84,37 @@ borg_claude_resolve() {
 
 # borg_claude_version [BINARY] -- print the first `--version` token (e.g. 2.1.300) of BINARY (default CLAUDE_BIN), or
 # nothing when it prints no version or does not finish within BORG_CLAUDE_VERSION_TIMEOUT seconds (default 20: an
-# unattended sweep must not hang on a blocked --version before the paid run). Returns 0 either way. No external
-# command runs under the caller's PATH (a launch may run under a PATH of a few directories, the lifecycle harness's
-# sandbox PATH has no head, awk or sleep, and a version that silently came back empty would record null): the wait is
-# `command -p sleep`, which looks in the system default PATH. The probe runs in its own process group (set -m) so a
-# timeout kills any child that holds the output pipe open too.
+# unattended sweep must not hang on a blocked --version before the paid run). The timeout is read as base-10 digits;
+# an empty, non-numeric or zero value means the default. Returns 0 either way. No external command runs under the
+# caller's PATH (a launch may run under a PATH of a few directories, the lifecycle harness's sandbox PATH has no head,
+# awk or sleep, and a version that silently came back empty would record null): the helpers are `command -p`, which
+# looks in the system default PATH. The probe writes to a temp file, not a pipe, so nothing the probe leaves running can
+# hold the read open. It runs in its own process group (set -m) beside ONE watchdog (its own group too) that kills the
+# probe's whole group at the deadline; the moment the probe exits both groups are killed, so a fast probe returns at
+# once and leaves no timer and no descendant behind. A probe the watchdog killed (status 137) reads as no version.
 borg_claude_version() {
-    local _out _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
+    local _tmp _rc _out="" _limit="${BORG_CLAUDE_VERSION_TIMEOUT:-20}"
     case "$_limit" in ''|*[!0-9]*) _limit=20 ;; esac
-    _out="$(
+    _limit="${_limit#"${_limit%%[!0]*}"}"
+    [ -n "$_limit" ] || _limit=20
+    _tmp="$(command -p mktemp 2>/dev/null)" || return 0
+    _rc="$(
         set -m
-        "${1:-$CLAUDE_BIN}" --version 2>/dev/null </dev/null &
+        "${1:-$CLAUDE_BIN}" --version >"$_tmp" 2>/dev/null </dev/null &
         _pid=$!
-        _n=0
-        while kill -0 "$_pid" 2>/dev/null; do
-            if [ "$_n" -ge $((_limit * 10)) ]; then
-                kill -9 -- "-$_pid" 2>/dev/null
-                printf '\nBORG_VERSION_TIMEOUT\n'
-                break
-            fi
-            command -p sleep 0.1
-            _n=$((_n + 1))
-        done
-    )" 2>/dev/null || true
-    case "$_out" in *BORG_VERSION_TIMEOUT*) return 0 ;; esac
-    _out="${_out%%$'\n'*}"
-    _out="${_out%% *}"
-    case "$_out" in [0-9]*) printf '%s\n' "$_out" ;; esac
+        ( command -p sleep "$_limit"; kill -9 -- "-$_pid" ) >/dev/null 2>&1 &
+        _timer=$!
+        _rc=0
+        wait "$_pid" || _rc=$?
+        kill -9 -- "-$_timer" "-$_pid" 2>/dev/null
+        printf '%s\n' "$_rc"
+    )" 2>/dev/null || _rc=137
+    if [ "$_rc" != 137 ]; then
+        IFS= read -r _out < "$_tmp" || true
+        _out="${_out%% *}"
+        case "$_out" in [0-9]*) printf '%s\n' "$_out" ;; esac
+    fi
+    command -p rm -f "$_tmp"
     return 0
 }
 
@@ -132,13 +136,13 @@ borg_claude_launch() {
         esac
     done
     borg_claude_resolve || return 127
-    if [ -n "$_cwd" ] && ! ( cd "$_cwd" ) 2>/dev/null; then
+    if [ -n "$_cwd" ] && ! ( CDPATH= cd -- "$_cwd" ) >/dev/null 2>&1; then
         printf 'borg_claude_launch: cannot enter %s\n' "$_cwd" >&2
         return 126
     fi
     CLAUDE_RAN_VERSION="$(borg_claude_version "$CLAUDE_BIN")"
     CLAUDE_RAN="$CLAUDE_BIN"
-    ( [ -z "$_cwd" ] || cd "$_cwd" || exit 126
+    ( [ -z "$_cwd" ] || CDPATH= cd -- "$_cwd" || exit 126
       if [ ${#_env[@]} -gt 0 ]; then exec env "${_env[@]}" "$CLAUDE_BIN" "$@"; fi
       exec "$CLAUDE_BIN" "$@" )
 }

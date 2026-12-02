@@ -258,17 +258,72 @@ _triggers_worker_env() {
     [ $((SECONDS - start)) -lt 15 ]
 }
 
+@test "borg_claude_version: a leading-zero or zero timeout is read as base 10 and never drops a fast version" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 6.6.6
+    local t
+    for t in 09 08 0 00 x ''; do
+        run env BORG_CLAUDE_VERSION_TIMEOUT="$t" bash -c '
+            . "$1/lib/borg/claude-bin.sh"
+            echo "version=[$(borg_claude_version "$2/fast/claude" 2>&1)]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+        [ "$output" = "version=[6.6.6]" ]
+    done
+}
+
+@test "borg_claude_version: a descendant that holds the output open is bounded, killed, and no timer is left" {
+    mkdir -p "$BATS_TEST_TMPDIR/holder"
+    printf '#!/bin/sh\n/bin/sleep 30 &\necho $! > "%s/holder.pid"\nexit 0\n' "$BATS_TEST_TMPDIR" \
+        > "$BATS_TEST_TMPDIR/holder/claude"
+    chmod +x "$BATS_TEST_TMPDIR/holder/claude"
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=47 bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/holder/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[]" ]
+    [ $((SECONDS - start)) -lt 10 ]
+    local pid i gone=0
+    pid="$(cat "$BATS_TEST_TMPDIR/holder.pid")"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 "$pid" 2>/dev/null || { gone=1; break; }
+        sleep 0.1
+    done
+    [ "$gone" = 1 ]
+    ! pgrep -f 'sleep 47' >/dev/null
+}
+
+@test "borg_claude_version: a fast probe returns at once and leaves no timer process behind" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 6.6.6
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=46 bash -c '
+        . "$1/lib/borg/claude-bin.sh"
+        echo "version=[$(borg_claude_version "$2/fast/claude")]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[6.6.6]" ]
+    [ $((SECONDS - start)) -lt 3 ]
+    ! pgrep -f 'sleep 46' >/dev/null
+}
+
+@test "borg_claude_launch: CDPATH is ignored by the cwd check, so a directory only CDPATH finds is refused silently" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/ran" 6.6.6
+    mkdir -p "$BATS_TEST_TMPDIR/cd/work" "$BATS_TEST_TMPDIR/empty"
+    run env PATH="$BATS_TEST_TMPDIR/ran:$PATH" CLAUDE_BIN="" CDPATH="$BATS_TEST_TMPDIR/cd" bash -c '
+        cd "$2/empty" && . "$1/lib/borg/claude-bin.sh"
+        borg_claude_launch --cwd work -p hi' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$status" -eq 126 ]
+    [[ "$output" != *"$BATS_TEST_TMPDIR/cd/work"* ]] || false
+}
+
 @test "lifecycle-manifests run.sh: the cases launch the claude on the allowlist PATH, not the host path" {
     _checkout_copy
     cp "$BATS_TEST_TMPDIR/stubbin/claude" "$BATS_TEST_TMPDIR/stubbin/claude.real"
     {
         printf '#!/bin/sh\n'
-        printf 'case "$*" in --version*|*"single word READY"*) ;; *) echo "$0" >> "%s/launched" ;; esac\n' \
-            "$BATS_TEST_TMPDIR"
+        printf 'case "$*" in --version*) ;; *"single word READY"*) echo "$0" >> "%s/probed" ;;\n' "$BATS_TEST_TMPDIR"
+        printf '  *) echo "$0" >> "%s/launched" ;; esac\n' "$BATS_TEST_TMPDIR"
         printf 'exec "%s/stubbin/claude.real" "$@"\n' "$BATS_TEST_TMPDIR"
     } > "$BATS_TEST_TMPDIR/stubbin/claude"
     run env PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" EVAL_CASES=P1 BORG_EVAL_REPO="$SANDBOX" \
         bash "$SANDBOX/evals/lifecycle-manifests/run.sh"
     [ -s "$BATS_TEST_TMPDIR/launched" ]
+    [ -s "$BATS_TEST_TMPDIR/probed" ]
+    [ "$(head -n 1 "$BATS_TEST_TMPDIR/probed")" = "$(head -n 1 "$BATS_TEST_TMPDIR/launched")" ]
     [[ "$(head -n 1 "$BATS_TEST_TMPDIR/launched")" == */lifecycle-manifests/out/bin/claude ]] || false
 }
