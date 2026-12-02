@@ -111,8 +111,10 @@ borg spend --session <id>  Live cost report for one session read from
                          --cross-check shows the gap. Heredoc body
                          lines are data, never read as commands,
                          unless the line has a shell (bash, sh, zsh)
-                         in command position, after | ; && || exec
-                         command or env (bash <<EOF, | bash); a
+                         in command position, after | ; && || { if
+                         then elif else do while until ! time sudo
+                         timeout exec command or env (-u NAME) (bash
+                         <<EOF, | bash); a
                          shell name as an argument does not count,
                          but a later `&& sh x` on the line does
                          (overcount). An opener is a `<<` shlex

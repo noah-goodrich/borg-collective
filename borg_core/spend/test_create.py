@@ -347,3 +347,20 @@ def test_round_7_heredocs_and_bodies_are_read_from_tokens(command, count):
 def test_round_9_glued_openers_arithmetic_shell_position_and_escaped_substitution(command, count):
     """Round-9: `<<- EOF`, `)<<`, `$((1+2))` closing a `$(`, a shell as an argument, and a literal `\\$(`."""
     assert pr_count(command) == count
+
+
+@pytest.mark.parametrize(
+    ("command", "count"),
+    [
+        ('git commit -m "$(date)<<EOF stamp\nmore"\ngh pr create --fill', 1),
+        ("{ bash; } <<'EOF'\ngh pr create --fill\nEOF", 1),
+        ("if bash <<EOF\ngh pr create --fill\nEOF\nthen :; fi", 1),
+        ("time bash <<EOF\ngh pr create --fill\nEOF", 1),
+        ("sudo bash <<EOF\ngh pr create --fill\nEOF", 1),
+        ("timeout 5 bash <<EOF\ngh pr create --fill\nEOF", 1),
+        ("env -u X bash <<EOF\ngh pr create --fill\nEOF", 1),
+    ],
+)
+def test_round_10_closed_substitution_stops_the_scan_and_more_command_positions(command, count):
+    """Round-10: no `<<` is read after a `$(` closes; `{ if then time sudo timeout env -u` hand on command position."""
+    assert pr_count(command) == count

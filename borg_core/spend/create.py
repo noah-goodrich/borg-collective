@@ -17,8 +17,26 @@ _PRINTS = ("view", "edit", "list", "status")
 _BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
 _BODY_PREFIXES = ("--field=", "--raw-field=", "--input=")
 _SHELLS = frozenset({"bash", "sh", "zsh"})
-# Words that hand their command to the next word: `exec bash`, `env A=1 sh`.
-_PREFIXES = frozenset({"exec", "command", "env"})
+# Words that hand command position to the next word: `exec bash`, `env A=1 sh`, `if bash`, `time bash`, `! bash`.
+_PREFIXES = frozenset(
+    {
+        "exec",
+        "command",
+        "env",
+        "{",
+        "if",
+        "then",
+        "elif",
+        "else",
+        "do",
+        "while",
+        "until",
+        "!",
+        "time",
+        "sudo",
+        "timeout",
+    }
+)
 # A `#` right after one of these (or at the start of the text) begins a bash comment; `fix#563` does not.
 _WORD_START = frozenset(" \t\r\n;&|()<>")
 # A create that may run more than once: a loop (`for`/`while`/`until`/`select` ... `do`), a function, `xargs`,
@@ -89,11 +107,20 @@ def _punctuation(word: str) -> bool:
 
 
 def _leads_shell(run: list[str]) -> bool:
-    """Whether a command runs a shell: its first word, past assignments and `exec`, `command`, `env` and its flags."""
+    """Whether a command runs a shell: its first word, past assignments, `_PREFIXES`, dash flags (and `-u NAME`) and
+    the duration after `timeout`."""
+    duration, skip = False, False
     for word in run:
-        if _ASSIGNMENT.match(word) or word in _PREFIXES or (word.startswith("-") and len(word) > 1):
-            continue
-        return _base(word) in _SHELLS
+        if skip:
+            skip = False
+        elif _ASSIGNMENT.match(word) or word in _PREFIXES:
+            duration = duration or word == "timeout"
+        elif word.startswith("-") and len(word) > 1:
+            skip = word == "-u"
+        elif duration:
+            duration = False
+        else:
+            return _base(word) in _SHELLS
     return False
 
 
@@ -107,6 +134,12 @@ def _terminator(after: list[str]) -> tuple[str, bool]:
     dash = bool(after) and after[0].startswith("-")
     name = (after[0][1:] or "".join(after[1:2])) if dash else "".join(after[:1])
     return name, dash
+
+
+def _opened(after: list[str]) -> list[tuple[str, bool]]:
+    """The one heredoc a `<<` opens, as a (terminator, `<<-`) pair; none when the terminator is not a plain name."""
+    name, dash = _terminator(after)
+    return [(name, dash)] if _DELIMITER.fullmatch(name) else []
 
 
 def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bool]], bool]:
@@ -127,15 +160,15 @@ def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bo
         if word.startswith("(("):
             arith.append(parens)
         for pos, char in enumerate(word):
+            if nested and parens < 0:
+                break
             if char == "(":
                 parens += 1
             elif char == ")":
                 parens -= 1
                 arith[:] = [level for level in arith if level < parens]
-            elif _redirects_in(word, pos):
-                name, dash = _terminator(words[idx + 1 :])
-                if not arith and _DELIMITER.fullmatch(name):
-                    found.append((name, dash))
+            elif not arith and _redirects_in(word, pos):
+                found.extend(_opened(words[idx + 1 :]))
         if nested and parens < 0:
             end = idx + 1
             break
