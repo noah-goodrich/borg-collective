@@ -312,7 +312,7 @@ LOOP = "for each repo gh pr create opens one"
         (f"gh pr create --title \"fix: x\" --body-file - <<'EOF'\n{LOOP}\nEOF", 1),
         (f'cat <<EOF > notes; git commit -q -m "a\nb"\n{LOOP}\nEOF\ngh pr create --fill', 1),
         ('git commit -q -m "fix\nsee <<EOF usage"\ngh pr create --fill', 1),
-        (f"gh pr create --title x --body \"$(cat <<'EOF'\nA 27\\\" monitor\n{LOOP}\nEOF\n)\"", 1),
+        (f'gh pr create --title x --body "$(cat <<\'EOF\'\nA 27\\" monitor\n{LOOP}\nEOF\n)"', 1),
         (f'gh pr create --title x --body "$(cat <<\'EOF\'\nA 27" monitor\n{LOOP}\nEOF\n)"', 1),
         ("case $x in a) { gh pr create --fill; } ;; esac", 1),
         ("f() { gh pr create --fill; }", UNBOUNDED),
@@ -329,4 +329,21 @@ LOOP = "for each repo gh pr create opens one"
 )
 def test_round_7_heredocs_and_bodies_are_read_from_tokens(command, count):
     """Round-8: openers and shells come from shlex tokens; quoted text opens nothing; only `name()` is a function."""
+    assert pr_count(command) == count
+
+
+@pytest.mark.parametrize(
+    ("command", "count"),
+    [
+        (f"cat <<- EOF > notes\n{LOOP}\n\tEOF\ngh pr create --fill", 1),
+        (f"(cat)<<'EOF' > notes\n{LOOP}\nEOF\ngh pr create --fill", 1),
+        (f"true;<<'EOF' cat > n\n{LOOP}\nEOF\ngh pr create --fill", 1),
+        (f"n=$(echo $((1+2))); gh pr create --title t --body-file - <<'EOF'\n{LOOP}\nEOF", 1),
+        (f"gh pr create --title t --label bash --body-file - <<'EOF'\n{LOOP}\nEOF", 1),
+        ("cat <<EOF | env A=1 bash\ngh pr create --fill\nEOF", 1),
+        ('git commit -m "doc: \\$(cat <<EOF) usage\nmore"\ngh pr create --fill', 1),
+    ],
+)
+def test_round_9_glued_openers_arithmetic_shell_position_and_escaped_substitution(command, count):
+    """Round-9: `<<- EOF`, `)<<`, `$((1+2))` closing a `$(`, a shell as an argument, and a literal `\\$(`."""
     assert pr_count(command) == count

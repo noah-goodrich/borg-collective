@@ -17,6 +17,8 @@ _PRINTS = ("view", "edit", "list", "status")
 _BODY_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
 _BODY_PREFIXES = ("--field=", "--raw-field=", "--input=")
 _SHELLS = frozenset({"bash", "sh", "zsh"})
+# Words that hand their command to the next word: `exec bash`, `env A=1 sh`.
+_PREFIXES = frozenset({"exec", "command", "env"})
 # A `#` right after one of these (or at the start of the text) begins a bash comment; `fix#563` does not.
 _WORD_START = frozenset(" \t\r\n;&|()<>")
 # A create that may run more than once: a loop (`for`/`while`/`until`/`select` ... `do`), a function, `xargs`,
@@ -81,32 +83,63 @@ def _uncomment(text: str, quote: str = "") -> tuple[str, str]:
     return "".join(kept), quote
 
 
+def _punctuation(word: str) -> bool:
+    """Whether a shlex token is separators or redirections only."""
+    return bool(word) and all(char in _PUNCTUATION for char in word)
+
+
+def _leads_shell(run: list[str]) -> bool:
+    """Whether a command runs a shell: its first word, past assignments and `exec`, `command`, `env` and its flags."""
+    for word in run:
+        if _ASSIGNMENT.match(word) or word in _PREFIXES or (word.startswith("-") and len(word) > 1):
+            continue
+        return _base(word) in _SHELLS
+    return False
+
+
+def _redirects_in(word: str, pos: int) -> bool:
+    """Whether `word` has a `<<` at `pos` that is not part of a `<<<` here-string."""
+    return word.startswith("<<", pos) and word[pos - 1 : pos] != "<" and not word.startswith("<<<", pos)
+
+
+def _terminator(after: list[str]) -> tuple[str, bool]:
+    """The terminator word after a `<<` and whether it is `<<-`: `-WORD` or `-` then WORD; "" when there is none."""
+    dash = bool(after) and after[0].startswith("-")
+    name = (after[0][1:] or "".join(after[1:2])) if dash else "".join(after[:1])
+    return name, dash
+
+
 def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bool]], bool]:
     """The heredocs these shlex tokens open as (terminator, `<<-`) pairs, and whether a shell command reads them.
 
-    shlex hands `<<` back as a token of its own only outside quotes, so quoted text never opens one; `<<-` comes as
-    `<<` then `-WORD`. A `<<` inside `((...))` is arithmetic. `nested` stops at the `)` that closes the `$(` the
-    tokens started in.
+    shlex hands `<<` back only outside quotes, so quoted text never opens one; it may come glued to other punctuation
+    (`)<<`, `;<<`), and `<<-` comes as `<<` then `-` and a word, or `<<` then `-WORD`. The terminator is the next word
+    that is not `-`. The paren characters are counted one by one, so `$((1+2))` and `)))` balance: a `<<` inside
+    `((...))` is arithmetic. `nested` stops at the `)` that closes the `$(` the tokens started in. A shell is a command
+    word only in command position, never an argument.
     """
     found: list[tuple[str, bool]] = []
-    parens = arith = 0
+    parens, end = 0, len(words)
+    arith: list[int] = []
     for idx, word in enumerate(words):
-        if word == "((":
-            arith += 1
-        elif word == "))":
-            arith = max(0, arith - 1)
-        elif word == "(":
-            parens += 1
-        elif word == ")":
-            parens -= 1
-            if nested and parens < 0:
-                break
-        elif word == "<<" and not arith and idx + 1 < len(words):
-            dash = words[idx + 1].startswith("-")
-            name = words[idx + 1][dash:]
-            if _DELIMITER.fullmatch(name):
-                found.append((name, dash))
-    return found, any(_base(word) in _SHELLS for word in words)
+        if not _punctuation(word):
+            continue
+        if word.startswith("(("):
+            arith.append(parens)
+        for pos, char in enumerate(word):
+            if char == "(":
+                parens += 1
+            elif char == ")":
+                parens -= 1
+                arith[:] = [level for level in arith if level < parens]
+            elif _redirects_in(word, pos):
+                name, dash = _terminator(words[idx + 1 :])
+                if not arith and _DELIMITER.fullmatch(name):
+                    found.append((name, dash))
+        if nested and parens < 0:
+            end = idx + 1
+            break
+    return found, any(_leads_shell(run) for _, run in _commands(words[:end]))
 
 
 def _heredocs(text: str, nested: bool = False) -> list[tuple[str, bool]]:
@@ -116,6 +149,12 @@ def _heredocs(text: str, nested: bool = False) -> list[tuple[str, bool]]:
     except ValueError:
         return []
     return [] if shell else found
+
+
+def _substitution_tail(kept: str) -> str | None:
+    """The text after the last `$(` of a double-quoted line, None when it has none; `\\$(` is literal, not a `$(`."""
+    found = list(re.finditer(r"(?<!\\)(?:\\\\)*\$\(", kept))
+    return kept[found[-1].end() :] if found else None
 
 
 def _logical_lines(text: str) -> list[str]:
@@ -144,8 +183,9 @@ def _logical_lines(text: str) -> list[str]:
         kept, quote = _uncomment(line, quote)
         kept_lines.append(kept)
         if quote:
-            if quote == '"' and "$(" in kept:
-                ends = _heredocs(kept.rsplit("$(", 1)[1], nested=True)
+            tail = _substitution_tail(kept) if quote == '"' else None
+            if tail is not None:
+                ends = _heredocs(tail, nested=True)
             continue
         joined = "\n".join(kept_lines)
         out.append(joined)
@@ -212,7 +252,7 @@ def _commands(words: list[str]) -> list[tuple[str, list[str]]]:
     """
     runs: list[tuple[str, list[str]]] = [("", [])]
     for word in words:
-        if word and all(char in _PUNCTUATION for char in word):
+        if _punctuation(word):
             runs.append((word, []))
         else:
             runs[-1][1].append(word)

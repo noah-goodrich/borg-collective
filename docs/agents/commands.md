@@ -110,11 +110,18 @@ borg spend --session <id>  Live cost report for one session read from
                          is on such a line counts 0, and
                          --cross-check shows the gap. Heredoc body
                          lines are data, never read as commands,
-                         unless a shell command reads the heredoc
-                         (bash <<EOF, | bash). An opener is a `<<`
-                         shlex returns outside quotes and outside
-                         ((...)); its terminator is the exact line
-                         (tabs stripped for <<-). A `{` is a
+                         unless the line has a shell (bash, sh, zsh)
+                         in command position, after | ; && || exec
+                         command or env (bash <<EOF, | bash); a
+                         shell name as an argument does not count,
+                         but a later `&& sh x` on the line does
+                         (overcount). An opener is a `<<` shlex
+                         returns outside quotes and outside ((...)),
+                         also glued to punctuation ()<<); its
+                         terminator is the next word that is not -
+                         (<<- EOF), the exact line (tabs stripped
+                         for <<-). An escaped \$( in double quotes
+                         is literal. A `{` is a
                          function body only after name() or
                          function name; a `{` on the next line is
                          not seen (undercount).
