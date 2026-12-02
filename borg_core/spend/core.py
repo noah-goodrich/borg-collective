@@ -141,8 +141,10 @@ def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]
     A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is every call
     that returned before the person answered (it ended inside their wait, which set the gap), and the person's time
     inside a call that returned after the answer: such a call keeps only the time after the answer. The exception is a
-    Bash call (not a read-only one) listed before the question: Claude Code runs those one at a time in message order,
-    so it ran before the question was shown and its whole duration is work, not the person's wait. Every call is timed
+    Bash call (not a read-only one) listed before the question: borg relies on such a call having run before the
+    question was shown, so its whole duration is work, not the person's wait. That is borg's own classification ("not
+    Bash:read"), not a Claude Code concurrency rule: a call Claude Code runs concurrently with the question is a known
+    misattribution (its time past the answer is read as work). Every call is timed
     from the message end, so the question's own duration includes that run. A Bash call held at a permission prompt
     cannot be told apart from a long command, so it still counts as a long tool call.
     """

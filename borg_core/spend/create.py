@@ -25,9 +25,7 @@ _LOOP_HEADS = frozenset({"for", "while", "until", "select"})
 _FAN_OUT = frozenset({"xargs", "parallel"})
 _FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _ASSIGNMENT = re.compile(r"\w+=")
-_SHELL_WORD = re.compile(r"(?:^|[\s/;&|(])(?:ba|z)?sh(?:$|[\s;&|)])")
-# A heredoc opener (not `<<<`, not `1<<2`): group 1 is the quote, group 2 the word that ends the body.
-_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+_DELIMITER = re.compile(r"[A-Za-z_]\w*")
 # What `pr_count` returns for a create that may repeat: every PR URL its output holds counts.
 UNBOUNDED = 1 << 20
 
@@ -83,31 +81,77 @@ def _uncomment(text: str, quote: str = "") -> tuple[str, str]:
     return "".join(kept), quote
 
 
+def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bool]], bool]:
+    """The heredocs these shlex tokens open as (terminator, `<<-`) pairs, and whether a shell command reads them.
+
+    shlex hands `<<` back as a token of its own only outside quotes, so quoted text never opens one; `<<-` comes as
+    `<<` then `-WORD`. A `<<` inside `((...))` is arithmetic. `nested` stops at the `)` that closes the `$(` the
+    tokens started in.
+    """
+    found: list[tuple[str, bool]] = []
+    parens = arith = 0
+    for idx, word in enumerate(words):
+        if word == "((":
+            arith += 1
+        elif word == "))":
+            arith = max(0, arith - 1)
+        elif word == "(":
+            parens += 1
+        elif word == ")":
+            parens -= 1
+            if nested and parens < 0:
+                break
+        elif word == "<<" and not arith and idx + 1 < len(words):
+            dash = words[idx + 1].startswith("-")
+            name = words[idx + 1][dash:]
+            if _DELIMITER.fullmatch(name):
+                found.append((name, dash))
+    return found, any(_base(word) in _SHELLS for word in words)
+
+
+def _heredocs(text: str, nested: bool = False) -> list[tuple[str, bool]]:
+    """What `_openers` finds in `text`; none when shlex cannot read it. A shell-read heredoc is commands: none."""
+    try:
+        found, shell = _openers(_words(_backticks(text)), nested)
+    except ValueError:
+        return []
+    return [] if shell else found
+
+
 def _logical_lines(text: str) -> list[str]:
-    """The lines of `text`; a line that opens a quote is joined with the lines up to the one that closes it.
+    """The lines of `text` without their comments; a line that opens a quote is joined with the lines up to its close.
 
     A multi-line `-m "..."` or `--body "..."` is one command line, not several, whatever the command. The quote state
-    is carried from one line to the next, so the text is read once. A quote that never closes (a heredoc body's
-    apostrophe, a truncated command) leaves its lines apart, so one stray quote cannot swallow the commands after it.
-    The lines of a heredoc body (after a `<<EOF`, `<<'EOF'` or `<<-EOF` that is not inside a quote, up to its
-    terminator) are data: they are neither joined nor read as commands.
+    is carried from one line to the next, so the text is read once. A quote that never closes (a truncated command)
+    leaves its lines apart, so one stray quote cannot swallow the commands after it. The lines of a heredoc body, up
+    to its terminator, are data: they are neither joined nor read as commands, and a quote in them changes nothing.
+    A heredoc is found in the shlex tokens of the whole joined line, never in quoted text, or in the tail after the
+    last `$(` of a line that ends inside double quotes (`"$(cat <<'EOF'`). Its terminator is the exact word, or for
+    `<<-` the word after leading tabs. A heredoc a shell reads (`bash <<EOF`, `... | bash`) is commands, so its lines
+    stay lines.
     """
     out: list[str] = []
     pending: list[str] = []
+    kept_lines: list[str] = []
     quote = ""
-    ends: list[str] = []
+    ends: list[tuple[str, bool]] = []
     for line in text.splitlines():
         if ends:
-            ends = ends[1:] if line.strip() == ends[0] else ends
+            word, dash = ends[0]
+            ends = ends[1:] if (line.lstrip("\t") if dash else line.rstrip("\r")) == word else ends
             continue
         pending.append(line)
         kept, quote = _uncomment(line, quote)
-        if not quote:
-            out.append("\n".join(pending))
-            pending = []
-            # A heredoc a shell reads (`cat <<EOF | bash`, `bash <<EOF`) is commands, so its lines stay lines.
-            ends = [] if _SHELL_WORD.search(kept) else [match[2] for match in _HEREDOC.finditer(kept)]
-    return out + pending
+        kept_lines.append(kept)
+        if quote:
+            if quote == '"' and "$(" in kept:
+                ends = _heredocs(kept.rsplit("$(", 1)[1], nested=True)
+            continue
+        joined = "\n".join(kept_lines)
+        out.append(joined)
+        pending, kept_lines = [], []
+        ends = _heredocs(joined)
+    return out + [_uncomment(line)[0] for line in pending]
 
 
 def _backticks(line: str) -> str:
@@ -180,15 +224,16 @@ def _shell_flag(word: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and word.endswith("c")
 
 
-def _bodies(first: str, run: list[str], sep: str, bodies: list[bool]) -> list[bool]:
+def _bodies(first: str, run: list[str], defines: bool, bodies: list[bool]) -> list[bool]:
     """The open `do ... done` and `{ ... }` bodies after this command, True for a loop's or a function's.
 
-    A `{` is a function's body after `()` (`f() {`) or `function name`; a bare `{` is a plain group.
+    A `{` is a function's body after `name()` or `name ()` (`defines`) or `function name`; any other `{` (a bare group,
+    a case arm's `a) {`) is a plain group. A `{` on the line after `name()` is not seen: that undercounts.
     """
     if first in ("done", "}"):
         return bodies[:-1]
     if first == "{":
-        return [*bodies, sep.endswith(")")]
+        return [*bodies, defines]
     return [*bodies, True] if first == "do" or (first == "function" and "{" in run) else bodies
 
 
@@ -204,11 +249,11 @@ def _repeats(first: str, run: list[str], gh: int | None, bodies: list[bool]) -> 
     )
 
 
-def _scan_run(sep: str, run: list[str], bodies: list[bool]) -> _Seen:
+def _scan_run(defines: bool, run: list[str], bodies: list[bool]) -> _Seen:
     """What one command holds, counting what `-c`, `eval` and `$(...)` strings hold."""
     gh = _gh_index(run)
     first = next((word for word in run if not _ASSIGNMENT.match(word)), "")
-    bodies[:] = _bodies(first, run, sep, bodies)
+    bodies[:] = _bodies(first, run, defines, bodies)
     seen = _Seen()
     args = None if gh is None else run[gh + 1 :]
     if args is not None:
@@ -226,18 +271,24 @@ def _scan_run(sep: str, run: list[str], bodies: list[bool]) -> _Seen:
     # `x="$(gh pr create)"`: inside double quotes shlex keeps the substitution in one word; read what is in it.
     inner = [run[i] for i in sorted(texts)]
     inner += [word.split("$(", 1)[1] for i, word in enumerate(run) if i not in texts and "$(" in word]
-    for text in inner:
-        seen = _merge(seen, _scan(text))
+    seen = _merge(seen, *(_scan(text) for text in inner))
     return _Seen(seen.creates, seen.prints, seen.repeats or (seen.creates > 0 and _repeats(first, run, gh, bodies)))
 
 
 def _scan_line(line: str, bodies: list[bool]) -> _Seen:
     """What one logical line holds; a line shlex cannot read (a quote never closed) holds nothing."""
     try:
-        words = _words(_backticks(_uncomment(line)[0]))
+        words = _words(_backticks(line))
     except ValueError:
         return _Seen()
-    return _merge(_Seen(), *(_scan_run(sep, run, bodies) for sep, run in _commands(words)))
+    runs = _commands(words)
+    seen = _Seen()
+    for idx, (sep, run) in enumerate(runs):
+        # `name()` or `name ( )`: the `()` token (or `(` then `)`) right after a command with words.
+        spaced = sep == ")" and idx >= 2 and runs[idx - 1] == ("(", [])
+        defines = (sep.endswith("()") or spaced) and bool(runs[idx - 1 - spaced][1] if idx else False)
+        seen = _merge(seen, _scan_run(defines, run, bodies))
+    return seen
 
 
 def _scan(command: str) -> _Seen:
@@ -246,7 +297,10 @@ def _scan(command: str) -> _Seen:
     if "gh" not in text:
         return _Seen()
     bodies: list[bool] = []
-    return _merge(_Seen(), *(_scan_line(line, bodies) for line in _logical_lines(text)))
+    seen = _Seen()
+    for line in _logical_lines(text):
+        seen = _merge(seen, _scan_line(line, bodies))
+    return seen
 
 
 def pr_count(command: str) -> int:

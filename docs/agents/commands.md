@@ -110,7 +110,14 @@ borg spend --session <id>  Live cost report for one session read from
                          is on such a line counts 0, and
                          --cross-check shows the gap. Heredoc body
                          lines are data, never read as commands,
-                         unless a shell reads the heredoc (| bash).
+                         unless a shell command reads the heredoc
+                         (bash <<EOF, | bash). An opener is a `<<`
+                         shlex returns outside quotes and outside
+                         ((...)); its terminator is the exact line
+                         (tabs stripped for <<-). A `{` is a
+                         function body only after name() or
+                         function name; a `{` on the next line is
+                         not seen (undercount).
                          Known misses:
                          a quoted command handed to a fan-out tool
                          without `sh -c` (parallel 'gh pr create

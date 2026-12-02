@@ -299,3 +299,34 @@ def test_a_comment_cuts_at_the_end_of_its_own_line_inside_a_joined_body():
     command = 'gh pr create --title t --body "a\nb" # tail "quote\ngh pr view 5'
     assert pr_count(command) == 0
     assert pr_count('gh pr create --title t --body "a\nb" # tail\nls') == 1
+
+
+LOOP = "for each repo gh pr create opens one"
+
+
+@pytest.mark.parametrize(
+    ("command", "count"),
+    [
+        ('git commit -q -m "docs: explain <<EOF heredocs"\ngh pr create --fill', 1),
+        (f"gh pr create --title \"fix(zsh): x\" --body-file - <<'EOF'\n{LOOP}\nEOF", 1),
+        (f"gh pr create --title \"fix: x\" --body-file - <<'EOF'\n{LOOP}\nEOF", 1),
+        (f'cat <<EOF > notes; git commit -q -m "a\nb"\n{LOOP}\nEOF\ngh pr create --fill', 1),
+        ('git commit -q -m "fix\nsee <<EOF usage"\ngh pr create --fill', 1),
+        (f"gh pr create --title x --body \"$(cat <<'EOF'\nA 27\\\" monitor\n{LOOP}\nEOF\n)\"", 1),
+        (f'gh pr create --title x --body "$(cat <<\'EOF\'\nA 27" monitor\n{LOOP}\nEOF\n)"', 1),
+        ("case $x in a) { gh pr create --fill; } ;; esac", 1),
+        ("f() { gh pr create --fill; }", UNBOUNDED),
+        ("f () { gh pr create --fill; }", UNBOUNDED),
+        ("function f { gh pr create --fill; }", UNBOUNDED),
+        (f"cat <<EOF\n  EOF\n{LOOP}\nEOF", 0),
+        (f"cat <<EOF\n  EOF\n{LOOP}\nEOF\ngh pr create --fill", 1),
+        ("cat <<-EOF\n\tEOF\ngh pr create --fill", 1),
+        (f"cat <<-EOF\n  EOF\n{LOOP}\n\tEOF\ngh pr create --fill", 1),
+        ("x=$((1 << n))\ngh pr create --fill", 1),
+        ("echo it's\ngh pr create --fill", 1),
+        ("bash <<EOF\ngh pr create --fill\nEOF", 1),
+    ],
+)
+def test_round_7_heredocs_and_bodies_are_read_from_tokens(command, count):
+    """Round-8: openers and shells come from shlex tokens; quoted text opens nothing; only `name()` is a function."""
+    assert pr_count(command) == count
