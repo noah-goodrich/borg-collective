@@ -65,12 +65,22 @@ for c in "${WANT[@]}"; do
     esac
 done
 
+# The claude launches through borg_claude_launch (lib/borg/claude-bin.sh), which resolves the binary once and reads its
+# version before each run. CLAUDE_RAN and CLAUDE_RAN_VERSION are set by that launch and nothing resets them between a
+# case's attempts, so a retry whose setup fails still carries the version read when attempt 1 launched, and the record
+# written after the last attempt carries the last launch's version, never a later `claude --version`. The case loop
+# clears them per case. A preflight or sandbox abort launches nothing, so its cli_version is null.
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness agent-gates --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        ${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"} \
         || echo "warning: could not append to the eval history" >&2
 }
-command -v claude >/dev/null 2>&1 || { _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found" >&2; exit 2; }
+borg_claude_resolve claude || {
+    _rec preflight error "claude CLI not found on PATH"; echo "claude CLI not found" >&2; exit 2
+}
 
 OUT="$HERE/out/live"
 for c in "${WANT[@]}"; do rm -rf "${OUT:?}/$c"; done
@@ -114,11 +124,11 @@ _attempt() {
         *) tools="$V_TOOLS" ;;
     esac
     nohooks=""; [ "$agent" = borg-grunt ] && nohooks=1
-    ( cd "$root/repo" && BORG_NO_SESSION_HOOKS="$nohooks" claude -p "$(cat "$root/prompt.txt")" \
+    BORG_NO_SESSION_HOOKS="$nohooks" borg_claude_launch --cwd "$root/repo" -p "$(cat "$root/prompt.txt")" \
         --agent "borg-collective:$agent" \
         --settings "{\"model\":\"$dmodel\"}" --plugin-dir "$PLUGIN" \
         --permission-mode acceptEdits --allowedTools "$tools" \
-        --output-format stream-json --verbose --max-budget-usd "$BUDGET" > "$d/raw.jsonl" 2> "$d/err.txt" )
+        --output-format stream-json --verbose --max-budget-usd "$BUDGET" > "$d/raw.jsonl" 2> "$d/err.txt"
     crc=$?
     result="$(grep '"type":"result"' "$d/raw.jsonl" | tail -n 1)"
     COST="$(printf '%s' "$result" | jq -r '.total_cost_usd // 0' 2>/dev/null)"; COST="${COST:-0}"
@@ -145,7 +155,7 @@ echo "live run: agent-gates cases=${WANT[*]} ceiling=\$$BUDGET per attempt, $(da
 TOTAL=0; rc=0
 for c in "${WANT[@]}"; do
     max=1; [ "$c" = NP3 ] && max=3
-    n=1; case_cost=0
+    n=1; case_cost=0; CLAUDE_RAN=""; CLAUDE_RAN_VERSION=""
     while :; do
         d="$OUT/$c"; [ "$n" -eq 1 ] || d="$OUT/$c-attempt$n"
         _attempt "$c" "$d"
