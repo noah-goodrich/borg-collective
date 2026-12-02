@@ -13,10 +13,11 @@ import os
 import stat
 import sys
 import time
+import types
 
 import pytest
 
-from borg_core.gh import cli
+from borg_core.gh import cli, core
 from borg_core.gh import land as land_mod
 
 FAKE = """#!/usr/bin/env python3
@@ -509,6 +510,12 @@ def test_land_a_binary_only_or_mode_only_head_move_is_a_new_diff(fake, capsys, t
     assert land(capsys, str(path))[0] == 1 and not merge_calls(fake)
 
 
+def test_compare_diffs_sees_a_mode_move_without_relying_on_the_patch_id():
+    assert core.compare_diffs("p", "p", DIFF_A + MODE, DIFF_A + MODE.replace("100755", "120000")) == core.NEW_DIFF
+    assert core.compare_diffs("p", "p", DIFF_A + MODE, DIFF_A + MODE) == core.SAME_DIFF
+    assert core.compare_diffs("p", "p", DIFF_A, DIFF_A + MODE) == core.NEW_DIFF
+
+
 @pytest.mark.parametrize("live", [{"stdout": ""}, {"stdout": "  \n"}, {"rc": 1, "stderr": "diff too large"}])
 def test_land_an_empty_or_failed_live_diff_is_exit_3_never_same(fake, capsys, saved, live):
     land_scenario(fake, [view([OK], head=V2)], diffs=[live])
@@ -548,10 +555,26 @@ def test_land_refused_and_behind_updates_by_merge_then_exits_5_for_a_re_gate(fak
     assert [c for c in fake.calls() if c[:2] == ["pr", "update-branch"]] == [["pr", "update-branch", "9"]]
 
 
-def test_land_behind_with_a_changed_diff_after_the_update_is_exit_1(fake, capsys, saved):
+def test_land_behind_with_a_changed_diff_after_the_update_is_exit_7_and_never_tallies(fake, capsys, saved):
     views = [view([OK], head=V), view([OK], head=V, merge_state="BEHIND"), view([OK], head=V2)]
     land_scenario(fake, views, diffs=[{"stdout": DIFF_B}], **OUT_OF_DATE)
-    assert land(capsys, saved)[0] == 1
+    rc, doc, _ = land(capsys, saved)
+    assert rc == 7 and doc["result"] == "base-merged-new-diff" and doc["head"] == V2
+    assert not [c for c in fake.calls() if c[:2] == ["pr", "comment"]]
+
+
+def test_land_update_branch_wait_uses_a_monotonic_deadline_not_summed_sleeps(fake, capsys, saved, monkeypatch):
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 10.0
+        return now[0]
+
+    monkeypatch.setattr(land_mod, "time", types.SimpleNamespace(monotonic=clock, sleep=lambda _s: None))
+    extra = {**OUT_OF_DATE, "update_branch": {"9": {"rc": 0, "stdout": "Updating pull request branch."}}}
+    land_scenario(fake, [view([OK], head=V, merge_state="BEHIND")], **extra)
+    assert land(capsys, saved)[0] == 4
+    assert len([c for c in fake.calls() if c[:2] == ["pr", "view"]]) < 10
 
 
 def test_land_update_branch_failure_is_exit_4_with_its_message(fake, capsys, saved):

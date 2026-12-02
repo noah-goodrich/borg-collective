@@ -6,8 +6,9 @@
     land <n> --sha SHA --diff FILE [--repo R]
         Merge pinned to the verified SHA, by the method the repository allows. Exit 0 merged, 1 head moved and
         the diff changed, 2 head moved and the diff is the same, 3 diff or patch-id empty or unreadable,
-        4 gh declined the merge for another reason, 5 land merged the base into the branch (re-gate the new
-        head), 6 gh error. SHA is the full 40-hex head. Never --admin.
+        4 gh declined the merge for another reason, 5 land merged the base into the branch and the diff is the
+        same (re-gate the new head), 6 gh error, 7 land merged the base in and the diff changed (re-verify the
+        new head). 5 and 7 are not head moves by the author. SHA is the full 40-hex head. Never --admin.
     tally <n> [--round] [--head-move] [--fix] [--sha SHA] [--repo R]
         Add one to each counter named and post the PR comment that carries them. Exit 0 recorded, 6 gh error;
         2 / 3 / 4 when the rounds (3) / head moves (2) / fix attempts (2) are spent.
@@ -227,7 +228,7 @@ def _land(args: argparse.Namespace) -> int:
 
 def _tally(args: argparse.Namespace) -> int:
     if (args.round or args.head_move or args.fix) and not args.sha:
-        _say('borg pr tally: --sha is required to record a counter')
+        _say("borg pr tally: --sha is required to record a counter")
         return USAGE
     if args.sha and not core.is_full_sha(args.sha):
         _say("borg pr tally: --sha must be the full 40-hex head SHA")

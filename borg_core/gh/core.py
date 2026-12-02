@@ -136,6 +136,7 @@ def merge_method(settings: dict) -> str:
 
 
 _BINARY = re.compile(r"^(Binary files .* differ|GIT binary patch)$", re.MULTILINE)
+_MODE = re.compile(r"^(?:old mode|new mode|new file mode|deleted file mode) .*$", re.MULTILINE)
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -148,10 +149,13 @@ def compare_diffs(saved_id: str, live_id: str, saved: str = "", live: str = "") 
     """Compare two `git patch-id` values; an empty id on either side is UNREADABLE, never a match.
 
     `git patch-id` ignores the content of a binary change, so equal ids are SAME_DIFF only when neither diff has one.
+    It hashes mode lines only from git 2.39, so the mode lines of the two diffs are compared here on any git.
     """
     if not saved_id or not live_id:
         return UNREADABLE
     if saved_id != live_id or _BINARY.search(saved) or _BINARY.search(live):
+        return NEW_DIFF
+    if _MODE.findall(saved) != _MODE.findall(live):
         return NEW_DIFF
     return SAME_DIFF
 
