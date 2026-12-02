@@ -54,6 +54,7 @@ fi
 
 goods=0; bads=0
 for trace in "$HERE"/traces/good*.trace.json; do
+    [ -e "$trace" ] || continue
     goods=$((goods+1))
     if "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null; then
         ok "decision-cards: ${trace##*/} passes"
@@ -62,6 +63,7 @@ for trace in "$HERE"/traces/good*.trace.json; do
     fi
 done
 for trace in "$HERE"/traces/bad-*.trace.json; do
+    [ -e "$trace" ] || continue
     bads=$((bads+1))
     "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null 2>&1
     code=$?
@@ -74,6 +76,7 @@ for trace in "$HERE"/traces/bad-*.trace.json; do
     fi
 done
 for trace in "$HERE"/traces/miss-*.trace.json; do
+    [ -e "$trace" ] || continue
     "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null 2>&1
     code=$?
     if [ "$code" -eq 0 ]; then

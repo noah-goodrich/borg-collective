@@ -55,6 +55,9 @@ _DECIDE_SENTENCE = re.compile(
     r"decide\s+(?:whether|if|which|what|how|between|on)\b.*)$",
     re.IGNORECASE,
 )
+# The label a /borg-link page paints its chores under (skills/borg-link/SKILL.md step 2): the label and its own lines
+# are exempt from the gate, since a chore ("rotate the demo token (#560)") is never a decision.
+_CHORES = re.compile(_MARKUP + r"chores?" + _COUNT + r"\s*:(?P<rest>.*)$", re.IGNORECASE)
 _NOTHING = (
     r"(?:none|nothing|n/?a|nil|no\s+one|no\s+(?:decisions?|questions?|items?|blockers?|asks?|input)"
     r"|no(?=[\s.!]*$)|not\s+(?:needed|required))"
@@ -265,24 +268,44 @@ def _starts_label(line: str) -> bool:
     return bool(_LABEL.match(line) or _INLINE_LABEL.search(line) or _DECIDE_SENTENCE.search(line))
 
 
-def _block_after(lines: list[str], index: int) -> list[str]:
-    """The block under a bare label: its list items, or its paragraph up to a blank line, heading or label."""
-    block: list[str] = []
+def _block_span(lines: list[str], index: int) -> list[int]:
+    """The indexes of the block under a bare label: its list items, or its paragraph up to a blank line, heading or
+    label."""
+    span: list[int] = []
     listy = False
-    for line in lines[index + 1 :]:
+    for number in range(index + 1, len(lines)):
+        line = lines[number]
         if not line.strip():
-            if block and not listy:
+            if span and not listy:
                 break
             continue
         if _HEADING.match(line) or _starts_label(line):
             break
         item = bool(_MARKER_PREFIX.match(line))
-        if not block:
+        if not span:
             listy = item
         elif listy and not item and not line[0].isspace():
             break
-        block.append(line)
-    return block
+        span.append(number)
+    return span
+
+
+def _block_after(lines: list[str], index: int) -> list[str]:
+    """The block under a bare label (`_block_span`), as lines."""
+    return [lines[number] for number in _block_span(lines, index)]
+
+
+def _without_chores(lines: list[str]) -> list[str]:
+    """`lines` with the `Chores:` label and its own lines (inline, or the block under a bare label) blanked: a chore
+    is never a decision, so a ref or a cue word there blocks nothing. Only that label is exempt."""
+    kept = list(lines)
+    for index, line in enumerate(lines):
+        found = _CHORES.match(_plain(line))
+        if found:
+            span = [] if found["rest"].strip() else _block_span(lines, index)
+            for number in [index, *span]:
+                kept[number] = ""
+    return kept
 
 
 def _request_text(lines: list[str], index: int) -> str:
@@ -374,7 +397,7 @@ def _question_items(lines: list[str]) -> list[str]:
 def decision_texts(text: str) -> list[str]:
     """The decision requests in `text`, one string each: a label line (with the block under a bare label), a "decide
     whether ..." sentence, and each item of a list of two or more questions."""
-    lines = _prose_lines(text)
+    lines = _without_chores(_prose_lines(text))
     texts: list[str] = []
     for index, line in enumerate(lines):
         request = _request_text(lines, index)
@@ -430,7 +453,9 @@ def uncovered(final: str, asked: str) -> list[str]:
     """What the decision lines of `final` ask that `asked` (everything the turn's AskUserQuestion calls put, see
     `ask_text`) does not cover, sorted: each `#N` (whether written `#N`, `owner/repo#N` or by GitHub URL) a decision
     line names that no ask did, and each decision line that names no ref and says nothing the ask did not ("an unasked
-    decision: ..."). Refs outside decision lines are a report ("Merged #10 earlier") and count for nothing. The hook and
+    decision: ..."). A line whose only refs are word forms (`PR 98`, `pull 98`, `issue 98`) is covered when every one
+    was asked; the word forms never gap. Refs outside decision lines are a report ("Merged #10 earlier") and count for
+    nothing. The hook and
     the eval grader both use this; `[]` means every decision was asked."""
     asked_refs = _refs(asked, _ASK_REF)
     gaps: set[str] = set()
@@ -438,6 +463,8 @@ def uncovered(final: str, asked: str) -> list[str]:
         refs = _refs(text)
         if refs:
             gaps |= refs - asked_refs
+        elif (words := _refs(text, _ASK_REF)) and words <= asked_refs:
+            continue
         elif not _echoes_ask(text, asked):
             gaps.add("an unasked decision: " + " ".join(text.split())[:60])
     return sorted(gaps)

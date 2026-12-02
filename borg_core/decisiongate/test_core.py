@@ -583,3 +583,69 @@ def test_a_number_in_prose_after_a_word_form_names_no_ref(prose):
     ask = "Merge #101? It is the last open PR."
     assert core.uncovered("Needs Noah: merge #101 or close it (" + prose + ")", ask) == []
     assert core.uncovered("Needs Noah: merge #101 or close it. And " + prose + " (#101)", ask) == []
+
+
+# Round 8 (PR 553): a Chores: label is exempt, and a word-form ref in a message is covered by the ask, never a gap.
+CHORE_LINE = "rotate the demo token (#560), confirm the DNS record or renew the cert"
+
+
+def test_a_chore_line_under_the_chores_label_blocks_nothing():
+    assert not core.asks_for_decision("Chores: " + CHORE_LINE)
+    assert not core.asks_for_decision("**Chores (2):** " + CHORE_LINE)
+    assert not core.asks_for_decision("Chores:\n- rotate the demo token (#560)\n- confirm the DNS record or renew it?")
+    assert core.uncovered(PAGE + "Chores: " + CHORE_LINE, "Merge #551?") == []
+    questions = "- renew the staging cert (#560)?\n- confirm the DNS record?"
+    assert not core.asks_for_decision("Chores:\n" + questions)
+    assert core.asks_for_decision(questions)
+    assert core.asks_for_decision("Needs you:\n" + questions)
+
+
+@pytest.mark.parametrize("label", ["Needs you: ", "Waits on you: ", "Decide: "])
+def test_the_same_chore_line_under_any_other_label_still_blocks(label):
+    assert core.asks_for_decision(label + CHORE_LINE)
+    assert core.uncovered(PAGE + label + CHORE_LINE, "Merge #551?") == ["#560"]
+
+
+def test_a_chore_line_with_no_label_is_no_decision_as_before():
+    assert not core.asks_for_decision(CHORE_LINE)
+
+
+def test_the_chores_exemption_covers_its_own_block_only():
+    final = "Chores:\n- rotate the demo token (#560)\n\nDecide: merge #12 or close?"
+    assert core.uncovered(final, "Merge #551?") == ["#12"]
+    assert core.uncovered("Chores: rotate the token (#560).\nNeeds you: merge #12 or close?", "Merge #551?") == ["#12"]
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "Needs Noah: pull 98 adds the retry wrapper to the sync loop; merge or close?",
+        "Needs Noah: PR 98 (retry wrapper for sync loop), merge or close?",
+        "Waits on you: issue 98, close or restate the scope?",
+    ],
+)
+def test_a_word_form_ref_in_a_message_is_covered_when_it_was_asked(final):
+    assert core.uncovered(final, "Should #98 merge or close?") == []
+    assert core.uncovered(final, "Should #99 merge or close?") != []
+
+
+def test_an_unasked_hash_ref_still_blocks_beside_an_asked_word_form():
+    assert core.uncovered("Needs Noah: pull 98, and #99 merge or close?", "Merge #98?") == ["#99"]
+    assert core.uncovered("Needs Noah: #98 merge or close?", "Merge #99?") == ["#98"]
+
+
+# The page /borg-link paints (SKILL.md step 2): a fenced block with its Waits on you list, a plain restatement of the
+# decisions the turn asked, and the chores on a Chores: line.
+PAINT = (
+    "```\nQUEEN BOARD\n  Waits on you (4)\n    merge #551 or close it\n    rotate the demo token (#560)\n"
+    "    confirm the release-gate check #550\n```\n"
+    "Waits on you: merge #551 or close it, approve #553 and the release-gate check #550, close or restate #97.\n"
+    "Chores: rotate the demo token (#560), confirm the staging DNS record or renew the cert.\n"
+    "Next: merge #551."
+)
+PAINT_ASK = "Merge #551 or close it? #553 and #550 release-gate check approve? Close or restate #97?"
+
+
+def test_a_real_borg_link_paint_with_its_decisions_asked_and_its_chores_labelled_passes():
+    assert core.uncovered(PAINT, PAINT_ASK) == []
+    assert core.uncovered(PAINT, "Merge #551?") == ["#550", "#553", "#97"]
