@@ -49,7 +49,7 @@ hooks/
     borg-nanoprobe-guard.sh PreToolUse (Skill/Write/Edit/Bash) → nanoprobe: skill grant + no borg/extensions access
     borg-resume-hook.sh     Events → borg-resume ledger (append-only)
     notify.sh               Host-side macOS notification on turn completion (skipped in-container)
-    pre-commit-remind.sh    PreToolUse (Bash) → nudge to run /simplify + /borg-assimilate on commit
+    pre-commit-remind.sh    PreToolUse (Bash) → nudge to run /simplify + /borg-assimilate on commit; BLOCK review requests (gh pr ready / edit --add-reviewer / non-draft create) until a pre-review marker exists
     tool-count-nudge.sh     PostToolUse → review reminder every 75 tool calls
 skills/ (16)
     adhd-guardrails/        Cognitive load guardrails (always active)

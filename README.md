@@ -107,7 +107,7 @@ Three hooks update the registry automatically:
 | `borg-notify.sh` | Notification | Status → waiting, captures what Claude needs |
 | `borg-link-up.sh` | Stop | Status → idle; warns on uncommitted changes; nudges if no recent checkpoint |
 | `borg-nanoprobe-log.sh` | SubagentStop | Appends one JSONL line per nanoprobe completion to `~/.config/borg/agents.jsonl` |
-| `pre-commit-remind.sh` | PreToolUse | Reminds Claude to run /simplify before git commit |
+| `pre-commit-remind.sh` | PreToolUse | Reminds Claude to run /simplify at `git commit`, and BLOCKS review requests (`gh pr ready`, `gh pr edit --add-reviewer`, non-draft `gh pr create`) until a pre-review pass is recorded for the code under review (tree-keyed marker in `<git-common-dir>/pre-review/`). Kill switch `BORG_PRE_REVIEW_GATE=0` |
 | `borg-plan-promote.sh` | PreToolUse | Auto-promotes ExitPlanMode plan to `docs/plans/PROJECT_PLAN.md` |
 
 ### Session Checkpoints

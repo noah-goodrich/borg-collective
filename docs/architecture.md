@@ -99,7 +99,7 @@ writing: **17 hooks**, **~14 lib files**, **16 skills**, **6 agents** (+ `docs/a
         borg-memory-read-log.sh PostToolUse (Read) → logs memory reads
         borg-prefer-tool-log.sh PostToolUse (Bash) → logs prefer-tool bypasses
         bash-guard.sh, borg-supabase-guard.sh, notify.sh,
-        pre-commit-remind.sh, tool-count-nudge.sh  Smaller guardrail/reminder hooks
+        pre-commit-remind.sh (reminds at commit, blocks review requests), tool-count-nudge.sh  Smaller guardrail/reminder hooks
     skills/
         adhd-guardrails/        Cognitive load guardrails (always active)
         borg-plan/              Project planning + Collective review
