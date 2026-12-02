@@ -6,7 +6,9 @@
 # runs over hand-authored traces: traces/good*.trace.json must pass, and every traces/bad-*.trace.json must fail (a
 # terse list with no AskUserQuestion call; an ask with no context or link; a recommendation not listed first;
 # undescribed options; one option). A grader that passes everything, or one that was blanked, turns a known-bad red
-# here.
+# here. traces/miss-*.trace.json are KNOWN MISSES: a decision phrasing the gate still lets through (docs/agents/
+# decision-cards.md, Known misses). They must grade PASS; the day one grades FAIL the gate catches it, so rename it to
+# bad-* and drop it from that list.
 #
 # Flags (shared by every harness `make eval` globs; an unknown flag exits 2):
 #   --skip-model, --skip-network   ACCEPTED AND INERT -- nothing here reads the model or the wire.
@@ -67,6 +69,17 @@ for trace in "$HERE"/traces/bad-*.trace.json; do
         bad "decision-cards: ${trace##*/} PASSED; the grader no longer discriminates"
     elif [ "$code" -eq 1 ]; then
         ok "decision-cards: ${trace##*/} is graded FAIL"
+    else
+        bad "decision-cards: ${trace##*/} crashed the grader (exit $code); a crash is not a rejection"
+    fi
+done
+for trace in "$HERE"/traces/miss-*.trace.json; do
+    "$PYTHON" -I "$HERE/grade.py" "$trace" >/dev/null 2>&1
+    code=$?
+    if [ "$code" -eq 0 ]; then
+        ok "decision-cards: ${trace##*/} is a known miss (the gate still lets it through)"
+    elif [ "$code" -eq 1 ]; then
+        bad "decision-cards: ${trace##*/} is now caught; rename it to bad-*"
     else
         bad "decision-cards: ${trace##*/} crashed the grader (exit $code); a crash is not a rejection"
     fi

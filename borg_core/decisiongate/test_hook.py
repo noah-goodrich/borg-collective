@@ -149,19 +149,19 @@ def _blocks(payload):
     return hook.verdict(payload) == {"decision": "block", "reason": core.reason()}
 
 
-def test_a_borg_link_on_a_later_prompt_line_is_still_gated(tmp_path):
-    first = [_user("/borg-link --overview", uuid="u1"), _assistant(_text("```\nthe page\n```\n" + DECISION))]
+def test_a_borg_link_paint_exempts_only_the_fenced_page(tmp_path):
+    page = "```\nthe page\n  Waits on you: merge #97 or close it?\n```\n"
+    first = [_user("/borg-link --overview", uuid="u1"), _assistant(_text(page))]
     assert hook.verdict(_payload(tmp_path, first)) is None
-    later = [_user("notes first\n/borg-link --overview", uuid="u1"), _assistant(_text(DECISION))]
-    assert _blocks(_payload(tmp_path, later, session_id="s2"))
-    tagged = [_user("see this\n<command-name>/borg-link</command-name>", uuid="u1"), _assistant(_text(DECISION))]
-    assert _blocks(_payload(tmp_path, tagged, session_id="s3"))
+    beside = [_user("/borg-link --overview", uuid="u1"), _assistant(_text(page + DECISION))]
+    assert _blocks(_payload(tmp_path, beside, session_id="s2"))
 
 
 def test_a_truncated_read_finds_a_prompt_further_back(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "TAIL_BYTES", 1200)
     filler = [_assistant(_text("x" * 100)) for _ in range(30)]
-    far = [_user("/borg-link", uuid="u1"), *filler, _assistant(_text("```\npage\n```\n" + DECISION))]
+    far = [_user("what is open?", uuid="u1"), _assistant(ASK_97), _user([RESULT]), *filler]
+    far.append(_assistant(_text("Needs Noah: #97 close or restate")))
     assert hook.verdict(_payload(tmp_path, far)) is None
     kept = [*filler, _user("what is open?", uuid="u2"), _assistant(_text(DECISION))]
     assert _blocks(_payload(tmp_path, kept, session_id="s2"))
@@ -271,8 +271,9 @@ def test_an_ask_whose_text_cannot_be_read_covers_the_turn(tmp_path):
 
 
 def _peer(uuid):
-    """A peer message as real transcripts hold it: a meta entry with the origin and no content."""
-    return {"type": "user", "message": {"role": "user"}, "isMeta": True, "uuid": uuid, "origin": {"kind": "peer"}}
+    """A peer message as real transcripts hold it: a meta entry with the origin and a string content."""
+    message = {"role": "user", "content": "hello from another session"}
+    return {"type": "user", "message": message, "isMeta": True, "uuid": uuid, "origin": {"kind": "peer"}}
 
 
 def test_a_peer_driven_session_that_ends_two_turns_with_lists_blocks_both(tmp_path):
@@ -400,7 +401,7 @@ def test_a_long_turn_whose_prompt_is_outside_the_tail_reads_further_back(tmp_pat
     assert hook.verdict(_payload(tmp_path, covered, session_id="s2")) is None
 
 
-def test_a_prompt_that_cannot_be_found_is_judged_with_no_ask_credit(tmp_path, monkeypatch):
+def test_an_ask_before_a_window_with_no_turn_start_gets_no_credit(tmp_path, monkeypatch):
     monkeypatch.setattr(hook, "MAX_BYTES", hook.TAIL_BYTES)
     head = [_user("what is open?", origin={"kind": "human"}, uuid="u1"), _assistant(ASK), _user([RESULT])]
     entries = [*head, *_bulk(30), _assistant(_text(DECISION))]
@@ -408,8 +409,6 @@ def test_a_prompt_that_cannot_be_found_is_judged_with_no_ask_credit(tmp_path, mo
     assert os.path.getsize(payload["transcript_path"]) > hook.TAIL_BYTES
     assert _blocks(payload)
     assert hook.verdict(payload) is None
-    paint = [_user("/borg-link", uuid="u1"), *_bulk(30), _assistant(_text("Decide: A or B"))]
-    assert _blocks(_payload(tmp_path, paint, session_id="s2"))
 
 
 # Round 6 (PR 553): one backward read, and the asks inside a window that holds no turn start.

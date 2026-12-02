@@ -183,6 +183,7 @@ def test_verdict_prefers_the_given_message_when_the_transcript_reads(tmp_path):
 
 
 PAGE = "```\nQUEEN BOARD\n  repo  [C]  merge #551\n```\n"
+OWN_BLOCK = "```\nQUEEN BOARD\n  Waits on you: merge #551 or close it?\n  Needs you: pick A or B\n```\n"
 BOARD_FINAL = "Waits on you: merge #551, #553 and #550, approve the release-gate check, clarify #97."
 BOARD_PAGE_FINAL = PAGE + BOARD_FINAL
 WORK_FINAL = "Linked up. Needs Noah: merge #551 or revert?"
@@ -220,9 +221,10 @@ def _cortex_turn(tmp_path, skill, final):
         "/borg-collective:borg-link",
     ],
 )
-def test_a_borg_link_paint_turn_with_the_page_passes(tmp_path, prompt):
-    assert core.asks_for_decision(BOARD_PAGE_FINAL)
-    assert _turn(tmp_path, prompt, BOARD_PAGE_FINAL) is None
+def test_a_borg_link_paint_whose_waits_on_you_block_is_inside_the_fence_passes(tmp_path, prompt):
+    assert not core.asks_for_decision(OWN_BLOCK)
+    assert _turn(tmp_path, prompt, OWN_BLOCK) is None
+    assert _turn(tmp_path, prompt, BOARD_PAGE_FINAL)["decision"] == "block"
 
 
 @pytest.mark.parametrize("prompt", ["/borg-link --overview", "/borg-collective:borg-link"])
@@ -231,8 +233,9 @@ def test_a_borg_link_paint_turn_without_a_fenced_page_is_gated(tmp_path, prompt)
 
 
 @pytest.mark.parametrize("skill", ["borg-collective:borg-link", "borg-link"])
-def test_a_borg_link_skill_call_exempts_the_turn_only_with_the_page(tmp_path, skill):
-    assert _turn(tmp_path, "what is going on", BOARD_PAGE_FINAL, skill) is None
+def test_a_borg_link_skill_call_exempts_only_the_fenced_block(tmp_path, skill):
+    assert _turn(tmp_path, "what is going on", OWN_BLOCK, skill) is None
+    assert _turn(tmp_path, "what is going on", BOARD_PAGE_FINAL, skill)["decision"] == "block"
     assert _turn(tmp_path, "what is going on", WORK_FINAL, skill)["decision"] == "block"
     assert _turn(tmp_path, "what is going on", BOARD_FINAL, skill)["decision"] == "block"
 
@@ -291,8 +294,9 @@ def test_cortex_history_is_read_beside_the_metadata_document(tmp_path):
 
 
 @pytest.mark.parametrize("skill", ["borg-link", "borg-collective:borg-link"])
-def test_a_cortex_borg_link_call_exempts_the_turn_only_with_the_page(tmp_path, skill):
-    assert _cortex_turn(tmp_path, skill, BOARD_PAGE_FINAL) is None
+def test_a_cortex_borg_link_call_exempts_only_the_fenced_block(tmp_path, skill):
+    assert _cortex_turn(tmp_path, skill, OWN_BLOCK) is None
+    assert _cortex_turn(tmp_path, skill, BOARD_PAGE_FINAL)["decision"] == "block"
     assert _cortex_turn(tmp_path, skill, WORK_FINAL)["decision"] == "block"
 
 
@@ -489,28 +493,26 @@ def test_a_decision_line_that_points_at_or_restates_the_ask_is_covered(final):
     assert core.uncovered(final, ask) == []
 
 
-def test_a_page_exempts_its_own_waits_on_you_block_and_nothing_else():
-    page = "```\nQUEEN BOARD\n  Needs Noah: pick A or B\n```\n"
-    chore = "Waits on you: merge #551, approve the release-gate check."
-    assert core.asks_for_decision(page + chore)
-    assert not core.asks_for_decision(page + chore, page=True)
-    assert core.asks_for_decision(page + "Decide: A or B", page=True)
-    assert core.asks_for_decision(page + "Decide whether to merge #12.", page=True)
-    assert core.asks_for_decision(page + "- Close #97?\n- Merge #101?", page=True)
-
-
-def test_has_fence_needs_a_real_fenced_block():
-    assert core.has_fence("```\nthe page\n```")
-    assert core.has_fence("~~~\nthe page")
-    assert not core.has_fence("```bash echo hi```\nWaits on you: pick A or B")
-    assert not core.has_fence("no fence here")
+def test_a_fenced_waits_on_you_block_is_never_judged_and_the_prose_around_it_is():
+    assert not core.asks_for_decision(OWN_BLOCK)
+    assert not core.asks_for_decision("```\nQUEEN BOARD\n  Needs Noah: pick A or B\n```\nNext: merge #551.")
+    for beside in (
+        "Needs you: merge #12 or close?",
+        "Waits on you: merge #551, approve the release-gate check.",
+        "Decide: A or B",
+        "Decide whether to merge #12.",
+        "- Close #97?\n- Merge #101?",
+    ):
+        assert core.asks_for_decision(PAGE + beside), beside
 
 
 def test_a_borg_link_turn_judges_what_is_outside_the_fence(tmp_path):
     assert _turn(tmp_path, "/borg-link", PAGE + "Decide: A or B")["decision"] == "block"
     assert _turn(tmp_path, "/borg-link", PAGE + "Done. Decide whether to merge #12.")["decision"] == "block"
     assert _turn(tmp_path, "/borg-link", "```bash echo hi```\nWaits on you: pick A or B")["decision"] == "block"
-    assert _turn(tmp_path, "/borg-link", PAGE + BOARD_FINAL) is None
+    assert _turn(tmp_path, "/borg-link", PAGE + BOARD_FINAL)["decision"] == "block"
+    assert _turn(tmp_path, "/borg-link", PAGE + "Needs you: merge #12 or close?")["decision"] == "block"
+    assert _turn(tmp_path, "/borg-link", OWN_BLOCK) is None
 
 
 # Round 6 (PR 553): refinements that keep each pattern and stop it blocking a report.
@@ -571,7 +573,13 @@ def test_a_research_paragraph_under_open_questions_is_a_report():
 
 
 @pytest.mark.parametrize("ask", ["Merge PR 98?", "Merge PR #98?", "Merge pull 98?", "Merge issue 98?", "Merge o/r#98?"])
-def test_every_ref_form_names_the_same_ref(ask):
+def test_every_ref_form_in_an_ask_covers_the_same_ref(ask):
     assert core.uncovered("Needs Noah: #98 merge or close", ask) == []
-    assert core.uncovered("Needs Noah: PR 98 merge or close", "Merge #98?") == []
     assert core.uncovered("Needs Noah: #99 merge or close", ask) == ["#99"]
+
+
+@pytest.mark.parametrize("prose", ["pull 5 more rows", "PR 2 of 3", "retry the issue 3 times"])
+def test_a_number_in_prose_after_a_word_form_names_no_ref(prose):
+    ask = "Merge #101? It is the last open PR."
+    assert core.uncovered("Needs Noah: merge #101 or close it (" + prose + ")", ask) == []
+    assert core.uncovered("Needs Noah: merge #101 or close it. And " + prose + " (#101)", ask) == []

@@ -152,9 +152,14 @@ _passes() {
     _passes
 }
 
-@test "a /borg-link board paint that restates Waits on you passes" {
+@test "a /borg-link paint whose Waits on you block is inside the fence passes" {
     _fire "$FIX/good-borg-link-paint.jsonl"
     _passes
+}
+
+@test "a /borg-link paint that restates Waits on you below the fence is blocked" {
+    _fire "$FIX/bad-borg-link-waits-restated.jsonl"
+    _blocks
 }
 
 @test "a /borg-link turn whose final message has no painted page is blocked" {

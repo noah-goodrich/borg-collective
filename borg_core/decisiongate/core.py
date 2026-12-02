@@ -115,11 +115,10 @@ _RECAP_HEAD = re.compile(
     r"\b(?:you\s+(?:asked|raised|wondered)|your\s+questions?|asked\s+by\s+you|questions?\s+(?:from|by)\s+you)\b",
     re.IGNORECASE,
 )
-# One ref form: `#98`, `owner/repo#98`, a GitHub URL, `PR 98`, `PR #98`, `pull 98` and `issue 98` all name `#98`.
-_REF = re.compile(
-    r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)|\b(?:pr|pull(?:\s+request)?|issue)s?\s*#?(\d+)",
-    re.IGNORECASE,
-)
+# A message names a ref only as `#98`, `owner/repo#98` or a GitHub URL: "pull 5 more rows" and "retry the issue 3
+# times" are prose. The word forms (`PR 98`, `PR #98`, `pull 98`, `issue 98`) only widen what an ask's text covers.
+_REF = re.compile(r"#(\d+)|github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/(\d+)", re.IGNORECASE)
+_ASK_REF = re.compile(_REF.pattern + r"|\b(?:pr|pull(?:\s+request)?|issue)s?\s*#?(\d+)", re.IGNORECASE)
 # What follows the last `?` of a list item when the item is an answered question ("Does CI pass? Yes, all green."), so
 # the item reports and does not ask. "Recommended: yes" after the `?` is a request and stays one.
 _ANSWER = re.compile(
@@ -155,22 +154,13 @@ def _is_research(text: str) -> bool:
 
 
 def _prose_lines(text: str) -> list[str]:
-    return _split_prose(text)[0]
-
-
-def has_fence(text: str) -> bool:
-    """True when `text` holds a fenced code block (an opener on a line of its own, so not inline ```text```)."""
-    return _split_prose(text)[1]
-
-
-def _split_prose(text: str) -> tuple[list[str], bool]:
-    """The lines of `text` outside fenced code, indented code and block quotes, and whether it holds a fenced block.
+    """The lines of `text` outside fenced code, indented code and block quotes, so a painted page (one fenced block,
+    its own Waits on you block with it) is never judged and the prose around it is.
 
     An indented code block (CommonMark) starts after a blank line, or at the start of the text, with a line indented 4+
     columns, and runs while lines stay indented. It cannot interrupt a paragraph, and inside a list item the 4 columns
     count from the item's content, so a nested list item or a continuation paragraph is prose."""
     kept: list[str] = []
-    fenced = False
     opener = ""
     state = {"blank": True, "code": False, "column": 0}
     for line in text.splitlines():
@@ -182,7 +172,6 @@ def _split_prose(text: str) -> tuple[list[str], bool]:
                 state["blank"] = False
                 continue
             opener = run
-            fenced = True
             state["code"] = False
             continue
         if found:
@@ -195,7 +184,7 @@ def _split_prose(text: str) -> tuple[list[str], bool]:
             continue
         if not _QUOTE.match(line):
             kept.append(line)
-    return kept, fenced
+    return kept
 
 
 def _in_indented_code(state: dict[str, Any], line: str) -> bool:
@@ -296,7 +285,7 @@ def _block_after(lines: list[str], index: int) -> list[str]:
     return block
 
 
-def _request_text(lines: list[str], index: int, page: bool = False) -> str:
+def _request_text(lines: list[str], index: int) -> str:
     """The request a label at `lines[index]` makes (the label from its phrase on, and the block under a bare label), or
     '' when the line is no request.
 
@@ -307,8 +296,7 @@ def _request_text(lines: list[str], index: int, page: bool = False) -> str:
     over no block at all (`Your call.`) is a request. A label with inline content is a request when it is a decision
     label whose content is not closed ("Decide: shipped A last week." and "Open questions: all resolved." pass, "Your
     call: Shipped A, roll back or keep?" blocks), or, for a chore label, when that content carries a choice cue: a `?`,
-    an ` or `, or a decision verb. "Waits on you: rotate the demo token." is a chore, a one-line bullet never asked.
-    With `page` the chore labels are exempt: they are the painted board's own Waits on you block."""
+    an ` or `, or a decision verb. "Waits on you: rotate the demo token." is a chore, a one-line bullet never asked."""
     line = _plain(lines[index])
     found = _LABEL.match(line)
     head = line
@@ -318,8 +306,6 @@ def _request_text(lines: list[str], index: int, page: bool = False) -> str:
     if not found:
         return ""
     chore = bool(found["chore"])
-    if chore and page:
-        return ""
     after = found["after"] or ""
     if after and not after.strip(":.?-—– "):
         after = ""
@@ -385,14 +371,13 @@ def _question_items(lines: list[str]) -> list[str]:
     return items
 
 
-def decision_texts(text: str, page: bool = False) -> list[str]:
+def decision_texts(text: str) -> list[str]:
     """The decision requests in `text`, one string each: a label line (with the block under a bare label), a "decide
-    whether ..." sentence, and each item of a list of two or more questions. `page` exempts a painted board's own
-    Waits on you block."""
+    whether ..." sentence, and each item of a list of two or more questions."""
     lines = _prose_lines(text)
     texts: list[str] = []
     for index, line in enumerate(lines):
-        request = _request_text(lines, index, page)
+        request = _request_text(lines, index)
         if not request and not (_LABEL.match(_plain(line)) or _INLINE_LABEL.search(_plain(line))):
             sentence = _DECIDE_SENTENCE.search(_plain(line))
             request = sentence["ask"] if sentence else ""
@@ -404,10 +389,10 @@ def decision_texts(text: str, page: bool = False) -> list[str]:
     return texts + items if len(items) >= 2 else texts
 
 
-def asks_for_decision(text: str, page: bool = False) -> bool:
+def asks_for_decision(text: str) -> bool:
     """True when `text` holds a decision request addressed to the person (a label line, a "decide whether" sentence,
     or a question list)."""
-    return bool(decision_texts(text, page))
+    return bool(decision_texts(text))
 
 
 def ask_text(questions: list[Any]) -> str:
@@ -424,8 +409,8 @@ def ask_text(questions: list[Any]) -> str:
     return " ".join(part for part in parts if part)
 
 
-def _refs(text: str) -> set[str]:
-    return {"#" + (hash_n or url_n or word_n) for hash_n, url_n, word_n in _REF.findall(text)}
+def _refs(text: str, pattern: re.Pattern[str] = _REF) -> set[str]:
+    return {"#" + next(n for n in found if n) for found in pattern.findall(text)}
 
 
 def _stems(text: str) -> set[str]:
@@ -441,15 +426,15 @@ def _echoes_ask(text: str, asked: str) -> bool:
     return not words or bool(_POINTER.search(text)) or 2 * len(words & _stems(asked)) >= len(words)
 
 
-def uncovered(final: str, asked: str, page: bool = False) -> list[str]:
+def uncovered(final: str, asked: str) -> list[str]:
     """What the decision lines of `final` ask that `asked` (everything the turn's AskUserQuestion calls put, see
     `ask_text`) does not cover, sorted: each `#N` (whether written `#N`, `owner/repo#N` or by GitHub URL) a decision
     line names that no ask did, and each decision line that names no ref and says nothing the ask did not ("an unasked
     decision: ..."). Refs outside decision lines are a report ("Merged #10 earlier") and count for nothing. The hook and
     the eval grader both use this; `[]` means every decision was asked."""
-    asked_refs = _refs(asked)
+    asked_refs = _refs(asked, _ASK_REF)
     gaps: set[str] = set()
-    for text in decision_texts(final, page):
+    for text in decision_texts(final):
         refs = _refs(text)
         if refs:
             gaps |= refs - asked_refs

@@ -4,18 +4,17 @@ Reads the Stop payload on stdin, reads the turn out of the transcript, and print
 when the turn's final assistant message asks Noah to decide (`core.asks_for_decision`) and no AskUserQuestion call
 covered it. Otherwise it prints nothing.
 
-EXEMPT: on a /borg-link paint (the prompt `/borg-link`, or a borg-link Skill call) whose final message holds a fenced
-block, the painted page, the page's own Waits on you / Needs you block (a chore label): the fenced lines are never
-judged, and prose outside the fence is judged like any other, so a Decide label, a question list or a "decide whether"
-sentence beside the page still blocks. A borg-link call followed by a message with no fence is judged like any other
-(the Queen skeleton has no fence), and so is one whose only fence is inline text. A turn that called AskUserQuestion is
-exempt unless its final message still has a decision the asks did not cover. The Decisions rule is "ask every
-decision", so one ask does not excuse a plain-text list of the rest: the decision lines of the final message (labels,
-"decide whether" sentences, question lists; a ref in a report such as "Merged #10" does not count) are judged against
-everything the turn asked (question, header, option labels and descriptions; `core.uncovered`, the eval grader's own
-test): a ref no ask named, or a line with no ref that says nothing the ask did not, is unasked. An ask whose text cannot
-be read (Cortex records an empty input) exempts the turn. /borg-link-up exempts nothing, as a prompt or a Skill
-call: its checkpoint's open items are decisions, and Noah's rule is to ask every one through AskUserQuestion.
+EXEMPT: a fenced block is never judged (`core` blanks it), so a /borg-link paint's page, with its own Waits on you
+block, passes; prose outside the fence is judged like any other turn's, chore labels included, so a Needs you list, a
+Decide label, a question list or a "decide whether" sentence beside the page still blocks, and so does a paint with no
+fence (the Queen skeleton). A turn that called AskUserQuestion is exempt unless its final message still has a decision
+the asks did not cover. The Decisions rule is "ask every decision", so one ask does not excuse a plain-text
+list of the rest: the decision lines of the final message (labels, "decide whether" sentences, question lists; a ref
+in a report such as "Merged #10" does not count) are judged against everything the turn
+asked (question, header, option labels and descriptions; `core.uncovered`, the eval grader's own test): a ref no ask
+named, or a line with no ref that says nothing the ask did not, is unasked. An ask whose text cannot be read (Cortex
+records an empty input) exempts the turn. /borg-link-up exempts nothing, as a prompt or a Skill call:
+its checkpoint's open items are decisions, and Noah's rule is to ask every one through AskUserQuestion.
 
 THE TURN is everything after the last prompt: a real user prompt (not a harness-injected entry, not our own block fed
 back; an image-only prompt counts), or an injected entry (`origin.kind` other than `human`, a `<task-notification>`, a
@@ -56,18 +55,11 @@ TAIL_BYTES = 2 * 1024 * 1024
 # A turn's opening prompt can be far back on a long autonomous turn: the backward read grows 4x per chunk to this bound.
 MAX_BYTES = 64 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
-# The command is the prompt's opening: `/borg-link ...`, or the harness tags with `<command-name>` on the second line.
-# `/borg-link-up` is not a board paint: its open items must be asked.
-_BOARD_PAINT = re.compile(
-    r"\A\s*(?:<command-message>[^<\n]*</command-message>\s*)?(?:<command-name>)?\s*/(?:borg-collective:)?borg-link"
-    r"(?![-\w])"
-)
-_BOARD_SKILL = re.compile(r"^(?:borg-collective:)?borg-link(?:\s|$)")
 
 
 class _Event(NamedTuple):
     """One transcript entry. `kind` is `prompt` | `result` | `injected` | `feedback` | `assistant`; `names` are the tool
-    names it calls (`skill:<name>` for a skill call); `asked` is the text of the questions its AskUserQuestion calls
+    names it calls; `asked` is the text of the questions its AskUserQuestion calls
     put."""
 
     kind: str
@@ -83,7 +75,6 @@ class _Turn(NamedTuple):
     message: str
     asked: bool
     ask_text: str
-    board: bool
     key: str
     lost: bool = False
 
@@ -113,16 +104,6 @@ def _tool_input(block: dict[str, Any]) -> dict[str, Any]:
     return args if isinstance(args, dict) else {}
 
 
-def _skill_name(block: dict[str, Any]) -> str:
-    """The skill a skill tool call invokes, else ''. Claude Code sends `Skill` with `input.skill`; Cortex sends `skill`
-    with `input.command`."""
-    if _tool_name(block) not in ("Skill", "skill"):
-        return ""
-    args = _tool_input(block)
-    skill = args.get("skill") or args.get("command")
-    return skill.strip() if isinstance(skill, str) else ""
-
-
 def _ask_text(block: dict[str, Any]) -> str:
     """Everything an AskUserQuestion call put (`core.ask_text`); '' for any other block or an input that is not
     readable (Cortex records an empty one)."""
@@ -132,28 +113,13 @@ def _ask_text(block: dict[str, Any]) -> str:
     return core.ask_text(questions) if isinstance(questions, list) else ""
 
 
-def _is_board_paint(prompt: str, skills: set[str]) -> bool:
-    """True when the turn is a /borg-link paint: the prompt is the command or the turn invoked the skill. The page's
-    plain Waits on you line restates a list the skill asks, so that block is no request. It is exempt only beside a
-    fenced page (`_page`). /borg-link-up exempts nothing: a checkpoint's open items are decisions only Noah can make,
-    and they must be asked."""
-    return bool(_BOARD_PAINT.search(prompt)) or any(_BOARD_SKILL.search(name) for name in skills)
-
-
-def _page(turn: _Turn, message: str) -> bool:
-    """True when the final message holds a painted board: a borg-link turn with a fenced block in it. Only then are the
-    page's own chore labels (Waits on you, Needs you) exempt; everything else in the message is judged."""
-    return turn.board and core.has_fence(message)
-
-
 def _exempt(turn: _Turn, message: str) -> bool:
-    """True when the turn needs no gate: the final message holds no decision (a painted page's own Waits on you block is
+    """True when the turn needs no gate: the final message holds no decision (a fenced page's own Waits on you block is
     none), or the turn called AskUserQuestion and every decision line of the message was covered by the asks (an ask
     whose text is unreadable covers the message: fail open)."""
-    page = _page(turn, message)
-    if not message or not core.asks_for_decision(message, page):
+    if not message or not core.asks_for_decision(message):
         return True
-    return turn.asked and (not turn.ask_text.strip() or not core.uncovered(message, turn.ask_text, page))
+    return turn.asked and (not turn.ask_text.strip() or not core.uncovered(message, turn.ask_text))
 
 
 def _event(entry: dict[str, Any]) -> _Event | None:
@@ -165,7 +131,6 @@ def _event(entry: dict[str, Any]) -> _Event | None:
     if role == "assistant":
         text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str))
         names = {n for n in map(_tool_name, blocks) if n}
-        names |= {f"skill:{n}" for n in map(_skill_name, blocks) if n}
         return _Event("assistant", text, frozenset(names), " ".join(filter(None, map(_ask_text, blocks))))
     if role != "user" or (entry.get("isMeta") and not _is_peer(entry)):
         return None
@@ -258,19 +223,17 @@ def _scan(lines: list[str], truncated: bool = False) -> _Turn:
 
 def _turn_of(events: list[_Event], truncated: bool = False) -> _Turn:
     """The current `_Turn` of `events`: the final assistant message, whether the turn asked, the text of its questions,
-    whether it is a /borg-link paint, and the key of the entry that opened it.
+    and the key of the entry that opened it.
 
-    `truncated` says `events` is only the tail of the transcript. With no turn start in it the turn's start and the
-    borg-link prompt are out of the window: the turn comes back `lost` for the caller to judge as it is. The asks and
-    borg-link Skill calls inside the window still count, as the turn's own."""
+    `truncated` says `events` is only the tail of the transcript. With no turn start in it the turn's start is out of
+    the window: the turn comes back `lost` for the caller to judge as it is. The asks inside the window still count, as
+    the turn's own; an ask before it does not."""
     start = max((i for i in range(len(events)) if _opens(events, i)), default=-1)
     turn = events[start + 1 :]
-    prompt = events[start].text if start >= 0 and events[start].kind == "prompt" else ""
-    skills = {name[len("skill:") :] for event in turn for name in event.names if name.startswith("skill:")}
     asked = any(event.names & core.ASK_TOOL_NAMES for event in turn)
     ask_text = " ".join(event.asked for event in turn if event.asked)
     key = events[start].key if start >= 0 else ""
-    return _Turn(_final_text(turn), asked, ask_text, _is_board_paint(prompt, skills), key, truncated and start < 0)
+    return _Turn(_final_text(turn), asked, ask_text, key, truncated and start < 0)
 
 
 def _final_text(turn: list[_Event]) -> str:
