@@ -269,6 +269,30 @@ _triggers_worker_env() {
     done
 }
 
+@test "borg_claude_version: a set -euo pipefail caller gets the version fast, the watchdog's kills do not abort it" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 1.2.3
+    local start=$SECONDS
+    run env BORG_CLAUDE_VERSION_TIMEOUT=3 /bin/bash -c '
+        set -euo pipefail
+        . "$1/lib/borg/claude-bin.sh"
+        _borg_claude_version_run "$2/fast/claude"
+        echo "version=[$_BORG_CLAUDE_VERSION]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
+    [ "$output" = "version=[1.2.3]" ]
+    [ $((SECONDS - start)) -lt 2 ]
+}
+
+@test "borg_claude_version: a set -E caller's ERR trap is not inherited by the watchdog, which logs to a file" {
+    _stub_claude_bin "$BATS_TEST_TMPDIR/fast" 1.2.3
+    run env BORG_CLAUDE_VERSION_TIMEOUT=3 /bin/bash -c '
+        set -E
+        trap "echo ERRTRAP >> \"$3\"" ERR
+        . "$1/lib/borg/claude-bin.sh"
+        _borg_claude_version_run "$2/fast/claude"
+        echo "version=[$_BORG_CLAUDE_VERSION]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR/err.log"
+    [ "$output" = "version=[1.2.3]" ]
+    [ ! -s "$BATS_TEST_TMPDIR/err.log" ]
+}
+
 @test "borg_claude_version: a descendant that holds the output open is bounded, killed, and no timer is left" {
     mkdir -p "$BATS_TEST_TMPDIR/holder"
     printf '#!/bin/sh\n/bin/sleep 30 &\necho $! > "%s/holder.pid"\nexit 0\n' "$BATS_TEST_TMPDIR" \

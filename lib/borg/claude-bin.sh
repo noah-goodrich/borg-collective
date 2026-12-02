@@ -93,6 +93,7 @@ _borg_cv_tick() {
 # `sleep` (SIGTTOU, with a terminal) and never answer.
 _borg_cv_watch() {
     local _d="$1" _pid="" _end _v="" _timedout=0
+    set +eE; trap - ERR
     trap '[ -z "$_pid" ] || kill -9 -- "-$_pid" 2>/dev/null; PATH="$_BORG_SYS_PATH" rm -rf "$_d"; exit 1' TERM
     set -m
     "$3" --version >"$_d/o" 2>/dev/null </dev/null &
@@ -102,17 +103,17 @@ _borg_cv_watch() {
     while kill -0 "$_pid" 2>/dev/null; do
         if [ "$SECONDS" -ge "$_end" ]; then
             _timedout=1
-            kill -9 "$_pid" 2>/dev/null
+            kill -9 "$_pid" 2>/dev/null || true
             break
         fi
         if ! kill -0 "$$" 2>/dev/null; then
-            kill -9 -- "-$_pid" "$_pid" 2>/dev/null
+            kill -9 -- "-$_pid" "$_pid" 2>/dev/null || true
             PATH="$_BORG_SYS_PATH" rm -rf "$_d"
             exit 1
         fi
         _borg_cv_tick
     done
-    kill -9 -- "-$_pid" 2>/dev/null
+    kill -9 -- "-$_pid" 2>/dev/null || true
     if [ "$_timedout" = 0 ]; then
         IFS= read -r _v < "$_d/o" || true
         _v="${_v%% *}"
@@ -162,8 +163,9 @@ _borg_claude_version_run() {
 # group (a descendant that holds nothing open is not left behind), and at the deadline the probe's pid too. Only a
 # probe that did not finish in time reads as no version: a probe that printed a version and then died of a signal still
 # has it. The watchdog also watches the caller: once the caller is gone (an INT or TERM that ended it, even SIGKILL) it
-# kills the probe and removes the temp directory within one tick, so nothing is left running. The watchdog holds no
-# stdout of the caller, so a `$( )` caller does not wait for it.
+# kills the probe and removes the temp directory within one tick, so nothing is left running.
+# If the caller is SIGKILLed in the one tick after the probe exits, the temp directory can remain (no process does).
+# The watchdog holds no stdout of the caller, so a `$( )` caller does not wait for it.
 borg_claude_version() {
     _borg_claude_version_run "$@"
     [ -z "$_BORG_CLAUDE_VERSION" ] || printf '%s\n' "$_BORG_CLAUDE_VERSION"
