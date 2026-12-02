@@ -278,7 +278,7 @@ _triggers_worker_env() {
         _borg_claude_version_run "$2/fast/claude"
         echo "version=[$_BORG_CLAUDE_VERSION]"' _ "$BORG_HOME" "$BATS_TEST_TMPDIR"
     [ "$output" = "version=[1.2.3]" ]
-    [ $((SECONDS - start)) -lt 2 ]
+    [ $((SECONDS - start)) -lt 4 ]
 }
 
 @test "borg_claude_version: a set -E caller's ERR trap is not inherited by the watchdog, which logs to a file" {

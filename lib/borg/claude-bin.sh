@@ -163,8 +163,10 @@ _borg_claude_version_run() {
 # group (a descendant that holds nothing open is not left behind), and at the deadline the probe's pid too. Only a
 # probe that did not finish in time reads as no version: a probe that printed a version and then died of a signal still
 # has it. The watchdog also watches the caller: once the caller is gone (an INT or TERM that ended it, even SIGKILL) it
-# kills the probe and removes the temp directory within one tick, so nothing is left running.
-# If the caller is SIGKILLed in the one tick after the probe exits, the temp directory can remain (no process does).
+# kills the probe and removes the temp directory within one tick, so nothing is left running. Once the probe has
+# exited the watchdog stops watching the caller, so a caller SIGKILLed before its own `rm -rf` (up to one caller tick,
+# a second with the sleep fallback) leaves the temp directory behind; no process is left. The watchdog clears the
+# caller's `set -e`, `set -E` and ERR trap on entry; it still inherits the caller's other shell options and traps.
 # The watchdog holds no stdout of the caller, so a `$( )` caller does not wait for it.
 borg_claude_version() {
     _borg_claude_version_run "$@"
