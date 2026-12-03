@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
@@ -219,6 +219,11 @@ def _prs(reqs: list[Request]) -> list[str]:
     return list(dict.fromkeys(url for req in sorted(reqs, key=lambda r: r.start) for url in req.prs))
 
 
+def active_hours(reqs: list[Request]) -> int:
+    """The distinct clock hours (UTC, truncated to the hour) holding at least one main-transcript request."""
+    return len({r.start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) for r in reqs if not r.agent})
+
+
 def _per(total: float, count: int) -> float | None:
     return total / count if count else None
 
@@ -252,6 +257,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
             "by_type": _agent_types(agents),
         },
         "parts": parts,
+        "active_hours": active_hours(main),
         "requests": {"main": len(main), "agents": len(agents), "total": len(reqs)},
         "prs": prs,
         "per_pr": {
