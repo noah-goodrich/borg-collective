@@ -182,12 +182,6 @@ def test_claude_latest_session_id_picks_newest_by_mtime(monkeypatch, tmp_path):
     assert shell.claude_latest_session_id("/a/b") == "newer-session"
 
 
-def test_claude_session_jsonl_builds_expected_path(monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    result = shell.claude_session_jsonl("/a/b", "sess-1")
-    assert result == tmp_path / ".claude" / "projects" / "-a-b" / "sess-1.jsonl"
-
-
 def test_mtime_or_epoch_returns_zero_for_a_file_that_no_longer_exists(tmp_path):
     # Guards the TOCTOU window in claude_latest_session_id's max(): a candidate that vanishes
     # between the glob and the stat (e.g. a concurrent transcript rotation) must not crash the
@@ -200,45 +194,6 @@ def test_mtime_or_epoch_returns_real_mtime_for_existing_file(tmp_path):
     f = tmp_path / "f"
     f.write_text("x")
     assert shell._mtime_or_epoch(f) == f.stat().st_mtime
-
-
-# ── file_mtime_iso ───────────────────────────────────────────────────────────
-
-
-def test_file_mtime_iso_missing_file_returns_none(tmp_path):
-    assert shell.file_mtime_iso(tmp_path / "nope") is None
-
-
-def test_file_mtime_iso_existing_file_returns_iso_shaped_string(tmp_path):
-    f = tmp_path / "f"
-    f.write_text("x")
-    result = shell.file_mtime_iso(f)
-    assert result is not None
-    assert result.endswith("Z")
-    assert "T" in result
-
-
-def test_file_mtime_iso_uses_local_time_not_utc(tmp_path, monkeypatch):
-    # KNOWN BUG, preserved for parity (see the module docstring): BSD `stat -f %Sm -t
-    # "...Z"` formats in local time and appends a literal 'Z' -- it never actually converts to
-    # UTC. Pin a non-UTC zone so this test fails if a future change "fixes" this into genuine UTC,
-    # which would silently break the reaper's matching mis-parse (see shell.py's docstring).
-    monkeypatch.setenv("TZ", "America/Denver")
-    time.tzset()
-    try:
-        f = tmp_path / "f"
-        f.write_text("x")
-        mtime = f.stat().st_mtime
-        expected = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.localtime(mtime))
-        result = shell.file_mtime_iso(f)
-        assert result == expected
-        # Sanity: prove this ISN'T UTC by comparing against a genuine UTC conversion, which must
-        # differ (Denver is never UTC+0).
-        utc_equivalent = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime))
-        assert result != utc_equivalent
-    finally:
-        monkeypatch.delenv("TZ", raising=False)
-        time.tzset()
 
 
 # ── tmux_window_exists ────────────────────────────────────────────────────────

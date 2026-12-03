@@ -109,13 +109,12 @@ borg_registry_remove() {
     borg_registry_read | jq --arg p "$repository" 'del(.repositories[$p])' | _borg_registry_write
 }
 
-# Update status + last_activity timestamp in the repository's state.json.
+# Update status in the repository's state.json. No timestamp: last touched is derived from git and checkpoints.
 # Deprecated: prefer writing to state.json directly from hooks. Kept for
 # backward-compat callers (e.g. tests).
 borg_registry_set_status() {
     local repository="$1" proj_status="$2"
-    local now ppath cur new
-    now=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    local ppath cur new
     local prepo
     IFS=$'\t' read -r ppath prepo < <(borg_registry_read | jq -r --arg p "$repository" \
         '.repositories[$p] | [(.path // ""), (.repo // "" | if type == "string" then . else "" end)] | @tsv')
@@ -123,8 +122,7 @@ borg_registry_set_status() {
         return 0
     fi
     cur=$(borg_state_read "$ppath" "$prepo")
-    new=$(printf '%s' "$cur" | jq --arg s "$proj_status" --arg t "$now" \
-        '.status = $s | .last_activity = $t')
+    new=$(printf '%s' "$cur" | jq --arg s "$proj_status" '.status = $s')
     borg_state_write "$ppath" "$new" "$prepo"
 }
 
@@ -290,36 +288,6 @@ borg_reap_overlay() {
            (if (.value.last_activity // "") == "" then "-" else .value.last_activity end)]
         | @tsv' 2>/dev/null)
     printf '%s' "$json"
-}
-
-# Persist reaping to disk: for every repository the reaper would downgrade, write
-# status=idle into its state.json (atomic tmp+mv via borg_state_write). Emits one
-# line per reaped repository: "<name>\t<old-status>". Idempotent — a no-op on a
-# repository with no live window but already idle, and on live/recent sessions.
-borg_reap_persist() {
-    local overlaid name ppath prepo from cur new count=0 sf
-    # Build the overlay against the *un-reaped* view so _reaped_from is populated.
-    overlaid=$(BORG_NO_REAP=1 borg_registry_with_state | borg_reap_overlay)
-    # tab-safe: name is field 1 of 2 (never empty — selected via ._reaped_from != null);
-    # from (field 2, last, always the prior status string) cannot shift anything after it.
-    while IFS=$'\t' read -r name from; do
-        [[ -z "$name" ]] && continue
-        ppath=$(printf '%s' "$overlaid" | jq -r --arg p "$name" '.repositories[$p].path // ""')
-        [[ -z "$ppath" || "$ppath" == "null" ]] && continue
-        prepo=$(printf '%s' "$overlaid" | jq -r --arg p "$name" \
-            '.repositories[$p].repo // "" | if type == "string" then . else "" end')
-        sf=$(borg_state_read_path "$ppath" "$prepo")
-        [[ -f "$sf" ]] || continue
-        cur=$(borg_state_read "$ppath" "$prepo")
-        new=$(printf '%s' "$cur" | jq '.status = "idle"')
-        borg_state_write "$ppath" "$new" "$prepo" || continue
-        printf '%s\t%s\n' "$name" "$from"
-        count=$((count + 1))
-    done < <(printf '%s' "$overlaid" | jq -r '
-        .repositories | to_entries[]
-        | select(.value._reaped_from != null)
-        | [.key, .value._reaped_from] | @tsv' 2>/dev/null)
-    return 0
 }
 
 # Temp roots a scan never registers a repository under, one per line: /tmp, /private/tmp, /var/folders,

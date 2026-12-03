@@ -254,14 +254,26 @@ EOF
     [[ "$ctx" == *"DIRECTIVE_SENTINEL do the repository thing"* ]] || false
 }
 
-@test "start hook includes uncommitted-changes reminder when flag set" {
-    # Set the flag in state.json
-    mkdir -p "${TEST_CWD}/.borg"
-    echo '{"has_uncommitted_changes":true}' > "${TEST_CWD}/.borg/state.json"
+@test "start hook includes uncommitted-changes reminder when the tree is dirty" {
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
+    echo "new" > "$TEST_CWD/untracked.txt"
 
     run bash "$BORG_START" <<< "$(_start_input)"
     [ "$status" -eq 0 ]
     echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
+}
+
+@test "start hook asks git, not a stored flag: a stale true over a clean tree gives no reminder (S2)" {
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
+    sf=$(state_path_of "$TEST_CWD" "")
+    mkdir -p "${sf%/*}"
+    echo '{"has_uncommitted_changes":true}' > "$sf"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    [ "$status" -eq 0 ]
+    ! echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
 }
 
 # ─── stop hook registry update ────────────────────────────────────────────────
@@ -296,15 +308,16 @@ EOF
 }
 
 # ─── stop hook uncommitted changes detection ──────────────────────────────────
+# Since derive-dont-store S2 the Stop hook stores neither field: readers ask git and the checkpoints.
 
-@test "stop hook sets has_uncommitted_changes false for non-git directory" {
+@test "stop hook stores no has_uncommitted_changes or last_activity for a non-git directory" {
     bash "$BORG_STOP" <<< "$(_stop_input)" 2>/dev/null
 
-    flag=$(jq -r '.has_uncommitted_changes' "$(state_path_of "$TEST_CWD" "")")
-    [ "$flag" = "false" ]
+    run jq -c '[has("has_uncommitted_changes"), has("last_activity")]' "$(state_path_of "$TEST_CWD" "")"
+    [ "$output" = "[false,false]" ]
 }
 
-@test "stop hook sets has_uncommitted_changes true for git repo with dirty state" {
+@test "stop hook warns about a dirty git repo and stores neither field" {
     git -C "$TEST_CWD" init -q
     git -C "$TEST_CWD" config user.email "test@test.com"
     git -C "$TEST_CWD" config user.name "Test"
@@ -314,10 +327,12 @@ EOF
     git -C "$TEST_CWD" commit -q -m "initial"
     echo "modified" > "$TEST_CWD/tracked.txt"
 
-    bash "$BORG_STOP" <<< "$(_stop_input "$TEST_CWD")" 2>/dev/null
+    run bash "$BORG_STOP" <<< "$(_stop_input "$TEST_CWD")"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"myrepo has uncommitted changes"* ]] || false
 
-    flag=$(jq -r '.has_uncommitted_changes' "$(state_path_of "$TEST_CWD" "")")
-    [ "$flag" = "true" ]
+    run jq -c '[has("has_uncommitted_changes"), has("last_activity")]' "$(state_path_of "$TEST_CWD" "")"
+    [ "$output" = "[false,false]" ]
 }
 
 # ─── .borg-project marker resolution ─────────────────────────────────────────
@@ -394,8 +409,10 @@ EOF
 
 @test "orchestrator overview directive fallback skips the in-flight directive (#538)" {
     local orch_cwd="$HOME/dev"
-    mkdir -p "$orch_cwd" "$TEST_CWD/docs/plans/directives" "$TEST_CWD/.borg"
-    echo '{"status":"active"}' > "$TEST_CWD/.borg/state.json"
+    mkdir -p "$orch_cwd" "$TEST_CWD/docs/plans/directives"
+    # A commit dates the row (last touched is derived), so the roster lists it instead of counting it as never active.
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
     : > "$TEST_CWD/docs/plans/directives/zzz-flying.md"
     : > "$TEST_CWD/docs/plans/directives/aaa-waiting.md"
     ln -s docs/plans/directives/zzz-flying.md "$TEST_CWD/PROJECT_PLAN.md"

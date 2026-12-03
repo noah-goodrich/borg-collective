@@ -12,7 +12,8 @@ borg_desktop_init() {
 }
 
 # Read all Desktop session reports and merge into registry
-# Desktop entries get source=desktop, tmux fields=null
+# Desktop entries get source=desktop, tmux fields=null. No status or last_activity: every reader derives both
+# (borg_core/link/facts.py), and a row with no path or pane reads idle and never, so a copy would be dead.
 borg_desktop_scan() {
     borg_desktop_init
     local f name data
@@ -21,12 +22,10 @@ borg_desktop_scan() {
         name=$(basename "$f" .json)
         data=$(cat "$f" 2>/dev/null) || continue
 
-        local topic proj_status summary next_steps last_activity
+        local topic summary next_steps
         topic=$(printf '%s' "$data" | jq -r '.topic // ""')
-        proj_status=$(printf '%s' "$data" | jq -r '.status // "idle"')
         summary=$(printf '%s' "$data" | jq -r '.summary // ""')
         next_steps=$(printf '%s' "$data" | jq -r '.next_steps // ""')
-        last_activity=$(printf '%s' "$data" | jq -r '.last_activity // ""')
 
         # Use topic as the display name if available, else filename
         local display_name="${topic:-$name}"
@@ -37,9 +36,7 @@ borg_desktop_scan() {
         json=$(jq -n \
             --arg path "null" \
             --arg source "desktop" \
-            --arg status "$proj_status" \
             --arg summary "$([ -n "$next_steps" ] && echo "$summary Next: $next_steps" || echo "$summary")" \
-            --arg last_activity "$last_activity" \
             --arg display_name "$display_name" \
             '{
                 path: null,
@@ -47,8 +44,6 @@ borg_desktop_scan() {
                 tmux_session: null,
                 tmux_window: null,
                 claude_session_id: null,
-                last_activity: (if $last_activity != "" then $last_activity else null end),
-                status: $status,
                 summary: (if $summary != "" then $summary else null end),
                 display_name: $display_name
             }')

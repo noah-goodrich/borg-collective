@@ -3,8 +3,8 @@
 # "Link up" to the collective: flush state from the session when it ends.
 #
 # Repository sessions:
-# - State update (state.json): status=idle, claude_session_id, last_activity
-# - Tracks has_uncommitted_changes for next session's reminder
+# - State update (state.json): status=idle, claude_session_id
+# - Warns about uncommitted changes (nothing stored: the next session asks git)
 # - Cleans up per-repository skill overlays symlinked during link-down
 # - Nudges on exit if no checkpoint was recorded this session ("run /borg-link-up next time")
 #
@@ -93,11 +93,10 @@ _warn() {
 }
 
 REPOSITORY=$(_borg_find_repository "$CWD")
-NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 PROJ_DIR=$(_borg_resolve_proj_dir "$REPOSITORY" "$CWD")
 
-# Check for uncommitted changes (warn via systemMessage; store flag in state.json)
+# Check for uncommitted changes (warn via systemMessage; nothing is stored: readers ask git)
 UNCOMMITTED=""
 if command -v git >/dev/null 2>&1; then
     if git -C "$CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -108,9 +107,6 @@ fi
 if [[ -n "$UNCOMMITTED" ]]; then
     _warn "▸ WARNING: ${REPOSITORY} has uncommitted changes
   Run /simplify then commit before your next session." "$UNCOMMITTED"
-    DIRTY_FLAG=true
-else
-    DIRTY_FLAG=false
 fi
 
 # Clock divergence check: compare the newest checkpoint filename's encoded timestamp
@@ -143,18 +139,16 @@ if [[ -d "$_cdiv_dir" ]]; then
     fi
 fi
 
-# Write status=idle + session fields + has_uncommitted_changes + clock_divergence to
-# state.json (same atomic tmp+mv write this hook already uses for every other field).
+# Write status=idle + session fields + clock_divergence to state.json (same atomic tmp+mv write this hook already
+# uses for every other field). No last_activity or has_uncommitted_changes: both are derived at read time, and a
+# turn end (the usage-watch sweep's included) is not activity.
 _borg_proj_repo "$REPOSITORY" "$PROJ_DIR"
 _cur_state=$(_borg_state_read "$PROJ_DIR" ${_REPO+"$_REPO"})
 _new_state=$(printf '%s' "$_cur_state" | jq \
     --arg sid "$SESSION_ID" \
-    --arg now "$NOW" \
-    --argjson dirty "$DIRTY_FLAG" \
     --argjson diverged "$CLOCK_DIVERGED" \
     --argjson delta "$CLOCK_DELTA" \
-    '.status = "idle" | .last_activity = $now | del(.waiting_reason) |
-     .has_uncommitted_changes = $dirty |
+    '.status = "idle" | del(.waiting_reason) |
      .clock_divergence = {detected: $diverged, delta_seconds: $delta} |
      (if $sid != "" then .claude_session_id = $sid else . end)')
 _borg_state_write "$PROJ_DIR" "$_new_state" ${_REPO+"$_REPO"} || true

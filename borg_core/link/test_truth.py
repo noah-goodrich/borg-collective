@@ -394,7 +394,7 @@ def test_the_queen_board_carries_no_dirty_count(board_world):
 
 
 def test_a_marked_checkpoint_and_the_stop_hook_leave_last_touched_unchanged(world):
-    """The usage-watch sweep sends /borg-link-up to every pane: it writes a marked checkpoint, then the turn ends."""
+    """The usage-watch sweep sends /borg-link-up auto to each pane; it writes a marked checkpoint and the turn ends."""
     path = world.repository("swept", commit="2026-11-05T12:00:00Z")
     checkpoint(path, "2026-11-15-090000")
     world.save()
