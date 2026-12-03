@@ -401,6 +401,9 @@ EOF
     # delegate to lib/promote-next.sh so a skill calls the plan helpers by name instead of sourcing a
     # repository-relative lib/ that only borg-collective has (#551). The floor reading still holds.
     #
+    # 33 SINCE 2026-12-03: `canary` is a deliberate addition, a thin delegate to bin/borg-canary (research #586).
+    # The floor reading still holds.
+    #
     # THE CRITERION IS STILL MET, and that is why the constant moves rather than the assertion.
     # AC1 asked for "net one command shorter than at plan start" — 27 at plan start, so anything
     # at or below 26 satisfies it, and the comment above already records that this is a FLOOR on
@@ -410,7 +413,7 @@ EOF
     # answer is on the line above. Keep it exact.
     run bash -c "zsh '$BORG' help | awk '/^  COMMANDS\$/{f=1;next} f && /^  [A-Z]/{f=0} f && /^    [a-z]/{n++} END{print n+0}'"
     [ "$status" -eq 0 ]
-    [ "$output" = "32" ]
+    [ "$output" = "33" ]
 }
 
 # The count alone reaches 26 if someone deletes `doctor` instead of `recon` — and four dispatch
