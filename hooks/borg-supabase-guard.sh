@@ -48,10 +48,10 @@ command -v jq >/dev/null 2>&1 || exit 0
 INPUT=$(cat /dev/stdin 2>/dev/null)
 [[ -z "$INPUT" ]] && exit 0
 
-COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // ""' 2>/dev/null)
+COMMAND=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // ""' 2>/dev/null) || exit 0
 [[ -z "$COMMAND" || "$COMMAND" == "null" ]] && exit 0
 
-CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // ""' 2>/dev/null)
+CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // ""' 2>/dev/null) || CWD=""
 
 STILLPOINT_DIR="${BORG_STILLPOINT_SUPABASE_DIR:-$HOME/dev/stillpoint}"
 # Normalize: strip a single trailing slash so comparisons are exact-path, not prefix.
