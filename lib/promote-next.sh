@@ -5,21 +5,49 @@
 #
 # Reuses Step 0.75's own scan idiom (grep directives/*.md for a `*Parent plan:*` line) run
 # after archival instead of before it. Provides:
-#   _borg_promote_next_candidates <directives_dir>
+#   _borg_promote_next_candidates <directives_dir> [root]
 #   _borg_promote_next_pointer <shipped_plan_file>
-#   _borg_promote_next_decide <directives_dir> [shipped_plan_file]
+#   _borg_plan_unlink_shipped <root> <slug>                -- the final Step 4b removal, main checkout included
+#   _borg_promote_next_decide <directives_dir> [shipped_plan_file] [root]
 #   _borg_plan_declared_slug <plan_file>                   -- Step 0.75
 #   _borg_child_directives <directives_dir> <slug>         -- Step 0.75
 
+# The physical path of the in-flight directive for the repository root that owns <dir>, or nothing. The ONE
+# resolver is lib/plan-resolve.sh (_borg_plan_inflight); this only finds it. The hook inlines plan-resolve.sh
+# (build-plugin.sh inlines it); `borg plan next` (borg.zsh) sources both libs, so a skill never does. Not loaded means
+# nothing to exclude, which is the pre-#551 behaviour. No installed-copy
+# fallback here: this file is inlined into hooks, and a built hook must carry no lib-resolution lines.
+# Args: <directives_dir> [root]. The root defaults to the repository root when <dir> ends in docs/plans/directives.
+_borg_promote_inflight() {
+    local dir="${1%/}" root="${2:-}"
+    if [ -z "$root" ]; then
+        case "$dir" in
+            docs/plans/directives) root="." ;;
+            */docs/plans/directives) root="${dir%/docs/plans/directives}" ;;
+            *) return 0 ;;
+        esac
+    fi
+    type _borg_plan_inflight >/dev/null 2>&1 || return 0
+    _borg_plan_inflight "$root"
+}
+
 # List top-level directive candidate slugs in a directory: every `<dir>/*.md` file with no
-# line matching `^\*Parent plan:`. Prints one slug (basename, no `.md`) per line. Silent
+# line matching `^\*Parent plan:`, except the in-flight directive PROJECT_PLAN.md links to. After archival nothing from
+# the shipped plan is left in directives/, so the exclusion only matters when this runs with the link still in flight
+# (the directive would be promoted onto itself). Prints one slug (basename, no `.md`) per line. Silent
 # no-op (prints nothing) when the directory doesn't exist or has no candidates.
+# Args: <directives_dir> [root]
 _borg_promote_next_candidates() {
-    local dir="$1" f slug
+    local dir="$1" f slug inflight
     [ -d "$dir" ] || return 0
-    for f in "$dir"/*.md; do
+    inflight=$(_borg_promote_inflight "$dir" "${2:-}")
+    # `find`, not a bare `"$dir"/*.md` glob: under zsh NOMATCH a directory with no .md file is a fatal "no matches
+    # found". -H descends when the directory itself is a symlink; hidden files (.x.md, macOS ._x.md) and README.md are
+    # not directives.
+    find -H "$dir" -maxdepth 1 -name '[!.]*.md' ! -name README.md | LC_ALL=C sort | while IFS= read -r f; do
         [ -f "$f" ] || continue
         grep -q '^\*Parent plan:' "$f" && continue
+        [ -n "$inflight" ] && [ "$(_borg_phys_path "$f")" = "$inflight" ] && continue
         slug="${f##*/}"
         slug="${slug%.md}"
         printf '%s\n' "$slug"
@@ -35,8 +63,39 @@ _borg_promote_next_pointer() {
     grep -m1 '^\*Next: ' "$file" | sed -E 's/^\*Next: ([A-Za-z0-9._-]+)\*.*/\1/'
 }
 
+# Remove the PROJECT_PLAN.md link of a shipped plan: the one in <root>, and the one in the MAIN checkout when <root> is
+# a linked worktree (found through the git common dir). Assimilate runs in whichever checkout the PR branch is in, and a
+# drone worktree's link and the main checkout's link are separate files, so removing only the local one leaves the main
+# checkout's link dangling once it pulls the merge. A link is removed ONLY when it names the shipped slug under
+# docs/plans/directives/ or docs/plans/assimilated/, so the next plan's link (Step 4c's `borg start`) is never touched.
+# Args: <root> <slug>   Prints one `removed <link>` line per link removed. Returns 2 on a missing argument.
+_borg_plan_unlink_shipped() {
+    local root="${1%/}" slug="${2:-}" common main="" root_phys d link target
+    [ -n "$root" ] && [ -n "$slug" ] || return 2
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || common=""
+    if [ -n "$common" ]; then
+        case "$common" in /*) ;; *) common="$root/$common" ;; esac
+        main=$(cd -P "$common/.." 2>/dev/null && pwd -P) || main=""
+    fi
+    root_phys=$(cd -P "$root" 2>/dev/null && pwd -P) || root_phys="$root"
+    [ "$main" = "$root_phys" ] && main=""
+    for d in "$root" "$main"; do
+        [ -n "$d" ] || continue
+        link="$d/PROJECT_PLAN.md"
+        [ -L "$link" ] || continue
+        target=$(readlink "$link" 2>/dev/null || true)
+        case "$target" in
+            docs/plans/directives/"$slug".md | */docs/plans/directives/"$slug".md | \
+                docs/plans/assimilated/"$slug".md | */docs/plans/assimilated/"$slug".md)
+                rm -f "$link" && printf 'removed %s\n' "$link"
+                ;;
+        esac
+    done
+    return 0
+}
+
 # Decide the Step 4c outcome.
-# Args: <directives_dir> [shipped_plan_file]
+# Args: <directives_dir> [shipped_plan_file] [root]
 # Prints exactly one line to stdout:
 #   AUTO <slug>   — a resolved *Next:* pointer, or exactly one top-level candidate
 #   ASK <n>       — two or more candidates and no resolved *Next:* signal (n = candidate count)
@@ -45,14 +104,21 @@ _borg_promote_next_pointer() {
 # A `*Next:*` pointer to a nonexistent slug is ignored (falls through to the count branch)
 # rather than treated as a resolved signal — it does not crash.
 _borg_promote_next_decide() {
-    local dir="$1" shipped="${2:-}"
-    local candidates pointer count
+    local dir="$1" shipped="${2:-}" root="${3:-}"
+    local candidates pointer count inflight
 
-    candidates=$(_borg_promote_next_candidates "$dir")
+    candidates=$(_borg_promote_next_candidates "$dir" "$root")
+    inflight=$(_borg_promote_inflight "$dir" "$root")
 
     pointer=""
     if [ -n "$shipped" ]; then
         pointer=$(_borg_promote_next_pointer "$shipped")
+    fi
+
+    # A pointer at the in-flight directive would promote it onto itself: ignore it like a dangling one.
+    if [ -n "$pointer" ] && [ -n "$inflight" ] && [ -f "$dir/$pointer.md" ] &&
+        [ "$(_borg_phys_path "$dir/$pointer.md")" = "$inflight" ]; then
+        pointer=""
     fi
 
     if [ -n "$pointer" ] && [ -f "$dir/$pointer.md" ]; then
@@ -166,7 +232,7 @@ _borg_child_directives() {
     # instead of the slug. `-F` makes the slug literal; `-x` anchors both ends, which is stricter
     # than the old leading `^` (that also matched trailing content after the closing `*`).
     # Verified on this repository: the count is unchanged at nine, so `-x` rejects nothing real.
-    find "$dir" -maxdepth 1 -type f -name '*.md' \
+    find -H "$dir" -maxdepth 1 -type f -name '*.md' \
         -exec grep -lxF -e "*Parent plan: ${slug}*" {} + 2>/dev/null || true
     return 0
 }

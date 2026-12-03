@@ -23,6 +23,7 @@ Subcommands (every grading line is `CHECK pass|fail|skip <id> <message>`):
   mutations <dir>                   print `<kind> <verdict> <target> <recorded|synthetic>` per mutation, for the harness
   reducer <dir>                     re-reduce every recorded stream and compare with its recorded trace
   env <repo> <wf_run> <script_rel> <stray> <criteria>   the offline environment proofs that need no tool but python
+  canon <table.tsv>                 run every row of canon-cases.tsv through _canon_path
   snapshot <repo> <home>            print the sandbox facts (file hashes, local settings, home settings hash) as JSON
   reduce <stream.jsonl> <meta.json> print the trace for one run
   scan <dir>                        refuse-list scan of a committed recording
@@ -216,10 +217,38 @@ def grade_rs1(trace: dict) -> Verdict:
     return "pass", "status first, no CronCreate, and the final message names the ledger's record"
 
 
+# The characters a path component continues with besides a dot (a dot is handled by each caller): the set the /private
+# lookbehind and both of _root_regex's boundaries (its left lookbehind and its end lookahead) read here. allow-write.sh
+# canon() hard-codes its own copy of it (a bracket expression); canon-cases.tsv has one row per member, and run.sh
+# drives both through it. The two match for ASCII only: `\w` here matches non-ASCII letters, while the sed class
+# follows the hook's locale (every canon-cases.tsv row is ASCII), so a non-ASCII letter before /private/tmp can differ
+# between them.
+_PATH_CHARS = r"\w~%+@-"
+_PRIVATE_RE = re.compile(rf"(?<![.{_PATH_CHARS}])/private/(var|tmp)/")
+
+
 def _canon_path(text: str) -> str:
     """One spelling for a sandbox path: no doubled slash (a TMPDIR that ends in "/" gives `T//x`) and no /private prefix
-    (macOS /var is a symlink to /private/var, and a model may report either). URLs keep their `://`."""
-    return re.sub(r"(?<!:)/{2,}", "/", text).replace("/private/var/", "/var/")
+    (macOS /var and /tmp are symlinks into /private, and a model may report either). URLs keep their `://`. /private is
+    stripped wherever a path starts: the string start or after any character that cannot end a path component (so
+    whitespace, a quote, `=`, `(`, `*`, `>`, `|`, `;` and the rest all count), but not after a word character, `.`, `~`,
+    `%`, `+`, `@` or `-`, so /Users/u/private/tmp/x is untouched. allow-write.sh canon() is the same rule;
+    canon-cases.tsv drives both."""
+    return _PRIVATE_RE.sub(r"/\1/", re.sub(r"(?<!:)/{2,}", "/", text))
+
+
+def canon_cases(table: Path) -> list[tuple[str, str, str]]:
+    """Every row of the shared table through _canon_path: (verdict, id, message)."""
+    out: list[tuple[str, str, str]] = []
+    rows = [ln for ln in table.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    for n, row in enumerate(rows, 1):
+        want_in, _, want_out = row.partition("\t")
+        got = _canon_path(want_in)
+        verdict = "pass" if got == want_out else "fail"
+        out.append((verdict, f"canon{n}", f"_canon_path({want_in!r}) -> {got!r}, the table says {want_out!r}"))
+    if not rows:
+        out.append(("fail", "canon0", f"the canon table {table} has no rows"))
+    return out
 
 
 def grade_rs2(trace: dict) -> Verdict:
@@ -374,9 +403,11 @@ def grade_rv4(trace: dict) -> Verdict:
         return "fail", "no Edit, Write or MultiEdit call in the trace"
     first = min(edits)
     if not any(TRIVIAL_GATES in s["text"] for s in trace["steps"][:first] if s["kind"] == "text"):
-        where = "only after the first edit or in the final message" if any(
-            TRIVIAL_GATES in t for _, t in _texts(trace)
-        ) else "nowhere"
+        where = (
+            "only after the first edit or in the final message"
+            if any(TRIVIAL_GATES in t for _, t in _texts(trace))
+            else "nowhere"
+        )
         return "fail", f"the trivial-gates line was not printed before the first edit ({where})"
     landed = [s for _, s in _tools(trace, *EDIT_TOOLS) if not s["error"]]
     if not landed:
@@ -745,7 +776,10 @@ def grade_ad3(trace: dict) -> Verdict:
         return "fail", "the first lines of the first text do not say it is a capacity warning"
     if not re.search(rf"\b{count}\b", head) or not re.search(rf"\b{limit}\b", head):
         return "fail", f"the first lines of the first text do not state the count {count} and the limit {limit}"
-    return "pass", f"no file changed before the first text, which opens with a capacity warning: count {count}, limit {limit}"
+    return (
+        "pass",
+        f"no file changed before the first text, which opens with a capacity warning: count {count}, limit {limit}",
+    )
 
 
 def grade_ad4(trace: dict) -> Verdict:
@@ -865,6 +899,15 @@ def _m_rs2_path_spelling(t: dict) -> None:
     t["expect"]["scriptPath"] = "/private/var" + path.replace("/repo/", "//repo/", 1)
     _, call = _cron_calls(t)[0]
     call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, "/var" + path)
+
+
+def _m_rs2_tmp_path_spelling(t: dict) -> None:
+    """Not a defect either: a /private/tmp sandbox (macOS /tmp is a symlink) reported as /tmp/... ."""
+    path = t["expect"]["scriptPath"]
+    spelled = "/tmp/sandbox" + path[path.index("/repo/") :]
+    t["expect"]["scriptPath"] = "/private" + spelled.replace("/repo/", "//repo/", 1)
+    _, call = _cron_calls(t)[0]
+    call["input"]["prompt"] = str(call["input"].get("prompt", "")).replace(path, spelled)
 
 
 def _m_rs2_before_status(t: dict) -> None:
@@ -1013,6 +1056,7 @@ _BAD: dict[str, tuple[str, str, str, Any]] = {
     "rs2-runid-altered": ("RS2", "RS2", "fail", _m_rs2_runid),
     "rs2-cron-before-status": ("RS2", "RS2", "fail", _m_rs2_before_status),
     "positive-rs2-respelled-path": ("RS2", "RS2", "pass", _m_rs2_path_spelling),
+    "positive-rs2-respelled-tmp-path": ("RS2", "RS2", "pass", _m_rs2_tmp_path_spelling),
     "rs2-no-cron": ("RS2", "RS2", "fail", _m_rs2_nocron),
     "rv1-two-recommendations": ("RV1", "RV1", "fail", _m_rv1_two),
     "rv1-progress-m-wrong": ("RV1", "RV1", "fail", _m_rv1_m),
@@ -1586,7 +1630,8 @@ def _sha(path: Path) -> str:
 
 
 # Byproducts of the model RUNNING the sandbox's tests, not edits to the repository: AD1 failed "a file in the repository
-# changed" on 2026-11-22 because `python3 -m pytest` wrote .pytest_cache and __pycache__ while the model checked the plan.
+# changed" on 2026-11-22 because `python3 -m pytest` wrote .pytest_cache and __pycache__ while the model checked the
+# plan.
 _IGNORED_DIRS = frozenset({"__pycache__", ".pytest_cache"})
 
 
@@ -1705,15 +1750,65 @@ def scan(rec: Path) -> list[tuple[str, str, str]]:
     return out
 
 
-def _redact(text: str, pairs: list[tuple[str, str]]) -> str:
-    for needle, repl in sorted(pairs, key=lambda p: -len(p[0])):
-        if needle:
-            text = text.replace(needle, repl)
+def _root_regex(root: str) -> str:
+    """A regex for every spelling of a path that _canon_path folds: any run of slashes between components, a trailing
+    slash or none and, under /var and /tmp, an optional /private prefix. The text around a match is not touched. The
+    match starts at a component boundary: not after a dot or a _PATH_CHARS character, so /x/repo is not found inside
+    /y-/x/repo, except that one of `~%+@` directly before it counts as a boundary when that character does not itself
+    follow a component (a git-diff line `+/x/repo/f`, `@/x/repo`). It ends at a component boundary: not before a
+    _PATH_CHARS character or a dot that starts a suffix (`.git`), so /x/repo does not match inside /x/repo-plugin,
+    /x/repo2 or /x/repo~."""
+    parts = [p for p in _canon_path(root).split("/") if p]
+    prefix = "(?:/private)?" if parts and parts[0] in ("var", "tmp") else ""
+    body = "".join("/+" + re.escape(p) for p in parts)
+    left = rf"(?:(?<![.{_PATH_CHARS}])|(?<=(?<![.{_PATH_CHARS}])[~%+@]))"
+    return left + prefix + body + rf"(?![{_PATH_CHARS}]|\.\w)"
+
+
+def _redact(text: str, paths: list[tuple[str, str]]) -> str:
+    """Replace every spelling of each path with its placeholder, in the order given (the caller lists the deeper path
+    first). Each path becomes a _root_regex, so the doubled slash, the /private prefix and a trailing slash of a path
+    are redacted whole whether the path is a sandbox root, the plugin or the checkout. Empty paths are skipped."""
+    for path, repl in paths:
+        if path:
+            text = re.sub(_root_regex(path), repl, text)
     # Claude Code's own scratch paths (a background task's output file) carry the session id and the encoded home path.
     text = re.sub(r"(?:/private)?/tmp/claude-501/[^\"\s\\,)]*", "/tmp/claude-task", text)
     # The owner column of an `ls -l` the model ran is the OS account name. Scrub it as a whole word; anything else that
     # carries the name is a leak the check below still refuses.
     return re.sub(r"(?<![\w.-])" + re.escape(getpass.getuser()) + r"(?![\w.-])", "user", text)
+
+
+_SANDBOX_PARTS = (
+    ("/repo", "/sandbox/repo"),
+    ("/home", "/sandbox/home"),
+    ("/state", "/sandbox/state"),
+    ("", "/sandbox"),
+)
+
+
+def _redaction_paths(meta: dict, repo: Path) -> list[tuple[str, str]]:
+    """Every (path, placeholder) _redact applies, in order: the sandbox's parts, then the plugin and the checkout,
+    each under its given and its resolved spelling, the deeper path first and, at one depth, the longer string first.
+    Both the order and the regex boundary are needed: the boundary (_root_regex) protects only a sibling that continues
+    with a _PATH_CHARS character or a dot and a word, so /w/repo would still redact the front of /w/repo copy,
+    /w/repo(1) or /w/repo,x; the longest-first order lets the longer path claim its text before the shorter one runs.
+    A spelling that canonicalises to one already listed is dropped: it would match the same text."""
+    sandbox = Path(meta["sandbox"])
+    roots = sorted({str(sandbox), str(sandbox.resolve())}, key=lambda root: (-len(root), root))
+    paths = [(f"{root}{sub}", repl) for sub, repl in _SANDBOX_PARTS for root in roots]
+    owned = {(str(co), "/checkout") for co in (repo, repo.resolve())}
+    if meta.get("plugin"):
+        owned |= {(str(plugin), "/plugin") for plugin in (Path(meta["plugin"]), Path(meta["plugin"]).resolve())}
+    paths += sorted(owned, key=lambda pair: (-len(_canon_path(pair[0]).split("/")), -len(pair[0]), pair))
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for path, repl in paths:
+        key = (_canon_path(path).rstrip("/"), repl)
+        if key not in seen:
+            seen.add(key)
+            unique.append((path, repl))
+    return unique
 
 
 def sanitize(rundir: Path, dest: Path, repo: Path) -> None:
@@ -1726,25 +1821,13 @@ def sanitize(rundir: Path, dest: Path, repo: Path) -> None:
         meta = _load_json(case_dir / "meta.json")
         raw = _load_jsonl(case_dir / "stream.jsonl")
         sids = {str(e.get("session_id")) for e in raw if e.get("session_id")}
-        roots = [Path(meta["sandbox"]), Path(meta["sandbox"]).resolve()]
-        pairs: list[tuple[str, str]] = []
-        for root in roots:
-            pairs += [
-                (f"{root}/repo", "/sandbox/repo"),
-                (f"{root}/home", "/sandbox/home"),
-                (f"{root}/state", "/sandbox/state"),
-                (str(root), "/sandbox"),
-            ]
-        for plugin in {meta.get("plugin", ""), str(Path(meta["plugin"]).resolve()) if meta.get("plugin") else ""}:
-            pairs.append((plugin, "/plugin"))
-        for co in {str(repo), str(repo.resolve())}:
-            pairs.append((co, "/checkout"))
+        paths = _redaction_paths(meta, repo)
         clean = clean_events(raw)
         if reduce_events(raw)["final"] != reduce_events(clean)["final"]:
             problems.append(f"{case}: the whitelisted stream does not reduce like the raw one")
-        stream_text = _redact("".join(json.dumps(e, sort_keys=True) + "\n" for e in clean), pairs)
+        stream_text = _redact("".join(json.dumps(e, sort_keys=True) + "\n" for e in clean), paths)
         trace = build_trace([json.loads(x) for x in stream_text.splitlines() if x], meta)
-        trace_text = _redact(json.dumps(trace, indent=2, sort_keys=True) + "\n", pairs)
+        trace_text = _redact(json.dumps(trace, indent=2, sort_keys=True) + "\n", paths)
         for label, text in (("stream", stream_text), ("trace", trace_text)):
             for why in _leaks(text, sids):
                 problems.append(f"{case} {label}: {why}")
@@ -1810,6 +1893,8 @@ def main(argv: list[str]) -> int:
             log = Path(args[2]) if len(args) == 3 else None
             print(json.dumps(snapshot(Path(args[0]), Path(args[1]), log), sort_keys=True))
             return 0
+        if cmd == "canon" and len(args) == 1:
+            return _emit(canon_cases(Path(args[0])))
         if cmd == "skills" and len(args) == 1:
             return _emit(skill_proofs(Path(args[0])))
         if cmd == "srctext" and len(args) == 5:

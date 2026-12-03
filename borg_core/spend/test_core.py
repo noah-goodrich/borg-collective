@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def test_window_bounds_on_request_start(session):
     rep = core.build_report(session, since=_at("10:00:01"), until=_at("10:03:00"))
     assert rep["requests"] == {"main": 2, "agents": 1, "total": 3}  # m2 10:01, m3 10:02, a1 10:03:00 (inclusive)
     assert rep["window"]["start"] == _at("10:01:00")
-    assert rep["prs"] == [PR101]  # PR 102 is created at 10:04:10, outside
+    assert rep["prs"] == [PR101]  # PR 102 is recorded at 10:04:13, outside
     assert rep["cold"]["by_cause"] == {core.FIRST: {"count": 1, "tokens": 41000, "cost": pytest.approx(0.201)}}
 
 
@@ -162,6 +163,12 @@ def test_classify_cold_each_branch():
     assert core.classify_cold(quick, _req("10:02:00", "10:02:01"), []) == core.UNDER
     pending = _req("10:00:00", "10:00:10", [("Bash:test", None)])  # tool never returned: no measured duration
     assert core.classify_cold(pending, _req("10:02:00", "10:02:01"), []) == core.UNDER
+
+
+def test_classify_cold_a_tool_call_longer_than_two_hours_is_not_an_idle_wake_up():
+    watch = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 9000.0)])  # `gh pr checks --watch` for 2.5h
+    assert core.classify_cold(watch, _req("12:30:15", "12:30:16"), []) == core.CI
+    assert core.classify_cold(watch, _req("15:30:15", "15:30:16"), []) == core.HOURS  # idle for 3h after it returned
 
 
 def test_cross_check_compares_both_ways():
@@ -201,20 +208,14 @@ def test_write_split_edge_cases():
     assert [(r.write_5m, r.write_1h) for r in built] == [(100, 0), (70, 30)]
 
 
-def test_one_pr_create_result_with_several_urls_counts_each():
-    """A looped `gh pr create` returns one string result holding several URLs among `remote:` noise."""
-    command = "mk() { gh pr create --title $1; }; for b in a b c; do mk $b; done"
-    result = (
-        "remote: \nremote: \nremote: \n"
-        "https://github.com/o/r/pull/556\nhttps://github.com/o/r/pull/557\nhttps://github.com/o/r/pull/558\n"
-        "https://github.com/o/r/pull/556"
-    )
+def _pr_session(command: str, result: str, result_at: str = "10:00:05", key: str = "k", call_at: str = "10:00:00"):
+    """One Bash call (an assistant request at `call_at`) and its result."""
     entries = [
         {
             "type": "assistant",
-            "timestamp": "2026-11-27T10:00:00Z",
+            "timestamp": f"2026-11-27T{call_at}Z",
             "message": {
-                "id": "m1",
+                "id": f"m-{key}",
                 "model": "claude-opus-5-5",
                 "usage": {"input_tokens": 1, "output_tokens": 1},
                 "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}],
@@ -222,12 +223,236 @@ def test_one_pr_create_result_with_several_urls_counts_each():
         },
         {
             "type": "user",
-            "timestamp": "2026-11-27T10:00:05Z",
+            "timestamp": f"2026-11-27T{result_at}Z",
             "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": result}]},
         },
     ]
-    tr = parse.parse_transcript(entries, "k", agent=True)
-    reqs = core.build_requests(tr)
-    expected = tuple(f"https://github.com/o/r/pull/{n}" for n in (556, 557, 558, 556))
-    assert reqs[0].prs == expected
-    assert core.build_report([tr])["prs"] == list(dict.fromkeys(expected))
+    return parse.parse_transcript(entries, key)
+
+
+def _prs(*transcripts, **window):
+    return core.build_report(list(transcripts), **window)["prs"]
+
+
+def test_agent_types_rows_keep_the_deprecated_tokens_key_at_zero(report):
+    """Round-3 finding 10: expand, migrate, contract. The always-0 `tokens` key stays until the contract step."""
+    assert all(set(row) == {"type", "count", "tokens", "cost"} for row in report["agents"]["by_type"])
+    assert all(row["tokens"] == 0 for row in report["agents"]["by_type"])
+
+
+NEW, OLD, THIRD = (f"https://github.com/o/r/pull/{n}" for n in (1, 2, 3))
+EXISTS = f'a pull request for branch "b" into branch "main" already exists:\n{OLD}'
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # round-3 findings 1, 6 and 7: command forms the deleted tokenizer misread
+        'BODY="$(cat <<\'EOF\'\nDon\'t stop\nEOF\n)"; gh pr create --title t --body "$BODY"',
+        "time -p gh pr create --fill",
+        "cat <<EOF | bash\n$(gh pr create --fill)\nEOF",
+        # forms quoted in the first three reviews
+        'url="$(gh pr create --fill)"',
+        "echo `gh pr create --fill`",
+        "sudo -u bot gh pr create",
+        "timeout -s KILL 60 gh pr create",
+        'bash -o pipefail -c "gh pr create"',
+        "gh -R o/r pr create",
+        "gh pr create --fill && gh pr checks --watch",
+        "gh api -X POST repos/o/r/pulls -f title=t -f head=b -f base=main",
+    ],
+)
+def test_a_create_that_printed_a_url_opened_that_pr(command):
+    assert _prs(_pr_session(command, NEW)) == [NEW]
+
+
+@pytest.mark.parametrize(
+    "command,result",
+    [
+        ("gh pr view 5 -q .url", NEW),
+        ("echo $url", NEW),
+        ("gh pr merge 5 --squash --auto", f"{NEW}\nmerged"),
+        ("grep -rn 'gh pr create' docs", f"docs/a.md:12:run gh pr create then open {NEW}"),
+        ("cat <<< 'gh pr create'", f"gh pr create {NEW}"),
+        ("gh api -X GET repos/o/r/pulls -f state=open", f'[{{"html_url": "{NEW}"}}]'),
+        ("gh pr create --title x", f"a pull request already exists: {NEW}"),
+        ("gh pr create --fill", "GraphQL: No commits between main and b"),
+    ],
+)
+def test_a_url_a_session_only_read_opens_no_pr(command, result):
+    """Round-3 finding 3: a lone URL in a result is no evidence. The command must run a create."""
+    assert _prs(_pr_session(command, result)) == []
+
+
+def test_the_window_that_decides_which_prs_count_is_the_request_start():
+    made, later = _pr_session("gh pr create", NEW), _pr_session("gh pr create", THIRD, call_at="10:40:00", key="k2")
+    assert _prs(made, later) == [NEW, THIRD]
+    assert _prs(made, later, since=_at("10:30:00")) == [THIRD] and _prs(made, later, until=_at("10:30:00")) == [NEW]
+
+
+def test_a_new_pr_after_an_unrelated_already_exists_line_is_counted():
+    """Round-3 finding 2: `git branch` says "already exists", then the create prints a new PR's URL."""
+    new = "https://github.com/o/r/pull/13"
+    result = f"fatal: a branch named 'feat' already exists\n{new}"
+    assert _prs(_pr_session("git branch feat 2>&1 || true; gh pr create", result)) == [new]
+
+
+def test_an_already_exists_pr_is_not_counted_but_the_one_made_beside_it_is():
+    chain = "for b in a b; do gh pr create --head $b; done"
+    assert _prs(_pr_session(chain, f"{NEW}\n{EXISTS}")) == [NEW]
+    assert _prs(_pr_session("gh pr create --fill || gh pr view --json url", f'{EXISTS}\n{{"url":"{OLD}"}}')) == []
+    assert _prs(_pr_session("gh pr create --fill; echo done", f"{EXISTS}\ndone")) == []
+
+
+def test_a_pr_this_session_opened_earlier_stays_when_a_later_create_says_it_exists():
+    made = _pr_session("gh pr create", OLD)
+    again = _pr_session("gh pr create", EXISTS, call_at="10:30:00", result_at="10:30:05", key="k2")
+    assert _prs(made, again) == [OLD]
+
+
+def test_one_create_result_with_several_urls_counts_each_once():
+    """A looped `gh pr create` returns one string result holding several URLs among `remote:` noise."""
+    command = "mk() { gh pr create --title $1; }; for b in a b c; do mk $b; done"
+    urls = [f"https://github.com/o/r/pull/{n}" for n in (556, 557, 558)]
+    result = "remote: \nremote: \n" + "\n".join([*urls, urls[0]])
+    assert _prs(_pr_session(command, result)) == urls
+
+
+def test_prs_from_the_main_and_the_agent_transcripts_are_listed_once_in_request_order():
+    main = _pr_session("gh pr create", f"{THIRD}\n{NEW}", call_at="10:20:00", result_at="10:20:05")
+    agent = _pr_session("gh pr create", NEW, key="a", call_at="10:00:00")
+    assert _prs(main, agent) == [NEW, THIRD]
+
+
+def test_a_session_that_ran_no_create_opened_no_pr():
+    assert _prs(_pr_session("make test", "ok")) == []
+
+
+def test_a_gh_api_post_counts_its_own_html_url_not_the_links_in_its_body():
+    """Round-4 finding 4: the POST echoes the PR JSON; its `body` links other PRs, only the top-level html_url is it."""
+    body = f"Follows {THIRD}\nand https://github.com/o/r/pull/550\n"
+    reply = json.dumps({"url": "https://api.github.com/repos/o/r/pulls/1", "html_url": NEW, "body": body})
+    assert _prs(_pr_session("gh api -X POST repos/o/r/pulls -f title=t", reply)) == [NEW]
+    nested = json.dumps({"html_url": NEW, "head": {"repo": {"html_url": "https://github.com/o/r"}}, "body": THIRD})
+    assert _prs(_pr_session("gh api repos/o/r/pulls --input pr.json", f"{nested}\n")) == [NEW]
+
+
+def test_a_call_counts_no_more_prs_than_it_holds_creates():
+    """Round-4 finding 4: a result holding more URLs than the call has creates keeps the first ones."""
+    assert _prs(_pr_session("gh pr create --fill; cat urls.txt", f"{NEW}\n{THIRD}")) == [NEW]
+    assert _prs(_pr_session("gh pr create --fill && gh pr create --head b", f"{NEW}\n{THIRD}\n{OLD}")) == [NEW, THIRD]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --fill && gh pr view 550 --json url -q .url",
+        "gh pr create --fill || gh pr view --json url -q .url",
+        "gh pr view 550 --json url -q .url; gh pr create --fill",
+    ],
+)
+def test_a_create_beside_a_command_that_prints_a_pr_url_counts_conservatively(command):
+    """Round-4 finding 4: the create's line cannot be told from the view's, so no PR counts; --cross-check lists it.
+
+    The last form is a create that failed (`No commits between`) and a `pr view` that printed the older PR.
+    """
+    result = "GraphQL: No commits between main and b\nhttps://github.com/o/r/pull/550"
+    assert _prs(_pr_session(command, result)) == []
+    assert _prs(_pr_session(command, f"{NEW}\nhttps://github.com/o/r/pull/550")) == []
+
+
+def test_a_looped_create_counts_each_url_it_printed():
+    urls = [f"https://github.com/o/r/pull/{n}" for n in (21, 22)]
+    assert _prs(_pr_session("for b in a b\ndo\n  gh pr create --head $b\ndone", "\n".join(urls))) == urls
+
+
+def test_a_tool_use_with_a_name_that_is_not_text_does_not_break_the_cold_classification():
+    """Round-4 finding 7: a name that is not a string reached `kind in HUMAN_TOOLS` and raised TypeError."""
+
+    def request(at: str, ident: str, write: int, name):
+        tool = {"type": "tool_use", "id": ident, "name": name, "input": {}}
+        usage = {"input_tokens": 1, "output_tokens": 1, "cache_creation_input_tokens": write}
+        message = {"id": f"m-{ident}", "model": "claude-opus-5-5", "usage": usage, "content": [tool]}
+        return {"type": "assistant", "timestamp": f"2026-11-27T{at}Z", "message": message}
+
+    def returned(at: str, ident: str):
+        block = {"type": "tool_result", "tool_use_id": ident, "content": "ok"}
+        return {"type": "user", "timestamp": f"2026-11-27T{at}Z", "message": {"content": [block]}}
+
+    for name in (["x"], {"a": 1}, 7, None):
+        entries = [
+            request("10:00:00", "a", 100, name),
+            returned("10:00:07", "a"),
+            request("10:20:00", "b", 50_000, name),
+        ]
+        report = core.build_report([parse.parse_transcript(entries, "k")])
+        assert report["cold"]["count"] == 1
+
+
+def test_classify_cold_leaves_out_tools_that_wait_on_a_person():
+    ask = _req("02:00:00", "02:00:10", [("AskUserQuestion", 30000.0)])  # asked at 20:00, answered next morning
+    assert core.classify_cold(ask, _req("10:20:10", "10:20:11"), []) == core.HOURS
+    plan = _req("20:00:00", "20:00:10", [("ExitPlanMode", 600.0), ("Bash:read", 1.0)])
+    assert core.classify_cold(plan, _req("20:10:30", "20:10:31"), []) == core.IDLE
+    sleeper = _req("02:00:00", "02:00:10", [("Bash:test", 30000.0)])  # a permission prompt looks like this
+    assert core.classify_cold(sleeper, _req("10:20:10", "10:20:11"), []) == "long tool call (Bash:test)"
+
+
+def test_window_last_return_is_the_latest_tool_return_of_any_tool():
+    tr = _pr_session("make test", "ok", result_at="10:07:00")
+    window = core.build_report([tr])["window"]
+    assert window["end"] == _at("10:00:00") and window["last_return"] == _at("10:07:00")
+    assert core.build_report([tr], since=_at("11:00:00"))["window"]["last_return"] is None
+
+
+def test_a_call_that_ran_after_a_person_answered_is_not_charged_their_time():
+    asked = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Bash:test", 2405.0)])  # 40 min, then 5s
+    assert core.classify_cold(asked, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    long_after = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Bash:test", 2400.0 + 600)])
+    assert core.classify_cold(long_after, _req("11:00:00", "11:00:01"), []) == "long tool call (Bash:test)"
+    parallel = _req("10:00:00", "10:00:10", [("AskUserQuestion", 2400.0), ("Agent", 900.0)])  # ended first
+    assert core.classify_cold(parallel, _req("10:41:00", "10:41:01"), []) == core.IDLE
+
+
+def test_a_long_call_that_returned_before_the_person_answered_is_not_the_cause():
+    """Round-5 finding 4: the person's wait set the gap; a call that ended inside it never held the cache open."""
+    mixed = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("AskUserQuestion", 2400.0), ("Bash:test", 2405.0)])
+    assert core.classify_cold(mixed, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    agent_only = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("AskUserQuestion", 2400.0)])
+    assert core.classify_cold(agent_only, _req("10:41:00", "10:41:01"), []) == core.IDLE
+    ci = _req("10:00:00", "10:00:10", [("ExitPlanMode", 1800.0), ("Bash:wait-ci", 600.0)])
+    assert core.classify_cold(ci, _req("10:31:00", "10:31:01"), []) == core.IDLE
+    read_only = _req("10:00:00", "10:00:10", [("Bash:read", 1200.0), ("AskUserQuestion", 1500.0)])
+    assert core.classify_cold(read_only, _req("10:26:00", "10:26:01"), []) == core.IDLE
+    no_person = _req("10:00:00", "10:00:10", [("Agent", 900.0), ("Bash:read", 3.0)])
+    assert core.classify_cold(no_person, _req("10:16:00", "10:16:01"), []) == "long tool call (Agent)"
+
+
+def test_a_call_that_ran_before_the_question_was_shown_is_the_cause():
+    """Round-6 finding 1: Bash runs in order, so the question's duration holds the Bash run before it."""
+    serial = _req("10:00:00", "10:00:10", [("Bash:test", 1200.0), ("AskUserQuestion", 1500.0)])
+    assert core.classify_cold(serial, _req("10:25:00", "10:25:01"), []) == "long tool call (Bash:test)"
+    slept = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 1200.0), ("ExitPlanMode", 40000.0)])
+    assert core.classify_cold(slept, _req("21:00:00", "21:00:01"), []) == core.HOURS
+
+
+def _hour_req(ts: str, agent: bool = False) -> core.Request:
+    when = parse.parse_ts(ts)
+    return core.Request("k", agent, "", "claude-opus-4-5", when, when, 0, 1, 0, 0, 0, (), ())
+
+
+def test_active_hours_counts_distinct_utc_hours_of_main_requests():
+    reqs = [
+        _hour_req("2026-11-27T10:05:00Z"),
+        _hour_req("2026-11-27T10:59:59Z"),
+        _hour_req("2026-11-27T11:00:00Z"),
+        _hour_req("2026-11-28T10:30:00Z"),
+        _hour_req("2026-11-27T15:00:00Z", agent=True),
+    ]
+    assert core.active_hours(reqs) == 3
+    assert core.active_hours([]) == 0
+
+
+def test_the_report_and_page_carry_active_hours(report):
+    assert report["active_hours"] >= 1
+    assert f"  active hours   {report['active_hours']}\n" in render.render(report, "s") + "\n"

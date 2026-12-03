@@ -145,25 +145,31 @@ _zsh_overlay() {
 
 _start() { bash "$START" <<< "$(printf '{"session_id":"s1","cwd":"%s"}' "${1:-$PROJ}")"; }
 
-@test "link-down hook: legacy-only uncommitted flag is read" {
-    _legacy '{"has_uncommitted_changes":true}'
-    run _start
-    [ "$status" -eq 0 ]
-    echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
-}
-
-@test "link-down hook: both present, a new-path false beats a legacy true" {
-    _legacy '{"has_uncommitted_changes":true}'
-    _new '{"has_uncommitted_changes":false}'
+# Since derive-dont-store S2 the link-down reminder reads no state file: it asks git. A stored flag in either
+# store is ignored both ways.
+@test "link-down hook: a stale stored true over a clean tree gives no reminder" {
+    _new '{"has_uncommitted_changes":true}'
     run _start
     [ "$status" -eq 0 ]
     ! echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
 }
 
-@test "link-down hook: new-path-only uncommitted flag is read" {
-    _new '{"has_uncommitted_changes":true}'
+@test "link-down hook: a dirty tree gives the reminder whatever the stored flag says" {
+    _new '{"has_uncommitted_changes":false}'
+    echo "new" > "$PROJ/untracked.txt"
     run _start
+    [ "$status" -eq 0 ]
     echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
+}
+
+# The overview's status is derived (borg_core/link/overlay.py): a hook word stands only beside a live agent pane, so
+# these cases give proj one through a tmux mock. The overlay reads state with the Python collector pinned below.
+_live_pane() {
+    mkdir -p "$BATS_TEST_TMPDIR/mockbin"
+    printf '#!/usr/bin/env bash\n[ "$1 $2" = "list-panes -a" ] && printf "claude\\t%%s\\n" "%s"\nexit 0\n' "$PROJ" \
+        > "$BATS_TEST_TMPDIR/mockbin/tmux"
+    chmod +x "$BATS_TEST_TMPDIR/mockbin/tmux"
+    export BORG_PATH_PREFIX="$BATS_TEST_TMPDIR/mockbin"
 }
 
 _orch_overview() {
@@ -173,19 +179,27 @@ _orch_overview() {
 }
 
 @test "link-down orchestrator overview: legacy-only status is shown" {
-    _legacy '{"status":"waiting","last_activity":"2026-01-01T00:00:00Z"}'
+    _live_pane
+    _legacy '{"status":"waiting"}'
     [[ "$(_orch_overview)" == *"proj [waiting]"* ]]
 }
 
 @test "link-down orchestrator overview: both present, the new status wins" {
-    _legacy '{"status":"waiting","last_activity":"2026-01-01T00:00:00Z"}'
-    _new '{"status":"active","last_activity":"2026-02-01T00:00:00Z"}'
+    _live_pane
+    _legacy '{"status":"waiting"}'
+    _new '{"status":"active"}'
     [[ "$(_orch_overview)" == *"proj [active]"* ]]
 }
 
+@test "link-down orchestrator overview: no live pane reads idle whatever the state file says" {
+    _new '{"status":"active"}'
+    [[ "$(_orch_overview)" == *"proj [idle]"* ]]
+}
+
 @test "link-down orchestrator overview: a repository with an empty path keeps every column" {
+    _live_pane
     printf '{"repositories":{"nopath":{"path":""},"proj":{"path":"%s","repo":"%s"}}}\n' "$PROJ" "$COMMON" > "$BORG_REGISTRY"
-    _new '{"status":"active","last_activity":"2026-02-01T00:00:00Z"}'
+    _new '{"status":"active"}'
     out="$(_orch_overview)"
     [[ "$out" == *"proj [active]"* ]]
     # A repository with no path has never been active, so the overview counts it instead of listing it; the
@@ -197,9 +211,9 @@ _orch_overview() {
 @test "link-down capacity count: reads new-then-legacy through the registry repo" {
     printf 'BORG_MAX_ACTIVE=0\n' > "$BORG_DIR/config.zsh"
     printf '{"repositories":{"proj":{"path":"%s","repo":"%s"}}}\n' "$PROJ" "$COMMON" > "$BORG_REGISTRY"
-    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    _live_pane
     _legacy '{"status":"idle"}'
-    _new "{\"status\":\"active\",\"last_activity\":\"$now\"}"
+    _new '{"status":"active"}'
     mkdir -p "$BATS_TEST_TMPDIR/other"
     run _start "$BATS_TEST_TMPDIR/other"
     [[ "$output" == *"CAPACITY WARNING"* ]]

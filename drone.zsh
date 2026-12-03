@@ -44,6 +44,8 @@ source "$DRONE_SCRIPT_DIR/lib/state-root.zsh"
 source "$DRONE_SCRIPT_DIR/lib/reaper.sh"
 # borg-resume ledger layout (borg_resume_dir, borg_resume_valid_sid): the same definitions the hooks use.
 source "$DRONE_SCRIPT_DIR/lib/borg/resume-paths.sh"
+# The shared plan resolver (_borg_plan_inflight, _borg_plan_is_finished): what a PROJECT_PLAN.md link means.
+source "$DRONE_SCRIPT_DIR/lib/plan-resolve.sh"
 
 _run_pre_up()    { run_borg_hook "$1" "$2" pre-up.sh strict || die "pre-up.sh failed for $2"; }
 _run_post_down() { run_borg_hook "$1" "$2" post-down.sh lenient; }
@@ -866,6 +868,20 @@ cmd_cortex() {
 
 # ── drone feature ──────────────────────────────────────────────────────────────
 
+# PROJECT_PLAN.md is an untracked relative link to the in-flight directive (#538), so a fresh worktree does not
+# have it. When the main checkout has an IN-FLIGHT one whose target exists on the new branch, make the same link here.
+# `_borg_plan_link_target` (lib/plan-resolve.sh) is the one place that decides what may be copied: a link into
+# docs/plans/assimilated/, an absolute target, one outside docs/plans/ and one that climbs out with .. are never
+# copied. .git/info/exclude is in the common git dir, so it already covers linked worktrees.
+_drone_link_plan() {
+    local repository_dir="$1" work_dir="$2" target
+    [[ -e "$work_dir/PROJECT_PLAN.md" || -L "$work_dir/PROJECT_PLAN.md" ]] && return 0
+    target=$(_borg_plan_link_target "$repository_dir")
+    [[ -n "$target" && -e "$work_dir/$target" ]] || return 0
+    ln -s "$target" "$work_dir/PROJECT_PLAN.md" || return 0
+    info "Plan linked: PROJECT_PLAN.md -> $target"
+}
+
 cmd_feature() {
     local feature="${2:-}"
     [[ -z "$feature" ]] && die "Usage: drone feature <repository> <branch>"
@@ -888,6 +904,7 @@ cmd_feature() {
             git -C "$repository_dir" worktree add -b "$feature" "$work_dir"
         fi
         info "Worktree created: $work_dir (branch: $feature)"
+        _drone_link_plan "$repository_dir" "$work_dir"
     else
         info "Worktree exists: $work_dir"
     fi

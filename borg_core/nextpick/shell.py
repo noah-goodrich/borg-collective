@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from borg_core import paths, retention
+from borg_core import paths, plan_resolve, retention
 from borg_core.link import core as link_core
 from borg_core.link import shell as link_shell
 from borg_core.nextpick import sweeprow
@@ -89,7 +89,10 @@ def read_plans(repositories: dict[str, Any], names: list[str]) -> dict[str, dict
         path = str((repositories.get(name) or {}).get("path") or "")
         if not path or path == "null":
             continue
-        for candidate in (Path(path) / "PROJECT_PLAN.md", Path(path) / "docs" / "plans" / "PROJECT_PLAN.md"):
+        resolved = plan_resolve.resolve_plan(path)
+        for candidate in (resolved, Path(path) / "docs" / "plans" / "PROJECT_PLAN.md"):
+            if candidate is None:
+                continue
             try:
                 text = candidate.read_text(encoding="utf-8")
             except OSError:

@@ -43,9 +43,13 @@ borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                                      CHECKED HERE" — and test_grid's
                                      test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_repository
                                      asserts the exact argv (verified by mutation: delete the fork
-                                     and it goes red). The `tmux list-windows` every invocation pays
-                                     is unaffected by the flag; it is gated by the reap overlay, not
-                                     by the network. No hot loop is left behind it; the one
+                                     and it goes red). Repository scope also
+                                     forks one `git --no-optional-locks
+                                     status --porcelain` for the dirty count,
+                                     pinned in the same test. The
+                                     `tmux list-panes -a` every invocation
+                                     pays (session status) is unaffected by
+                                     the flag. No hot loop is left behind it; the one
                                      automated caller is skills/borg-switch's
                                      `borg link --local --all --overview`
                            --json / --porcelain  the two machine surfaces
@@ -59,14 +63,96 @@ borg rm <repository>     Unregister
 borg focus               Zoom current pane / repository window
 borg pin / unpin         Pin (or unpin) a repository to the top of borg link
 borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`)
-borg reap / reap-worktrees  Reap stale active/waiting statuses; clean stale nanoprobe worktrees
+borg reap / reap-worktrees  Status is derived, so reap writes none; clean stale nanoprobe worktrees
 borg reap [--drop-missing]  Also list registry entries whose directory is gone; the flag drops them (registry only)
 borg recon --json        Machine surface only: reconciled sweep JSON (bare `recon` retired; use link)
 borg recon --adapters    List the source adapters discovered on this machine
 borg nanoprobes (np)     List recent ephemeral subagent runs
 borg nanoprobe-log <id>  Fetch the transcript/summary for a nanoprobe run
 borg spend               Summarize accurate token spend from ~/.claude/token-spend.jsonl
-borg spend --session <id>  Live cost report for one session read from its transcripts (borg_core/spend): total, main vs agent, cold rewrites by cause, PRs opened; --since/--until (request start, UTC ISO), --json, --projects-dir, --cross-check (vs gh pr list)
+borg spend --session <id>  Live cost report for one session read from
+                         its transcripts (borg_core/spend): total,
+                         main vs agent (agents at any depth under
+                         subagents/, workflow-nested included), active
+                         hours (distinct UTC hours with a main
+                         request), cold rewrites by cause, PRs
+                         opened; --since/--until (request start, UTC
+                         ISO), --json, --projects-dir, --cross-check
+                         (vs gh pr list, only in the repositories the
+                         transcripts opened PRs in, newest 200 each,
+                         window runs from the first request to the
+                         last tool return of any tool, widened by 5
+                         minutes at each end for clock skew between
+                         the transcript and GitHub's created_at).
+                         A PR opens when a Bash call that shlex reads
+                         as `gh pr create`, `gh pr new` or a `gh api`
+                         POST to .../pulls (a body flag or --input
+                         with no -X, or -X POST; past wrappers, in
+                         `bash -c` after a shell, `eval`, `$(...)`,
+                         backticks, `\` continuations, line by line,
+                         a multi-line quoted --body one line, `#`
+                         comments dropped) returns its URL. A
+                         call counts at most as many PRs as it holds
+                         creates (any number when a loop, function,
+                         xargs or find -exec wraps the create; read
+                         from command words, never from a comment,
+                         title or body), from the create's
+                         own output: a line
+                         that is only the PR URL, or the top-level
+                         html_url of the POST's JSON, never a link in
+                         its body. A call that also runs another gh
+                         command that prints a PR URL (pr view, edit,
+                         list, status, api, search) counts none, as
+                         the create's line cannot be told from it.
+                         A URL after "already exists:" is dropped.
+                         The `pr-link` records are not used: they
+                         also name PRs a session only returned to. A
+                         create hidden in one quoted word (`env -S`,
+                         `printf | bash`, a here-string) is not seen;
+                         so is a graphql createPullRequest;
+                         --cross-check lists them and the undercounts.
+                         A line shlex cannot read (a quote never
+                         closed) counts nothing: no create, no loop,
+                         no other gh command; a call whose create
+                         is on such a line counts 0, and
+                         --cross-check shows the gap. Heredoc body
+                         lines are data, never read as commands,
+                         unless the line has a shell (bash, sh, zsh)
+                         in command position, after | ; && || { if
+                         then elif else do while until ! time sudo
+                         timeout exec command or env (-u NAME) (bash
+                         <<EOF, | bash); a
+                         shell name as an argument does not count,
+                         but a later `&& sh x` on the line does
+                         (overcount). An opener is a `<<` shlex
+                         returns outside quotes and outside ((...)),
+                         also glued to punctuation ()<<); its
+                         terminator is the next word that is not -
+                         (<<- EOF), the exact line (tabs stripped
+                         for <<-). An escaped \$( in double quotes
+                         is literal. A `{` is a
+                         function body only after name() or
+                         function name; a `{` on the next line is
+                         not seen (undercount).
+                         Known misses:
+                         a quoted command handed to a fan-out tool
+                         without `sh -c` (parallel 'gh pr create
+                         -H {}' ::: a b); gh subcommands other than
+                         pr view/edit/list/status that print a bare
+                         PR URL line (gh issue view body). A non-gh
+                         command that prints a PR URL (echo "$url",
+                         cat urls.txt) is capped only by the create
+                         count.
+                         Cold-cause timing leaves out tools that wait
+                         on a person (AskUserQuestion, ExitPlanMode),
+                         every call that returned before the person
+                         answered, and the person's time inside a
+                         later call that returned after the answer;
+                         a non-read-only Bash call listed before the
+                         question ran before it and keeps all its time;
+                         a Bash call held at a permission prompt
+                         looks like a long command and still counts
+                         as one
 borg doctor              Environment/dependency health check
 borg setup               Install/refresh hooks, skills, agents, tmux keybinding
                          Adds BASH_MAX_OUTPUT_LENGTH=12000 and CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS=8000 to
@@ -84,6 +170,7 @@ borg store-secret        Patch a repository's secrets.zsh with a new keychain ex
 borg down                Tear down everything: windows, containers, shared stacks (`sever` retired)
 borg tidy                Housekeeping pass over registry/checkpoints; `--cairn-leftovers [--dry-run]`
                            backs up then deletes cairn's machine-local files
+borg plan <verb>          Plan helpers a skill calls by name (no sourced lib): slug, children, directive, next, unlink-shipped
 borg handoff write|check  The Queen's one-PR-thread handoff: `write` renders, lints and writes `<repository>/.borg/checkpoints/<stamp>-queen.md`; `check <file>` lints one
 borg color / image       Cosmetic repository registry fields (tmux color, session image)
 borg version             Print BORG_VERSION

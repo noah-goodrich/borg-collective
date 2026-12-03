@@ -53,6 +53,10 @@ _replay() {
 # Run hook $1 on payload file $2 the way Cortex does (CORTEX_PROJECT_DIR set), cwd the sandbox repository.
 _run_hook() {
     RC=0
+    # The promote hook links through `borg start`: run it against this checkout's borg, not an installed one.
+    mkdir -p "$BORG_TEST_HOME/.local/bin"
+    printf '#!/bin/sh\nexec zsh "%s" "$@"\n' "${BATS_TEST_DIRNAME}/../borg.zsh" > "$BORG_TEST_HOME/.local/bin/borg"
+    chmod +x "$BORG_TEST_HOME/.local/bin/borg"
     OUT=$(HOME="$BORG_TEST_HOME" XDG_CACHE_HOME="$BORG_TEST_HOME/.cache" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" CORTEX_PROJECT_DIR="$REPO" \
         bash "${BATS_TEST_DIRNAME}/../hooks/$1" < "$2" 2>"${BATS_TEST_TMPDIR}/err") || RC=$?
 }
@@ -124,8 +128,8 @@ $hook $fx: stdout is not JSON: ${OUT:0:120}"
 @test "replay: the promote hook writes the plan from the PostToolUse payload" {
     _replay borg-plan-promote.sh posttooluse-exit-plan-mode
     [ "$RC" -eq 0 ]
-    [ -f "$REPO/docs/plans/PROJECT_PLAN.md" ]
-    grep -q '2026-10-22-widgets-discount' "$REPO/docs/plans/PROJECT_PLAN.md"
+    [ -L "$REPO/PROJECT_PLAN.md" ]
+    grep -q '2026-10-22-widgets-discount' "$REPO/PROJECT_PLAN.md"
 }
 
 @test "replay: the fixtures are synthetic (no home directory path, no real session id)" {

@@ -364,7 +364,7 @@ _seed_probe_dir() {
 
 # ─── Phase-2 sweep: two-step delivery when ENABLED (criterion 2) ──────────────
 
-@test "enabled: sweep delivers /borg-link-up then a SEPARATE Enter to each claude pane" {
+@test "enabled: sweep delivers /borg-link-up auto then a SEPARATE Enter to each claude pane" {
     _write_mock_sendkeys
     _panes_env paneA paneB
     _mock_claude_at 90 "Jul 9 at 1:20am (America/Denver)"
@@ -376,12 +376,12 @@ _seed_probe_dir() {
     run grep -c . "$SENDKEYS_SINK"
     [ "$output" = "4" ]
     # paneA: text call carries the command and NOT Enter; the following call is only Enter.
-    grep -qE '^-t paneA /borg-link-up$' "$SENDKEYS_SINK"
+    grep -qE '^-t paneA /borg-link-up auto$' "$SENDKEYS_SINK"
     grep -qE '^-t paneA Enter$' "$SENDKEYS_SINK"
-    grep -qE '^-t paneB /borg-link-up$' "$SENDKEYS_SINK"
+    grep -qE '^-t paneB /borg-link-up auto$' "$SENDKEYS_SINK"
     grep -qE '^-t paneB Enter$' "$SENDKEYS_SINK"
     # Ordering: the text delivery for paneA precedes its Enter.
-    text_line=$(grep -nE '^-t paneA /borg-link-up$' "$SENDKEYS_SINK" | head -1 | cut -d: -f1)
+    text_line=$(grep -nE '^-t paneA /borg-link-up auto$' "$SENDKEYS_SINK" | head -1 | cut -d: -f1)
     enter_line=$(grep -nE '^-t paneA Enter$' "$SENDKEYS_SINK" | head -1 | cut -d: -f1)
     [ "$text_line" -lt "$enter_line" ]
 }
@@ -457,8 +457,8 @@ _seed_probe_dir() {
     run "$SCRIPT" --once
     [ "$status" -eq 0 ]
     # paneA attempted (its failing text call is recorded) and paneB fully delivered.
-    grep -qE '^-t paneA /borg-link-up$' "$SENDKEYS_SINK"
-    grep -qE '^-t paneB /borg-link-up$' "$SENDKEYS_SINK"
+    grep -qE '^-t paneA /borg-link-up auto$' "$SENDKEYS_SINK"
+    grep -qE '^-t paneB /borg-link-up auto$' "$SENDKEYS_SINK"
     grep -qE '^-t paneB Enter$' "$SENDKEYS_SINK"
     grep -qE "WARNING.*send-keys failed for pane=paneA" "$BORG_USAGE_LOG"
 }

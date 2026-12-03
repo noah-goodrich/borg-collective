@@ -13,8 +13,8 @@ from borg_core.nextpick import cli, core, shell
 
 REGISTRY = {
     "repositories": {
-        "a": {"status": "waiting", "last_activity": "2026-09-01"},
-        "b": {"status": "idle", "last_activity": "2026-10-01"},
+        "a": {"status": "waiting", "last_activity": "2026-09-01T00:00:00Z"},
+        "b": {"status": "idle", "last_activity": "2026-10-01T00:00:00Z"},
     }
 }
 
@@ -117,12 +117,12 @@ def _plan_registry(tmp_path: Path) -> dict:
             "a": {
                 "status": "waiting",
                 "waiting_reason": "needs a call",
-                "last_activity": "2026-09-01",
+                "last_activity": "2026-09-01T00:00:00Z",
                 "path": str(tmp_path / "a"),
             },
-            "b": {"status": "idle", "last_activity": "2026-10-01", "path": str(tmp_path / "b")},
-            "c": {"status": "idle", "last_activity": "2026-09-30", "path": str(tmp_path / "c")},
-            "d": {"status": "idle", "last_activity": "2026-09-29", "path": str(tmp_path / "d")},
+            "b": {"status": "idle", "last_activity": "2026-09-30T00:00:00Z", "path": str(tmp_path / "b")},
+            "c": {"status": "idle", "last_activity": "2026-10-01T00:00:00Z", "path": str(tmp_path / "c")},
+            "d": {"status": "idle", "last_activity": "2026-09-29T00:00:00Z", "path": str(tmp_path / "d")},
         }
     }
 
@@ -365,9 +365,14 @@ def _crowded(tmp_path: Path, count: int = 8) -> tuple[dict, dict]:
     """Two repositories sharing one repo plus a lone one; `count` YOU PRs on `solo`, one stale draft on `a`."""
     registry = {
         "repositories": {
-            "a": {"status": "idle", "last_activity": "2026-09-01", "path": str(tmp_path / "a"), "repo": "/g"},
-            "a2": {"status": "idle", "last_activity": "2026-09-02", "path": str(tmp_path / "a2"), "repo": "/g"},
-            "solo": {"status": "idle", "last_activity": "2026-09-29", "path": str(tmp_path / "s")},
+            "a": {"status": "idle", "last_activity": "2026-09-01T00:00:00Z", "path": str(tmp_path / "a"), "repo": "/g"},
+            "a2": {
+                "status": "idle",
+                "last_activity": "2026-09-02T00:00:00Z",
+                "path": str(tmp_path / "a2"),
+                "repo": "/g",
+            },
+            "solo": {"status": "idle", "last_activity": "2026-09-29T00:00:00Z", "path": str(tmp_path / "s")},
         }
     }
     shared = {**PR_ITEM, "ref": "o/r#1"}
@@ -380,7 +385,8 @@ def test_rows_json_caps_dedupes_and_counts_stale(state, monkeypatch, capsys, tmp
     registry, items = _crowded(tmp_path)
     payload, _ = _json_run(monkeypatch, capsys, registry, items)
     assert [r["n"] for r in payload["rows"]] == [1, 2, 3, 4, 5]
-    assert [r["ref"] for r in payload["rows"]] == ["o/r#1", "o/s#10", "o/s#11", "o/s#12", "o/s#13"]
+    # `solo` is the newest, so its capped rows lead; the shared o/r#1 appears once.
+    assert [r["ref"] for r in payload["rows"]] == ["o/s#10", "o/s#11", "o/s#12", "o/s#13", "o/r#1"]
     assert payload["hidden"] == {"agent": 0, "stale": 1, "overflow": 4, "unowned": 0}
 
 
@@ -423,7 +429,7 @@ def _repo(tmp_path: Path, name: str, *checkpoints: tuple[str, str]) -> dict:
     store.mkdir(parents=True)
     for filename, text in checkpoints:
         (store / filename).write_text(text)
-    return {"status": "idle", "last_activity": "2026-10-01", "path": str(tmp_path / name)}
+    return {"status": "idle", "last_activity": "2026-10-01T00:00:00Z", "path": str(tmp_path / name)}
 
 
 def _item_rows(registry: dict) -> tuple[list[dict], list[str]]:

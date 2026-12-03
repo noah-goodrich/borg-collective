@@ -71,7 +71,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from borg_core import paths, proc
+from borg_core import paths, plan_resolve, proc
 from borg_core.link import core, grid, worktree
 from borg_core.manifest import shell as manifest_shell
 from borg_core.recon import shell as recon_shell
@@ -318,13 +318,16 @@ def read_directives(repository_path: str | None) -> list[dict]:
 
     The shell emits a leading COUNT line on every path, including the failures ("0"); that is a TSV
     transport artifact, not a contract. Here the count is len().
+    The in-flight directive (PROJECT_PLAN.md's link target, #538) is the plan, not pending: left out, as is README.md.
     """
     directory = _usable_path(repository_path)
     if directory is None:
         return []
+    in_flight = plan_resolve.inflight_directive(directory)
     return [
         {"slug": core.slug_from_filename(f.name), "title": core.heading_title(_read_text(f))}
         for f in _markdown_files(directory / "docs" / "plans" / "directives")
+        if f.name != "README.md" and plan_resolve.physical_path(f) != in_flight
     ]
 
 
@@ -572,8 +575,8 @@ def read_git_identity(repository_path: str | None, resolved_paths: list[tuple[st
     """What git says this ONE directory is: `{kind, branch, worktree_of}` (see `worktree.identity`).
 
     READ FROM THE FILES, NOT BY FORKING GIT, and that is a measured contract and not a taste: `--local` on a
-    repository page forks exactly `git remote get-url origin` and `tmux list-windows` (docs/agents/commands.md,
-    `_grid`'s docstring, test_grid's exact-argv case), and a page that states a branch must not be what breaks that.
+    repository page forks exactly `git remote get-url origin`, one `git status` (the dirty count) and `tmux
+    list-panes -a` (docs/agents/commands.md, test_grid's exact-argv case); a branch must not be what breaks that.
     The git dir's `commondir` file (present in a linked worktree's git dir, relative to it) names the shared
     common dir -- the value `borg add` stores as the registry's `repo` -- and `HEAD` is `ref: refs/heads/<name>`
     on a branch. Both are plain text git itself writes, and both degrade quietly: an unreadable layout answers
@@ -607,8 +610,8 @@ def read_plan(repository_path: str | None) -> dict | None:
     directory = _usable_path(repository_path)
     if directory is None:
         return None
-    plan = directory / "PROJECT_PLAN.md"
-    if not plan.is_file():
+    plan = plan_resolve.resolve_plan(directory)
+    if plan is None or not plan.is_file():
         return None
     text = _read_text(plan)
     met, total = core.plan_progress(text)

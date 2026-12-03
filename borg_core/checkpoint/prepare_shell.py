@@ -27,7 +27,7 @@ import shutil
 import time
 from datetime import datetime
 
-from borg_core import proc
+from borg_core import plan_resolve, proc
 from borg_core.checkpoint import prepare
 from borg_core.checkpoint import shell as name_shell
 from borg_core.extensions import core as ext_core
@@ -93,12 +93,57 @@ def repository_root(cwd: str, budget: Budget) -> str:
 
 
 def plan_path(root: str) -> str:
-    """The first of PROJECT_PLAN.md and docs/plans/PROJECT_PLAN.md that exists under `root`, else ""."""
+    """The readable plan under `root`, else "": the shared resolver (`plan_resolve.resolve_plan`: the root link or file,
+    or in a linked worktree the branch's own copy of the main checkout's in-flight directive), then the legacy
+    docs/plans/PROJECT_PLAN.md."""
+    resolved = plan_resolve.resolve_plan(root)
+    if resolved is not None and resolved.is_file():
+        return str(resolved)
+    legacy = os.path.join(root, PLAN_CANDIDATES[1])
+    return legacy if os.path.isfile(legacy) else ""
+
+
+def plan_tracked(root: str, plan: str, budget: Budget) -> bool:
+    """True when git TRACKS `plan` (#538: `PROJECT_PLAN.md` is a link to the in-flight directive and is never tracked).
+
+    A tracked plan is still READ as the plan (every other repository tracks its plan until it migrates, and link-up
+    reconciles it as before); the caller only warns and names the `git mv` migration step.
+    `git ls-files --error-unmatch` exits 0 only for a tracked path; any other outcome (untracked, not a repository,
+    no git, budget spent) reads as "not tracked", which keeps today's behaviour."""
+    if not plan or not shutil.which("git"):
+        return False
+    answer = _run(
+        ["git", "--no-optional-locks", "-C", root, "ls-files", "--error-unmatch", os.path.relpath(plan, root)],
+        budget,
+        GIT_TIMEOUT_SECONDS,
+    )
+    return answer is not None and answer[0] == 0
+
+
+def tracked_plan(root: str, budget: Budget) -> str:
+    """The absolute path of the first plan candidate git TRACKS under `root`, else "".
+
+    Each candidate is asked of git's index on its own, whatever state the other is in: a dangling root link must not
+    hide a tracked `docs/plans/PROJECT_PLAN.md`, and a tracked path missing from the disk is still tracked (#538)."""
     for candidate in PLAN_CANDIDATES:
         path = os.path.join(root, candidate)
-        if os.path.isfile(path):
+        if plan_tracked(root, path, budget):
             return path
     return ""
+
+
+def directive_stem(plan: str) -> str:
+    """The `<date>-<slug>` stem `borg start` needs, when `plan` is a link to a directive under docs/plans/directives.
+
+    "" when `plan` is a plain file, a dangling link or a link elsewhere: no directive exists yet."""
+    if not plan or not os.path.islink(plan):
+        return ""
+    target = os.path.realpath(plan)
+    if not os.path.isfile(target) or os.path.basename(os.path.dirname(target)) != "directives":
+        return ""
+    if not target.endswith(".md"):
+        return ""
+    return os.path.basename(target)[: -len(".md")]
 
 
 def source_dir() -> str:
@@ -268,6 +313,12 @@ def _cwd_problem(here: str) -> str:
     return ""
 
 
+def resolved_plan(cwd: str = "") -> str:
+    """The plan path for `cwd`'s repository (`borg checkpoint-prepare --plan-path`), or "" when there is no plan."""
+    here = os.path.abspath(cwd or os.getcwd())
+    return plan_path(repository_root(here, Budget()))
+
+
 def gather(cwd: str = "", session: str = "") -> prepare.Facts:
     """Read every input once and return the facts `prepare.render` turns into the document."""
     return _read_all(Reader(), os.path.abspath(cwd or os.getcwd()), session)
@@ -283,6 +334,7 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         lambda: prepare.first_free_path(root, name_shell.checkpoint_stem(session, now()), os.path.exists),
     )
     plan = reader.step("plan lookup", "", lambda: plan_path(root))
+    tracked = reader.step("plan tracked check", "", lambda: tracked_plan(root, budget))
     source = reader.step("source dir", "unknown", source_dir)
     git = reader.step("git status", (None, "git status failed"), lambda: git_status(root, budget))
     manifest = reader.step(
@@ -300,6 +352,8 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         root=root,
         checkpoint_path=path,
         plan=plan,
+        plan_tracked=tracked,
+        plan_stem=reader.step("plan directive stem", "", lambda: directive_stem(tracked)),
         source_dir=source,
         git_status=git[0],
         git_reason=git[1],

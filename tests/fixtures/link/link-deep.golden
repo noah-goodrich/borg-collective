@@ -1,6 +1,7 @@
 [1m▸ IN FOCUS[0m  [2mdelta[0m
   [2mStatus:[0m       active
-  [2mLast active:[0m  <TS>
+  [2mLast active:[0m  <TS> (checkpoint)
+  [2mUncommitted:[0m  not a git repo
   Compass: no map at <TMP>/map
 
   [2mLast time:[0m Delta keeps the deep dive deterministic.

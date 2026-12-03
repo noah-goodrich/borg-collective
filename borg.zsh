@@ -88,6 +88,8 @@ fi
 for _lib in "$BORG_HOME/lib"/*.zsh; do
     source "$_lib"
 done
+# The shared plan resolver (sh, shared with the hooks): _borg_plan_resolve, _borg_plan_inflight, _borg_phys_path.
+source "$BORG_HOME/lib/plan-resolve.sh"
 
 # Load optional config (work/life boundaries, limits)
 BORG_CONFIG="$BORG_DIR/config.zsh"
@@ -174,9 +176,9 @@ _borg_boundary_check() {
     return 0
 }
 
-# Count repositories with status=waiting or status=active (reads per-repository state.json)
+# Count repositories with status=waiting or status=active in the `_borg_derived_registry` JSON on stdin
 _borg_active_count() {
-    borg_registry_with_state | jq '[.repositories[] | select(.status == "waiting" or .status == "active")] | length'
+    jq '[.repositories[] | select(.status == "waiting" or .status == "active")] | length'
 }
 
 # Read directives from a repository's own docs/plans/directives/ directory.
@@ -192,6 +194,17 @@ _borg_read_directives() {
     dir="$ppath/docs/plans/directives"
     [[ -d "$dir" ]] || { echo "0"; return 0; }
     local files=("$dir"/*.md(N))
+    # README.md describes the directory, it is not a directive (`borg plan next` skips it the same way).
+    files=("${(@)files:#$dir/README.md}")
+    # The in-flight directive is the plan, not a pending directive: PROJECT_PLAN.md links to it (#538).
+    # The shared resolver also finds it in a linked worktree that has no link of its own (lib/plan-resolve.sh).
+    local self
+    self=$(_borg_plan_inflight "$ppath")
+    if [[ -n "$self" ]]; then
+        local kept=()
+        for f in "${files[@]}"; do [[ "$(_borg_phys_path "$f")" == "$self" ]] || kept+=("$f"); done
+        files=("${kept[@]}")
+    fi
     (( ${#files[@]} == 0 )) && { echo "0"; return 0; }
     echo "${#files[@]}"
     for f in "${files[@]}"; do
@@ -241,7 +254,7 @@ cmd_ls() {
     #
     #   awk '/echo .*\| *jq/{ if ($0 !~ /^ *#/) print FILENAME":"NR }' borg.zsh bin/* lib/*.zsh
     local registry
-    registry=$(borg_registry_with_state)
+    registry=$(_borg_derived_registry) || return 1
     local repository_count
     repository_count=$(printf '%s' "$registry" | jq '.repositories | length')
 
@@ -254,7 +267,8 @@ cmd_ls() {
         echo -e "  ${DIM}Tip: run 'borg scan' to discover repositories from session history${NC}"
     fi
 
-    # Sort by: pinned DESC, status priority (waiting>active>idle>archived), last_activity
+    # Sort by: pinned first, status rank (waiting > active > open > idle > the rest), then newest first with
+    # never-touched last -- the board's order (borg_core.link.core.repository_sort_key).
     local sorted_names
     sorted_names=$(printf '%s' "$registry" | jq -r '
         .repositories | to_entries |
@@ -264,9 +278,10 @@ cmd_ls() {
             (if .value.pinned == true then 0 else 1 end),
             (if .value.status == "waiting" then 0
              elif .value.status == "active" then 1
-             elif .value.status == "idle" then 2
-             else 3 end),
-            (if .value.last_activity then .value.last_activity else "0" end)
+             elif .value.status == "open" then 2
+             elif .value.status == "idle" then 3
+             else 4 end),
+            ((.value.last_activity // "") | try (fromdateiso8601 | [0, -.]) catch [1, 0])
         ) | .[].key
     ')
 
@@ -277,9 +292,9 @@ cmd_ls() {
 
     if (( porcelain )); then
         local name entry source proj_status last summary waiting_reason
-        # Column 5 is each repository's checkpoint tl;dr, derived for ALL of them in one Python call, then
-        # waiting_reason, then the relative activity. Never the stored summary (see _borg_checkpoint_summaries).
-        registry=$(printf '%s' "$registry" | _borg_checkpoint_summaries)
+        # Column 5 is each repository's checkpoint tl;dr, which `_borg_derived_registry` already derived for ALL of
+        # them in its one Python call, then waiting_reason, then the relative activity. Never the stored summary
+        # (see _borg_derived_registry).
         while IFS= read -r name; do
             entry=$(printf '%s' "$registry" | jq -c --arg p "$name" '.repositories[$p]')
             source=$(printf '%s' "$entry" | jq -r '.source // "cli"')
@@ -325,11 +340,10 @@ cmd_ls() {
     # caller, not assumed.
 }
 
-# Usage: cmd_status [repository [summary]]. An explicit `summary` (even empty) is the caller's already-derived
-# one (`_borg_do_switch` has resolved it), which saves a second Python call; omitted, it is derived here.
+# Usage: cmd_status [repository [entry]]. A non-empty `entry` is the caller's from `_borg_derived_registry`
+# (`_borg_do_switch` holds it), which saves a second overlay call; omitted or empty, it is derived here.
 cmd_status() {
-    local repository="${1:-}"
-    local -i summary_given=$(( $# >= 2 ))
+    local repository="${1:-}" entry="${2:-}"
 
     if [[ -z "$repository" ]]; then
         # Default to repository matching current directory name
@@ -340,15 +354,14 @@ cmd_status() {
         die "repository '$repository' not in registry. Run: borg add [path]"
     fi
 
-    local entry
-    entry=$(borg_registry_get_with_state "$repository")
+    [[ -n "$entry" ]] || entry=$(_borg_derived_entry "$repository") || return 1
 
     local source ppath proj_status last summary session_id tmux_window
     source=$(printf '%s' "$entry"     | jq -r '.source // "cli"')
     ppath=$(printf '%s' "$entry"      | jq -r '.path // "null"')
     proj_status=$(printf '%s' "$entry"     | jq -r '.status // "unknown"')
     last=$(printf '%s' "$entry"       | jq -r '.last_activity // "(never)"')
-    if (( summary_given )); then summary="$2"; else summary=$(_borg_checkpoint_summary "$repository"); fi
+    summary=$(printf '%s' "$entry"    | jq -r '.summary // ""')
     [[ -n "$summary" ]] || summary="(no summary)"
     session_id=$(printf '%s' "$entry" | jq -r '.claude_session_id // "(unknown)"')
     tmux_window=$(printf '%s' "$entry"| jq -r '.tmux_window // "(none)"')
@@ -396,17 +409,18 @@ cmd_switch() {
 }
 
 # Internal: switch to a repository by name (tmux or show status)
-# Usage: _borg_do_switch <repository> [--silent] [--summary <text>]
+# Usage: _borg_do_switch <repository> [--silent] [--entry <json>]
 #   --silent: suppress text output, use tmux display-message instead (for keybinding context)
-#   --summary: the caller's already-derived checkpoint summary (even empty), so this does not derive it again
+#   --entry: the caller's entry from `_borg_derived_registry` (status, last_activity and summary already derived),
+#            so this does not pay a second overlay call
 _borg_do_switch() {
     local repository="$1"
-    local silent=0 summary_given=0 given_summary=""
+    local silent=0 entry_given=0 entry=""
     [[ "${2:-}" == "--silent" ]] && silent=1
-    if [[ "${2:-}" == "--summary" ]]; then
-        summary_given=1; given_summary="${3:-}"
-    elif [[ "${3:-}" == "--summary" ]]; then
-        summary_given=1; given_summary="${4:-}"
+    if [[ "${2:-}" == "--entry" ]]; then
+        entry_given=1; entry="${3:-}"
+    elif [[ "${3:-}" == "--entry" ]]; then
+        entry_given=1; entry="${4:-}"
     fi
 
     # Work/life boundary check (skip in silent/keybinding mode — Ctrl+Space > is itself a conscious action)
@@ -414,8 +428,8 @@ _borg_do_switch() {
         _borg_boundary_check "$repository" || return 0
     fi
 
-    local entry
-    entry=$(borg_registry_get_with_state "$repository")
+    # A failed overlay still switches: the empty entry falls back to the repository-name window below.
+    (( entry_given )) || entry=$(_borg_derived_entry "$repository") || entry=""
     # `printf '%s' "$entry" | jq`, NEVER `echo "$entry" | jq` — the SAME defect cmd_ls carried, in
     # the function cmd_switch hands its `cut -f1` selection to. zsh's `echo` expands backslash
     # escapes, and jq stores a summary's real newline as the two characters `\` `n`; `echo` turns
@@ -448,9 +462,10 @@ _borg_do_switch() {
     local tmux_window source summary last waiting_reason
     tmux_window=$(printf '%s' "$entry" | jq -r '.tmux_window // ""')
     source=$(printf '%s' "$entry" | jq -r '.source // "cli"')
-    # The brief is the newest checkpoint's tl;dr (ONE Python call), never the registry's stored `summary`, which
-    # goes stale the moment a newer checkpoint lands. No checkpoint: waiting_reason, then the relative activity.
-    if (( summary_given )); then summary="$given_summary"; else summary=$(_borg_checkpoint_summary "$repository"); fi
+    # The brief is the newest checkpoint's tl;dr, which the overlay derived into the entry, never the registry's
+    # stored `summary`, which goes stale the moment a newer checkpoint lands. No checkpoint: waiting_reason, then
+    # the relative activity.
+    summary=$(printf '%s' "$entry" | jq -r '.summary // ""')
     waiting_reason=$(printf '%s' "$entry" | jq -r '.waiting_reason // ""')
     last=$(printf '%s' "$entry" | jq -r '.last_activity // ""')
 
@@ -503,14 +518,14 @@ _borg_do_switch() {
             tmux display-message "$repository (Desktop session — open Claude Desktop)" 2>/dev/null || true
         else
             info "$repository is a Desktop session — open Claude Desktop to continue"
-            cmd_status "$repository" "$summary"
+            cmd_status "$repository" "$entry"
         fi
     else
         if (( silent )); then
             tmux display-message "borg: no tmux window for $repository" 2>/dev/null || true
         else
             warn "No tmux window registered for $repository"
-            cmd_status "$repository" "$summary"
+            cmd_status "$repository" "$entry"
         fi
     fi
 }
@@ -521,7 +536,6 @@ _borg_do_switch() {
 _borg_scan_source() {
     local source="$1" get_session_id="$2" scan_log="$3" label="${4:-}"
     local ppath name tmux_window session_id tw_json sid_json json
-    local la_json jsonl_path mtime
 
     while IFS= read -r ppath; do
         [[ -z "$ppath" ]] && continue
@@ -544,30 +558,19 @@ _borg_scan_source() {
         [[ -n "$tmux_window" ]] && tw_json="\"$tmux_window\"" || tw_json="null"
         [[ -n "$session_id" ]] && sid_json="\"$session_id\"" || sid_json="null"
 
-        # Seed last_activity from transcript mtime
-        la_json="null"
-        if [[ -n "$session_id" ]]; then
-            jsonl_path=$(borg_claude_session_jsonl "$ppath" "$session_id" 2>/dev/null) || jsonl_path=""
-            if [[ -n "$jsonl_path" && -f "$jsonl_path" ]]; then
-                mtime=$(stat -f "%Sm" -t "%Y-%m-%dT%H:%M:%SZ" "$jsonl_path" 2>/dev/null) || mtime=""
-                [[ -n "$mtime" ]] && la_json="\"$mtime\""
-            fi
-        fi
-
+        # No last_activity seed: last touched is derived from git and checkpoints at read time.
         json=$(jq -n \
             --arg path "$ppath" \
             --arg source "$source" \
             --arg tmux_session "$BORG_TMUX_SESSION" \
             --argjson tmux_window "$tw_json" \
             --argjson session_id "$sid_json" \
-            --argjson last_activity "$la_json" \
             '{
                 path: $path,
                 source: $source,
                 tmux_session: $tmux_session,
                 tmux_window: $tmux_window,
                 claude_session_id: $session_id,
-                last_activity: $last_activity,
                 summary: null
             }')
 
@@ -620,7 +623,7 @@ cmd_scan() {
     registry_json=$(borg_registry_read)
     local updated=0
 
-    local repositories name ppath session_id jsonl cur_activity file_mtime summary new_json
+    local repositories name ppath session_id jsonl summary new_json
     repositories=$(printf '%s' "$registry_json" | jq -r '.repositories | keys[]')
 
     while IFS= read -r name; do
@@ -646,20 +649,6 @@ cmd_scan() {
         if [[ ! -f "$jsonl" ]]; then
             dbg "$name: transcript file not found"
             continue
-        fi
-
-        # Seed last_activity from transcript mtime if not already set
-        cur_activity=$(printf '%s' "$registry_json" | jq -r --arg p "$name" \
-            '.repositories[$p].last_activity // ""')
-        if [[ -z "$cur_activity" || "$cur_activity" == "null" ]]; then
-            file_mtime=$(stat -f "%Sm" -t "%Y-%m-%dT%H:%M:%SZ" "$jsonl" 2>/dev/null) || file_mtime=""
-            if [[ -n "$file_mtime" ]]; then
-                registry_json=$(printf '%s' "$registry_json" | jq \
-                    --arg p "$name" \
-                    --arg t "$file_mtime" \
-                    '.repositories[$p].last_activity = $t') || true
-                updated=1
-            fi
         fi
 
         summary=$(python3 "$BORG_HOME/summarize.py" $llm_flag "$jsonl" 2>/dev/null) || summary=""
@@ -772,41 +761,38 @@ cmd_focus() {
     cmd_switch "${@:-}"
 }
 
-# The registry every `borg next` path reads (rows --json, the TTY chooser, --pick, --switch, the log row): the
-# Python state overlay `borg link` uses, NOT `borg_registry_with_state`. Two readers of one registry is how link
-# and next came to disagree about what waits on the user; this is the single seam. Loud on failure: a quietly
-# empty registry would read as "All clear", the one lie this command must not tell.
-_borg_next_registry() {
+# The registry every display reader reads (`borg next` in all its modes, the switch picker and brief, `borg status`,
+# `borg tidy`, the Queen context): the Python overlay `borg link` uses, with status and last_activity DERIVED from
+# tmux panes, hook state, the HEAD reflog and checkpoints (borg_core/link/facts.py), NOT the stored copies
+# `borg_registry_with_state` merges. Two readers of one registry is how link and next came to disagree about what
+# waits on the user; this is the single seam. Loud on failure: a quietly empty registry would read as "All clear",
+# the one lie `borg next` must not tell.
+_borg_derived_registry() {
     local out
-    out=$(_borg_py borg_core.link.overlay) && [[ -n "$out" ]] || { print -u2 "borg next: state overlay failed"; return 1; }
+    out=$(_borg_py borg_core.link.overlay) && [[ -n "$out" ]] || { print -u2 "borg: state overlay failed"; return 1; }
     printf '%s\n' "$out"
 }
 
-# The registry's stored `summary` is summarize.py's transcript heuristic, written once at session end, and it is
-# stale the moment a newer checkpoint lands. No reader prints it: `borg link`, `borg next` (via the overlay above),
-# the switch picker, the switch brief and the Queen context all take the newest checkpoint's tl;dr (else its first
-# Accomplished bullet) from `borg_core.link.shell.with_checkpoint_summaries`, the one implementation, and degrade
-# to waiting_reason or the relative activity when there is none. A repository with no checkpoint gets NO summary,
-# never the stored one.
-#
-# `_borg_checkpoint_summaries`: registry JSON on stdin, the same registry on stdout with every `summary` derived.
-# ONE Python call however many repositories there are. If that call fails the summaries are nulled rather than
-# passed through, because a stale sentence is the one thing these readers must not print.
-_borg_checkpoint_summaries() {
-    local registry out
-    registry=$(cat)
-    if out=$(printf '%s' "$registry" | _borg_py borg_core.link.overlay --summaries 2>/dev/null) && [[ -n "$out" ]]; then
-        printf '%s\n' "$out"
-    else
-        printf '%s' "$registry" | jq -c '.repositories |= map_values(if type == "object" then .summary = null else . end)'
-    fi
+# `_borg_registry_entry <registry-json> <repository>`: that repository's entry from a `_borg_derived_registry`
+# output the caller already holds, empty when it is not registered. Hand it to `_borg_do_switch --entry` so a pick
+# costs no second overlay call.
+_borg_registry_entry() {
+    printf '%s' "$1" | jq -c --arg p "$2" '.repositories[$p] // empty'
 }
 
-# `_borg_checkpoint_summary <repository>`: that one repository's derived summary, "" when it has none or the
-# call fails. One Python call; for the readers that hold a single entry (the switch brief, `cmd_status`).
-_borg_checkpoint_summary() {
-    _borg_py borg_core.link.overlay --summary "$1" 2>/dev/null || true
+# One repository's entry from `_borg_derived_registry`, empty when it is not registered. One overlay call.
+_borg_derived_entry() {
+    local registry
+    registry=$(_borg_derived_registry) || return 1
+    _borg_registry_entry "$registry" "$1"
 }
+
+# The registry's stored `summary` is summarize.py's transcript heuristic, written once at session end, and it is
+# stale the moment a newer checkpoint lands. No reader prints it: `borg link`, `borg next`, the switch picker, the
+# switch brief and `borg status` read the overlay above, whose `summary` is the newest checkpoint's tl;dr (else its
+# first Accomplished bullet) from `borg_core.link.overlay.with_checkpoint_summaries`, the one implementation, and
+# degrade to waiting_reason or the relative activity when there is none. A repository with no checkpoint gets NO
+# summary, never the stored one.
 
 # `_borg_clip_summary <text>`: the text as ONE line of at most 80 visible characters (the picker's budget), with the
 # three storable control characters flattened first (the picker's own flatten) and a trailing `…` standing in as the
@@ -817,13 +803,6 @@ _borg_clip_summary() {
     local text="${1//[$'\t\n\r']/ }"
     if (( ${#text} > 80 )); then text="${text:0:79}…"; fi
     printf '%s' "$text"
-}
-
-# `_borg_registry_summary <registry-json> <repository>`: the summary already derived into an overlaid registry (the
-# `_borg_next_registry` output), "" when null. Lets a caller holding that registry hand it to `_borg_do_switch
-# --summary` instead of paying a second `overlay --summary` Python call.
-_borg_registry_summary() {
-    printf '%s' "$1" | jq -r --arg p "$2" '.repositories[$p].summary // ""' 2>/dev/null || true
 }
 
 # One fail-open log row per `borg next` run (borg_core.nextpick.cli never writes stdout, exits 0).
@@ -893,7 +872,7 @@ _borg_next_chooser() {
         return 0
     fi
     _borg_next_log "$registry" 0 "" "${base[@]}" --opened "${names[idx]}" --opened-after "$(( SECONDS - start ))"
-    _borg_do_switch "${names[idx]}" --silent --summary "$(_borg_registry_summary "$registry" "${names[idx]}")"
+    _borg_do_switch "${names[idx]}" --silent --entry "$(_borg_registry_entry "$registry" "${names[idx]}")"
 }
 
 # Non-interactive surfaces for skills (no TTY): `--rows --json` (logs nothing), `--open <p> --chosen [--shown]`
@@ -915,7 +894,7 @@ _borg_next_surface() {
         esac
     done
     local registry
-    registry=$(_borg_next_registry) || return 1
+    registry=$(_borg_derived_registry) || return 1
     local -a base=(--chooser)
     (( shown )) && base+=(--shown)
     case "$mode" in
@@ -938,7 +917,7 @@ _borg_next_surface() {
             printf '%s' "$registry" | jq -e --arg p "$repository" '.repositories[$p] != null' >/dev/null 2>&1 ||
                 die "next --open: unknown repository '$repository'"
             _borg_next_log "$registry" 0 "" "${base[@]}" --opened "$repository" --unmeasured
-            _borg_do_switch "$repository" --silent --summary "$(_borg_registry_summary "$registry" "$repository")"
+            _borg_do_switch "$repository" --silent --entry "$(_borg_registry_entry "$registry" "$repository")"
             ;;
         declined)
             _borg_next_log "$registry" 0 "" "${base[@]}"
@@ -970,7 +949,7 @@ cmd_next() {
     borg_desktop_scan 2>/dev/null || true
 
     local registry
-    registry=$(_borg_next_registry) || return 1
+    registry=$(_borg_derived_registry) || return 1
 
     # Interactive chooser: only a real terminal (or the undocumented BORG_NEXT_FORCE_TTY test seam), never
     # with --switch/--pick. Everything else falls through to the unchanged paths below.
@@ -1001,6 +980,7 @@ cmd_next() {
                 (if .value.pinned == true then 200 else 0 end) +
                 (if .value.status == "waiting" then 100
                  elif .value.status == "active" then 50
+                 elif .value.status == "open" then 30
                  elif .value.status == "idle" then 10
                  else 0 end) +
                 (if .value.last_activity == null then -50 else 0 end) +
@@ -1013,7 +993,7 @@ cmd_next() {
             pinned: (.value.pinned // false),
             path: (.value.path // "null")
         }) |
-        sort_by(-.score, .last_activity) |
+        sort_by(-.score, (.last_activity | try (fromdateiso8601 | [0, -.]) catch [1, 0]), .name) |
         .[$idx] // empty
     ')
 
@@ -1043,8 +1023,8 @@ cmd_next() {
 
     # --switch / --pick mode: skip all output, switch immediately
     if (( do_switch )) || [[ -n "$pick" ]]; then
-        # The overlay already derived this row's summary from its checkpoint; hand it over, do not derive twice.
-        _borg_do_switch "$name" --silent --summary "$summary"
+        # The overlay already derived this row's status, activity and summary; hand it over, do not derive twice.
+        _borg_do_switch "$name" --silent --entry "$(_borg_registry_entry "$registry" "$name")"
         return $?
     fi
 
@@ -1086,16 +1066,9 @@ cmd_next() {
         fi
     fi
 
-    # Reaper notice — stale active/waiting sessions auto-downgraded to idle for this view
-    local reaped_count
-    reaped_count=$(printf '%s' "$registry" | jq '[.repositories[] | select(._reaped_from != null)] | length')
-    if (( reaped_count > 0 )); then
-        echo -e "\n  ${DIM}($reaped_count stale session(s) auto-downgraded to idle — run 'borg reap' to persist)${NC}"
-    fi
-
-    # Capacity warning
+    # Capacity warning. No reaper notice: a row with no live agent pane is already idle in the derived registry.
     local active_count
-    active_count=$(_borg_active_count)
+    active_count=$(printf '%s' "$registry" | _borg_active_count)
     if (( active_count > BORG_MAX_ACTIVE )); then
         echo -e "\n  ${YELLOW}WARNING:${NC} $active_count sessions need attention (limit: $BORG_MAX_ACTIVE)"
     fi
@@ -1119,11 +1092,9 @@ cmd_unpin() {
     info "Unpinned: $repository"
 }
 
-# Durably reap stale active/waiting sessions to idle. A session is stale when it
-# is active/waiting with no live tmux window AND no activity within
-# BORG_REAP_STALE_HOURS (default 12). The read path (next/ls/capacity) already
-# treats these as idle non-destructively; this command persists status=idle to
-# the corresponding state.json files (atomic write).
+# List (or with --drop-missing remove) registry entries whose directory is gone. Session status is no longer reaped:
+# every reader derives it from the live tmux panes (a dead session reads idle whatever its state file says), so this
+# command writes no state.json (docs/plans/directives/2026-12-02-derive-dont-store.md, S2).
 cmd_reap() {
     local drop_missing=0 arg
     for arg in "$@"; do
@@ -1133,21 +1104,7 @@ cmd_reap() {
         esac
     done
 
-    local reaped name from count=0
-    reaped=$(borg_reap_persist)
-    if [[ -z "$reaped" ]]; then
-        info "Nothing to reap — all active/waiting sessions are live or recent."
-    else
-        # tab-safe: name is field 1 of 2 (borg_reap_persist never emits an empty name); an empty
-        # `from` (field 2, last) cannot shift anything after it.
-        while IFS=$'\t' read -r name from; do
-            [[ -z "$name" ]] && continue
-            info "Reaped ${BOLD}$name${NC} ($from → idle) — no live session"
-            count=$((count + 1))
-        done <<< "$reaped"
-        echo
-        info "$count stale session(s) downgraded to idle (threshold: ${BORG_REAP_STALE_HOURS:-12}h)"
-    fi
+    info "Nothing to reap — session status is read from the live tmux panes."
     _borg_reap_missing "$drop_missing"
 }
 
@@ -1349,6 +1306,14 @@ cmd_resume() {
     "$bin" "$verb" "$@"
 }
 
+# borg canary --claude <binary>: gate a Claude Code CLI upgrade (changelog grep, offline suite, live probes).
+# Thin delegate to bin/borg-canary. BORG_CANARY_BIN overrides the binary (tests).
+cmd_canary() {
+    local bin="${BORG_CANARY_BIN:-$BORG_HOME/bin/borg-canary}"
+    [[ -x "$bin" ]] || die "borg-canary not found at $bin"
+    BORG_HOME="$BORG_HOME" "$bin" "$@"
+}
+
 cmd_down() {
     info "Severing link to the Collective..."
 
@@ -1416,8 +1381,9 @@ cmd_tidy() {
     local stale_threshold=$(( 48 * 3600 ))
     local candidates=()
 
+    # Stale by DERIVED last touched (newest commit or unmarked checkpoint), not the copy `borg add`/`scan` seeded.
     local registry
-    registry=$(borg_registry_read)
+    registry=$(_borg_derived_registry) || return 1
     local name last epoch_last diff
 
     while IFS= read -r name; do
@@ -1877,10 +1843,10 @@ EOF
 }
 
 _borg_orchestrator_context() {
-    # No per-repository summary reaches this prompt any more (the roster moved to the SessionStart hook), so the
-    # checkpoint-summary overlay is not run: only status, last_activity and path are read.
+    # No per-repository summary reaches this prompt any more (the roster moved to the SessionStart hook): only the
+    # derived status, last_activity and path are read. A failed overlay (reported on stderr) leaves the time alone.
     local registry
-    registry=$(borg_registry_with_state)
+    registry=$(_borg_derived_registry) || registry='{"repositories":{}}'
     local now
     now=$(date '+%Y-%m-%d %H:%M %Z')
 
@@ -1898,8 +1864,9 @@ _borg_orchestrator_context() {
         sort_by(
             if .value.status == "waiting" then 0
             elif .value.status == "active" then 1
-            elif .value.status == "idle" then 2
-            else 3 end
+            elif .value.status == "open" then 2
+            elif .value.status == "idle" then 3
+            else 4 end
         ) | .[0:3] | .[].key
     ')
 
@@ -2820,13 +2787,13 @@ CONF
         if _borg_ensure_state_gitignored "$_proj_path"; then
             info "  Added .borg/state.json to ${_proj_path##*/}/.gitignore"
         fi
-        # Initialise an empty state.json if one doesn't exist yet.
-        # Either location existing counts as initialised; the write goes to the per-repository state-root path.
+        # Initialise an empty state.json if one doesn't exist yet: hook-owned fields only (last touched and dirty are
+        # derived at read time). Either location existing counts as initialised; the write goes to the state root.
         local _sf=""
         _sf=$(borg_state_read_path "$_proj_path" "$_proj_repo")
         if [[ ! -f "$_sf" ]]; then
             borg_state_write "$_proj_path" \
-                '{"status":"idle","last_activity":null,"claude_session_id":null,"has_uncommitted_changes":false,"waiting_reason":null,"notify_origin":"host"}' \
+                '{"status":"idle","claude_session_id":null,"waiting_reason":null,"notify_origin":"host"}' \
                 "$_proj_repo"
             info "  Initialised state.json for ${_proj_path##*/}"
         fi
@@ -2912,19 +2879,81 @@ cmd_start() {
     local root
     root=$(git rev-parse --show-toplevel 2>/dev/null) || root="$PWD"
 
-    local plan="$root/PROJECT_PLAN.md"
-    [[ -f "$plan" ]] && die "already in-flight: $plan — assimilate or sever first"
-
     slug="${slug%.md}"
     local rel="docs/plans/directives/$slug.md"
     [[ -f "$root/$rel" ]] || die "no such directive: $root/$rel"
 
-    if git -C "$root" ls-files --error-unmatch "$rel" &>/dev/null; then
-        (cd "$root" && git mv "$rel" PROJECT_PLAN.md)
+    # PROJECT_PLAN.md is never tracked (#538): it is a relative link to the in-flight directive, so editing the plan
+    # edits the directive, and the directive is what gets tracked, merged and later archived.
+    local plan="$root/PROJECT_PLAN.md"
+    local lnflags=""
+    # What the link means is the resolver's call (lib/plan-resolve.sh), so this agrees with every reader: an absolute
+    # or ./ spelling of the same directive is already linked, and any spelling of a link into assimilated/ is finished.
+    if [[ -L "$plan" && ! -e "$plan" ]]; then
+        # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
+        info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
+        lnflags="-sfn"
+    elif [[ -L "$plan" || -e "$plan" ]]; then
+        if ! _borg_plan_resolve "$root" >/dev/null; then
+            # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion
+            # may replace it.
+            info "replacing finished plan link -> $(readlink "$plan")"
+            lnflags="-sfn"
+        elif [[ -L "$plan" && "$(_borg_plan_inflight "$root")" == "$(_borg_phys_path "$root/$rel")" ]]; then
+            :
+        else
+            die "already in-flight: $plan — assimilate or sever first"
+        fi
     else
-        mv "$root/$rel" "$plan"
+        lnflags="-s"
     fi
-    info "in-flight: PROJECT_PLAN.md (was $rel)"
+    # A failed ln (unwritable directory, say) must not fall through to the in-flight line: no link, no claim. An
+    # explicit return, not errexit, so the failure holds when a caller suspends `set -e`.
+    if [[ -n "$lnflags" ]] && ! ln "$lnflags" "$rel" "$plan"; then
+        echo -e "${RED}▸ ERROR:${NC} could not create the plan link $plan -> $rel" >&2
+        return 1
+    fi
+
+    # info/exclude lives in the shared git dir, so one line covers every worktree of the clone with no .gitignore edit.
+    local exclude
+    exclude=$(git -C "$root" rev-parse --git-path info/exclude 2>/dev/null) || exclude=""
+    if [[ -n "$exclude" ]]; then
+        [[ "$exclude" == /* ]] || exclude="$root/$exclude"
+        mkdir -p "${exclude:h}"
+        if ! grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null; then
+            # A file with no trailing newline would swallow the entry into its last line (`*.swp/PROJECT_PLAN.md`).
+            [[ -s "$exclude" && -n "$(tail -c1 "$exclude")" ]] && print -r -- '' >> "$exclude"
+            print -r -- '/PROJECT_PLAN.md' >> "$exclude"
+        fi
+    fi
+    info "in-flight: PROJECT_PLAN.md -> $rel"
+}
+
+# cmd_plan: the plan-lifecycle helpers a skill needs, as one named command so a skill never sources a lib by a
+# repository-relative path (only borg-collective has lib/) and never needs a command substitution to feed one helper
+# into another. Each verb prints its answer on stdout and keeps the helper's exit status.
+cmd_plan() {
+    local verb="${1:-}"
+    source "$BORG_HOME/lib/promote-next.sh"
+    case "$verb" in
+        slug)
+            [[ -n "${2:-}" ]] || die "usage: borg plan slug <plan-file>"
+            _borg_plan_declared_slug "$2" ;;
+        children)
+            [[ -n "${2:-}" ]] || die "usage: borg plan children <directives-dir> <slug>"
+            _borg_child_directives "$2" "${3:-}" ;;
+        directive)
+            [[ -n "${2:-}" ]] || die "usage: borg plan directive <repository-root>"
+            _borg_plan_inflight "$2" ;;
+        next)
+            [[ -n "${2:-}" ]] || die "usage: borg plan next <directives-dir> [<shipped-plan-file> [<root>]]"
+            _borg_promote_next_decide "$2" "${3:-}" "${4:-}" ;;
+        unlink-shipped)
+            [[ -n "${2:-}" && -n "${3:-}" ]] || die "usage: borg plan unlink-shipped <repository-root> <slug>"
+            _borg_plan_unlink_shipped "$2" "$3" ;;
+        *)
+            die "usage: borg plan slug|children|directive|next|unlink-shipped ..." ;;
+    esac
 }
 
 # cmd_store_secret: store a secret in macOS Keychain and wire it to secrets.zsh.
@@ -3915,7 +3944,13 @@ cmd_help() {
     window <p> [short]  Show (or set) a repository's short tmux window name
     down                Tear down everything: containers, windows, session
     regenerate          Archive stale repositories (idle >48h)
-    start <slug>        Promote a directive to PROJECT_PLAN.md (one in-flight per repository)
+    start <slug>        Link PROJECT_PLAN.md to a directive (one in-flight per repository)
+    plan <verb>         Plan helpers for skills, one verb each:
+                          slug <file>                    Declared Plan-slug of a plan
+                          children <dir> <slug>          Directives still parented to a plan
+                          directive <root>               The in-flight directive of a repository
+                          next <dir> [shipped] [root]    Step 4c outcome: AUTO, ASK or NOOP
+                          unlink-shipped <root> <slug>   Remove a shipped plan's link
     setup               Register Claude Code hooks, skills, and config
     checkpoint-name     Print the collision-proof filename stem for a new checkpoint
     checkpoint-prepare  Print every input /borg-link-up needs in one call (read-only, always exit 0)
@@ -3923,6 +3958,7 @@ cmd_help() {
     version             Print the installed borg version (alias: --version, -V)
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
+    canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -3931,12 +3967,13 @@ cmd_help() {
     nanoprobes          List recent nanoprobe (subagent) runs (alias: np)
     nanoprobe-log <id>  Show transcript for a nanoprobe run (id prefix matches)
     spend               Main-vs-subagent spend split + trend (this machine; --project/--by-model/--last)
-                          --session <id> [--since T] [--until T] [--json] [--cross-check]   live cost report for one session
+                          --session <id> [--since T] [--until T] [--json] [--cross-check]
+                                                         live cost report for one session
     pr <verb>           PR check/merge verbs over gh (exit code = verdict; JSON when piped)
                           gate <n> [--repo R] [--wait]   0 green, 1 failing, 2 pending, 3 cancelled w/o runner
                           merge-train <n...> [--dry-run] Update, wait, rerun once, merge in order; MERGES:
                                                          human or orchestrator main loop only, NEVER agents
-    reap [--drop-missing]  Persist idle to stale sessions; list (or drop) entries whose directory is gone
+    reap [--drop-missing]  List (or drop) entries whose directory is gone; status is derived, never reaped
     reap-worktrees [--dry-run] [p]  Remove stale/merged (incl. squash) nanoprobe worktrees
     doctor              Verify the 4 launchd agents + headless claude -p reachability
     help                Show this message
@@ -4587,9 +4624,11 @@ case "${1:-help}" in
     setup)    _borg_setup_route "${@:2}" ;;
     store-secret) cmd_store_secret "${@:2}" ;;
     start)    cmd_start "${@:2}" ;;
+    plan)     cmd_plan "${@:2}" ;;
     focus)    cmd_focus "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;
+    canary)         cmd_canary "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
     spend)          cmd_spend "${@:2}" ;;

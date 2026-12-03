@@ -35,6 +35,7 @@ case "$1" in
     list-windows)
         printf '%s\n' $TMUX_MOCK_WINDOWS ;;
     list-panes)
+        [[ " $* " == *" -a "* ]] && { printf '%s\n' "${TMUX_MOCK_PANES:-}"; exit 0; }
         echo "0 %1" ;;
     display-message)
         echo "${TMUX_MOCK_CURRENT:-mock-window}" ;;
@@ -49,22 +50,34 @@ _selected() {
     grep "tmux select-window" "$TRACE" | sed 's/.*-t borg://'
 }
 
-# Seven repositories, all waiting so each one is a row. Their activity runs OLDEST FIRST in the order the NO-MAP
-# ranking prints them (waiting ties go to the oldest), which is the reverse of the compass order below.
+# Seven repositories, all waiting so each one is a row. Their activity runs NEWEST FIRST in the order the NO-MAP
+# ranking prints them (waiting ties go to the newest), which is the reverse of the compass order below.
+#
+# Status and last activity are DERIVED (derive-dont-store S1, borg_core/link/facts.py), so the fixture supplies
+# their owners and the registry carries neither date: each directory's one commit is dated on its day, and a
+# live `claude` pane in each (`tmux list-panes -a`) is what keeps the hook word `waiting`. The dates were
+# reversed when the tie-break flipped from oldest to newest first, so every order below is the one it was.
 _write_registry() {
-    local name
+    local name day=0
+    TMUX_MOCK_PANES=""
     for name in on-leg late soon far undated frozen unmapped; do
+        day=$((day + 1))
         mkdir -p "${BATS_TEST_TMPDIR}/p/${name}"
+        git -C "${BATS_TEST_TMPDIR}/p/${name}" init -q
+        GIT_AUTHOR_DATE="2026-01-0${day}T10:00:00Z" GIT_COMMITTER_DATE="2026-01-0${day}T10:00:00Z" \
+            git -C "${BATS_TEST_TMPDIR}/p/${name}" commit -q --allow-empty -m "${name} on day ${day}"
+        TMUX_MOCK_PANES+=$'claude\t'"${BATS_TEST_TMPDIR}/p/${name}"$'\n'
     done
+    export TMUX_MOCK_PANES
     cat > "$BORG_REGISTRY" <<JSON
 {"repositories": {
-  "unmapped": {"path":"${BATS_TEST_TMPDIR}/p/unmapped","status":"waiting","tmux_window":"w-unmapped","last_activity":"2026-01-01T10:00:00Z"},
-  "frozen":   {"path":"${BATS_TEST_TMPDIR}/p/frozen","status":"waiting","tmux_window":"w-frozen","last_activity":"2026-01-02T10:00:00Z"},
-  "undated":  {"path":"${BATS_TEST_TMPDIR}/p/undated","status":"waiting","tmux_window":"w-undated","last_activity":"2026-01-03T10:00:00Z"},
-  "far":      {"path":"${BATS_TEST_TMPDIR}/p/far","status":"waiting","tmux_window":"w-far","last_activity":"2026-01-04T10:00:00Z"},
-  "soon":     {"path":"${BATS_TEST_TMPDIR}/p/soon","status":"waiting","tmux_window":"w-soon","last_activity":"2026-01-05T10:00:00Z"},
-  "late":     {"path":"${BATS_TEST_TMPDIR}/p/late","status":"waiting","tmux_window":"w-late","last_activity":"2026-01-06T10:00:00Z"},
-  "on-leg":   {"path":"${BATS_TEST_TMPDIR}/p/on-leg","status":"waiting","tmux_window":"w-on-leg","last_activity":"2026-01-07T10:00:00Z"}
+  "unmapped": {"path":"${BATS_TEST_TMPDIR}/p/unmapped","status":"waiting","tmux_window":"w-unmapped"},
+  "frozen":   {"path":"${BATS_TEST_TMPDIR}/p/frozen","status":"waiting","tmux_window":"w-frozen"},
+  "undated":  {"path":"${BATS_TEST_TMPDIR}/p/undated","status":"waiting","tmux_window":"w-undated"},
+  "far":      {"path":"${BATS_TEST_TMPDIR}/p/far","status":"waiting","tmux_window":"w-far"},
+  "soon":     {"path":"${BATS_TEST_TMPDIR}/p/soon","status":"waiting","tmux_window":"w-soon"},
+  "late":     {"path":"${BATS_TEST_TMPDIR}/p/late","status":"waiting","tmux_window":"w-late"},
+  "on-leg":   {"path":"${BATS_TEST_TMPDIR}/p/on-leg","status":"waiting","tmux_window":"w-on-leg"}
 }}
 JSON
 }
@@ -105,7 +118,7 @@ _row_repositories() {
     [ "$(printf '%s' "$output" | _row_repositories)" = "on-leg late soon far undated unmapped frozen" ]
 }
 
-@test "next --rows --json: with no map the order is the one it always was (oldest waiting first)" {
+@test "next --rows --json: with no map the order is the plain ranking (newest waiting first)" {
     _write_registry
     BORG_MAP_DIR="${BATS_TEST_TMPDIR}/no-such-map" run bash -c "zsh \"$BORG\" next --rows --json --local --all 2>/dev/null"
     [ "$status" -eq 0 ]
@@ -161,7 +174,7 @@ _destination_with_target() {
     [ "$(_selected)" = "w-on-leg" ]
 }
 
-@test "next --switch: with no map the non-interactive choice is the oldest waiting, as before" {
+@test "next --switch: with no map the non-interactive choice is the newest waiting" {
     _write_registry
     BORG_MAP_DIR="${BATS_TEST_TMPDIR}/no-such-map" run zsh "$BORG" next --switch
     [ "$status" -eq 0 ]
@@ -186,9 +199,11 @@ _destination_with_target() {
     [[ "$output" == *"Next up: on-leg"* ]]
 }
 
-# A registry whose last_activity is a NUMBER on one entry and ISO strings on the rest raises a TypeError inside the
-# Python ranking. `--top` used to swallow it (exit 0, no output) and `borg next` printed "All clear" over a registry
-# full of rows; now `--top` fails and the jq ranking answers, so the repositories are still listed.
+# A registry whose last_activity is a NUMBER on one entry and ISO strings on the rest used to raise a TypeError
+# inside the Python ranking; `--top` swallowed it (exit 0, no output) and `borg next` printed "All clear" over a
+# registry full of rows. Since derive-dont-store S1 the overlay REPLACES every stored last_activity with the derived
+# one and the ranking reads a non-ISO value as "never", so this registry no longer raises; the case below still
+# pins that a stored value of the wrong type cannot blank the list. What raises now is in the `--top` case.
 _write_registry_with_mixed_activity() {
     local name
     for name in on-leg late soon; do
@@ -203,8 +218,12 @@ _write_registry_with_mixed_activity() {
 JSON
 }
 
+# A registry entry that is not an object raises an AttributeError inside the ranking (the numeric last_activity that
+# used to trigger this now parses to "never").
 @test "next --top: a registry that raises inside the ranking exits non-zero with one reason line on stderr" {
     _write_registry_with_mixed_activity
+    jq '.repositories.broken = "not-an-object"' "$BORG_REGISTRY" > "${BORG_REGISTRY}.new"
+    mv "${BORG_REGISTRY}.new" "$BORG_REGISTRY"
     export BORG_MAP_DIR="${BATS_TEST_TMPDIR}/no-such-map"
     run bash -c "PYTHONPATH=\"${BATS_TEST_DIRNAME}/..\" python3 -m borg_core.nextpick.cli --top 0 < \"$BORG_REGISTRY\" 2>&1 >/dev/null"
     [ "$status" -eq 1 ]

@@ -6,13 +6,15 @@
 #   PreToolUse  ExitPlanMode  : exit 2 with a borg-plan message when the plan lacks Acceptance Criteria, Scope
 #                               Boundaries (or a "NOT building" line) or a "- Plan-slug:" line (gate).
 #
-# The accepted plan is written to docs/plans/PROJECT_PLAN.md by borg-plan-promote.sh (its Cortex branch), not here.
+# The accepted plan is written to docs/plans/directives/<slug>.md by borg-plan-promote.sh (its Cortex branch), not
+# here; `borg start` then links PROJECT_PLAN.md to it.
 # Not registered for Claude Code (build-plugin.sh does not ship it): `borg setup` registers it in Cortex's hooks.json
 # with tool-name matchers. Cortex payloads name the tools EnterPlanMode/ExitPlanMode; the lowercase forms are accepted too.
 # permission_mode stays "default" in Cortex plan mode, so nothing here branches on it.
 #
 # No-op (exit 0, no output) in the Queen session, outside a git repo, when docs/plans/PROJECT_PLAN.md or the root
-# PROJECT_PLAN.md already exists, and when BORG_PLAN_GATE=off. Fails open on any unexpected condition; the only
+# PROJECT_PLAN.md already exists (the root one is usually a link to a directive; the gate's -f treats a dangling link
+# as no plan), and when BORG_PLAN_GATE=off. Fails open on any unexpected condition; the only
 # non-zero exit is the gate's deliberate exit 2.
 # Evidence and design: docs/plans/directives/2026-10-22-borg-plan-in-cortex-plan-mode.md
 
@@ -57,11 +59,24 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # <<< borg-hooks.sh
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# >>> plan-resolve.sh: the shared plan resolver; build-plugin.sh inlines the lib here
+_borg_plan_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_plan_dir" == "${BASH_SOURCE[0]}" ]] && _borg_plan_dir=.
+_borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
+[[ -f "$_borg_plan_lib" ]] || _borg_plan_lib="${HOME}/.claude/lib/plan-resolve.sh"
+# shellcheck source=../lib/plan-resolve.sh
+if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
+# <<< plan-resolve.sh
+declare -F _borg_plan_resolve >/dev/null || exit 0
+
 [[ "$(_borg_session_mode "$CWD")" == "orchestrator" ]] && exit 0
 
 REPO_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || true)
 [[ -z "$REPO_ROOT" ]] && exit 0
-if [[ -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" || -f "${REPO_ROOT}/PROJECT_PLAN.md" ]]; then
+# The plan as the shared resolver sees it (a linked worktree has the branch's copy of the in-flight directive; a
+# finished plan is no plan), or the legacy docs/plans/PROJECT_PLAN.md.
+_plan_file=$(_borg_plan_resolve "$REPO_ROOT" || true)
+if [[ -f "${REPO_ROOT}/docs/plans/PROJECT_PLAN.md" || ( -n "$_plan_file" && -f "$_plan_file" ) ]]; then
     exit 0
 fi
 

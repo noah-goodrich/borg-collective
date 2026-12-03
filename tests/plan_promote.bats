@@ -124,8 +124,16 @@ setup() {
     mkdir -p "${BORG_TEST_HOME}/.claude/lib"
     cp "$LIB" "${BORG_TEST_HOME}/.claude/lib/borg-hooks.sh"
 
-    PLAN_PRIMARY="${FAKE_REPO}/docs/plans/PROJECT_PLAN.md"
+    # The hook links through `borg start` (one link creator): put a borg on the PATH the hook searches first.
+    mkdir -p "${BORG_TEST_HOME}/.local/bin"
+    printf '#!/bin/sh\nexec zsh "%s" "$@"\n' "${BATS_TEST_DIRNAME}/../borg.zsh" > "${BORG_TEST_HOME}/.local/bin/borg"
+    chmod +x "${BORG_TEST_HOME}/.local/bin/borg"
+
+    # #538: a promotion writes a directive and links PROJECT_PLAN.md to it. PLAN_PRIMARY is the link (the file the
+    # session and the planstate engine open); PLAN_LEGACY is the pre-#538 spot, still honoured as "a plan exists".
+    PLAN_PRIMARY="${FAKE_REPO}/PROJECT_PLAN.md"
     PLAN_FALLBACK="${FAKE_REPO}/PROJECT_PLAN.md"
+    PLAN_LEGACY="${FAKE_REPO}/docs/plans/PROJECT_PLAN.md"
 }
 
 # ── Helper to run the hook with controlled HOME ───────────────────────────────
@@ -220,14 +228,15 @@ _run_hook_split() {
 @test "plan_promote: existing PROJECT_PLAN at docs/plans/ → no overwrite, exits 0" {
     _write_jsonl_with_plan "$JSONL_PATH" "# New Plan\n\nThis should not overwrite."
     mkdir -p "${FAKE_REPO}/docs/plans"
-    printf '# Existing Plan\n' > "$PLAN_PRIMARY"
+    printf '# Existing Plan\n' > "$PLAN_LEGACY"
 
     input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")
     _run_hook "$input"
 
     [ "$status" -eq 0 ]
-    grep -q "Existing Plan" "$PLAN_PRIMARY"
-    ! grep -q "New Plan" "$PLAN_PRIMARY"
+    grep -q "Existing Plan" "$PLAN_LEGACY"
+    ! grep -q "New Plan" "$PLAN_LEGACY"
+    [ ! -e "$PLAN_PRIMARY" ]
 }
 
 @test "plan_promote: existing PROJECT_PLAN at repo root → no write, exits 0" {
@@ -238,7 +247,8 @@ _run_hook_split() {
     _run_hook "$input"
 
     [ "$status" -eq 0 ]
-    [ ! -f "$PLAN_PRIMARY" ]
+    [ ! -L "$PLAN_PRIMARY" ]
+    [ ! -d "${FAKE_REPO}/docs/plans/directives" ]
 }
 
 @test "plan_promote: no ExitPlanMode in transcript → no write, exits 0" {
@@ -307,6 +317,53 @@ _run_hook_split() {
 
     [ "$status" -eq 0 ]
     [ ! -f "$PLAN_PRIMARY" ]
+}
+
+# A skill under ~/.claude is a symlink into a repository (a plugin source tree). Its PHYSICAL path is a repository
+# path, so the skip must test the path as the caller named it, before the physical resolution.
+_link_skill_into_repo() {
+    mkdir -p "${FAKE_REPO}/skills/foo" "${BORG_TEST_HOME}/.claude/skills"
+    touch "${FAKE_REPO}/skills/foo/SKILL.md"
+    ln -s "${FAKE_REPO}/skills/foo" "${BORG_TEST_HOME}/.claude/skills/foo"
+}
+
+@test "plan_promote: a ~/.claude skill symlinked into the repository is skipped, not promoted" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Must not promote for a symlinked skill"
+    _link_skill_into_repo
+
+    input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${BORG_TEST_HOME}/.claude/skills/foo/SKILL.md")
+    _run_hook "$input"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$PLAN_PRIMARY" ]
+    [ ! -d "${FAKE_REPO}/docs/plans/directives" ]
+}
+
+@test "plan_promote: a symlinked HOME skips, whichever spelling of HOME the path uses" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Must not promote under a symlinked HOME"
+    _link_skill_into_repo
+    local home_link="${BATS_TEST_TMPDIR}/homelink" home_phys target
+    ln -s "$BORG_TEST_HOME" "$home_link"
+    home_phys=$(cd -P "$BORG_TEST_HOME" && pwd -P)
+
+    for target in "${home_link}/.claude/skills/foo/SKILL.md" "${home_phys}/.claude/skills/foo/SKILL.md"; do
+        input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")
+        HOME="$home_link" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" run bash "$HOOK" <<< "$input"
+        [ "$status" -eq 0 ]
+        [ ! -e "$PLAN_PRIMARY" ] || { echo "promoted for ${target}"; false; }
+    done
+}
+
+@test "plan_promote: an ordinary repository skill file still promotes" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan\n\nA repository file is not global config."
+    mkdir -p "${FAKE_REPO}/skills/foo"
+    touch "${FAKE_REPO}/skills/foo/SKILL.md"
+
+    input=$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/skills/foo/SKILL.md")
+    _run_hook "$input"
+
+    [ "$status" -eq 0 ]
+    [ -f "$PLAN_PRIMARY" ]
 }
 
 @test "plan_promote: docs/plans/ directory created if missing" {
@@ -453,16 +510,18 @@ _cortex_accepted() {
 
 @test "plan_promote cortex: an existing PROJECT_PLAN.md at either location is never overwritten" {
     mkdir -p "${FAKE_REPO}/docs/plans"
-    printf '# Existing Plan\n' > "$PLAN_PRIMARY"
+    printf '# Existing Plan\n' > "$PLAN_LEGACY"
     _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan_a.md")")"
     [ "$status" -eq 0 ]
-    [ "$(cat "$PLAN_PRIMARY")" = "# Existing Plan" ]
+    [ "$(cat "$PLAN_LEGACY")" = "# Existing Plan" ]
+    [ ! -e "$PLAN_PRIMARY" ]
 
-    rm -f "$PLAN_PRIMARY"
+    rm -f "$PLAN_LEGACY"
     printf '# Root Plan\n' > "$PLAN_FALLBACK"
     _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan_a.md")")"
     [ "$status" -eq 0 ]
-    [ ! -f "$PLAN_PRIMARY" ]
+    [ "$(cat "$PLAN_FALLBACK")" = "# Root Plan" ]
+    [ ! -d "${FAKE_REPO}/docs/plans/directives" ]
 }
 
 @test "plan_promote cortex: the Queen session and a non-git directory write nothing" {
@@ -494,6 +553,37 @@ _cortex_accepted() {
     ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
 }
 
+@test "plan_promote cortex: an existing declared directive is kept, the plan is written beside it and linked" {
+    mkdir -p "${FAKE_REPO}/.cortex/plans" "${FAKE_REPO}/docs/plans/directives"
+    printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    printf 'agent wrote this\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md"
+    local resp
+    resp="$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")"
+    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$resp")"
+
+    [ "$status" -eq 0 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/2026-10-22-widgets-discount-[0-9]{6}\.md$ ]]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md")" = "agent wrote this" ]
+    grep -q "Add a discount" "${FAKE_REPO}/$(readlink "$PLAN_PRIMARY")"
+    grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+}
+
+@test "plan_promote cortex: a failing borg start leaves the directive, still syncs the team plan, rc 0" {
+    mkdir -p "${FAKE_REPO}/.cortex/plans"
+    printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+    local resp
+    resp="$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")"
+    _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$resp")"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md" ]
+    [ ! -e "$PLAN_PRIMARY" ]
+    grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+    ! grep -q "native Cortex plan" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
+}
+
 @test "plan_promote cortex: the underscore plan_<timestamp>.md Cortex writes itself is never touched" {
     mkdir -p "${FAKE_REPO}/.cortex/plans"
     printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan_2026-10-22_0900.md"
@@ -520,7 +610,7 @@ _cortex_accepted() {
 
 @test "plan_promote cortex: no team plan file is written when PROJECT_PLAN.md already exists" {
     mkdir -p "${FAKE_REPO}/.cortex/plans" "${FAKE_REPO}/docs/plans"
-    printf '# Existing Plan\n' > "$PLAN_PRIMARY"
+    printf '# Existing Plan\n' > "$PLAN_LEGACY"
     printf 'native Cortex plan\n' > "${FAKE_REPO}/.cortex/plans/plan-task42.md"
     _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$(_cortex_accepted "$FAKE_REPO/.cortex/plans/plan-task42.md")")"
 
@@ -539,4 +629,427 @@ _cortex_accepted() {
     [ "$status" -eq 0 ]
     [ ! -f "$PLAN_PRIMARY" ]
     [ -z "$output" ]
+}
+
+# ── #538: the plan is a link to a directive, never a tracked file ─────────────
+
+@test "plan_promote: writes the directive and a relative, excluded PROJECT_PLAN.md link" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# My Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ -L "$PLAN_PRIMARY" ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-widgets.md" ]
+    grep -q "My Plan" "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+    [ ! -e "$PLAN_LEGACY" ]
+    git -C "$FAKE_REPO" check-ignore -q PROJECT_PLAN.md
+    [ "$(grep -cxF /PROJECT_PLAN.md "${FAKE_REPO}/.git/info/exclude")" -eq 1 ]
+}
+
+@test "plan_promote: a plan with no Plan-slug gets a dated fallback directive name" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plain Plan\n\nNo slug here."
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]]
+}
+
+@test "plan_promote: a dangling PROJECT_PLAN.md link is no plan: it is replaced by the promotion" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# New Plan\n\n- Plan-slug: `2026-11-25-fresh`'
+    ln -s docs/plans/directives/gone.md "$PLAN_PRIMARY"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-fresh.md" ]
+    [ -e "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a live link into docs/plans/assimilated/ is a finished plan: Gate 4 lets the promotion through" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Next Plan\n\n- Plan-slug: `2026-11-25-next`'
+    mkdir -p "${FAKE_REPO}/docs/plans/assimilated"
+    printf '# done\n' > "${FAKE_REPO}/docs/plans/assimilated/2026-11-01-done.md"
+    ln -s docs/plans/assimilated/2026-11-01-done.md "$PLAN_PRIMARY"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-next.md" ]
+}
+
+@test "plan_promote: a linked worktree whose branch has the directive has the plan, one without does not" {
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# in flight\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-01-thing.md"
+    git -C "$FAKE_REPO" add -A
+    git -C "$FAKE_REPO" commit -q -m directive
+    ln -s docs/plans/directives/2026-11-01-thing.md "$PLAN_PRIMARY"
+    local name wt
+    for name in with without; do
+        wt="${BATS_TEST_TMPDIR}/${name}"
+        git -C "$FAKE_REPO" worktree add -q -b "$name" "$wt" "$([ "$name" = with ] && echo HEAD || echo HEAD~1)"
+        mkdir -p "${BORG_TEST_HOME}/.claude/projects/${wt//\//-}"
+        _write_jsonl_with_plan "${BORG_TEST_HOME}/.claude/projects/${wt//\//-}/${SESSION_ID}.jsonl" \
+            $'# Fresh\n\n- Plan-slug: `2026-11-25-fresh`'
+        _run_hook "$(_make_edit_input "$SESSION_ID" "$wt" "${wt}/src/main.py")"
+        [ "$status" -eq 0 ]
+    done
+    [ ! -e "${BATS_TEST_TMPDIR}/with/PROJECT_PLAN.md" ]
+    [ -L "${BATS_TEST_TMPDIR}/without/PROJECT_PLAN.md" ]
+}
+
+@test "plan_promote: a Write to a docs/plans/directives file is the creator, so the hook does nothing" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+    [ ! -e "$PLAN_PRIMARY" ]
+
+    local target="${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md" ]
+    [ ! -L "$PLAN_PRIMARY" ]
+    [ -z "$output" ]
+}
+
+@test "plan_promote: a declared slug names the directive exactly, no date prefix added" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/widgets.md" ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
+}
+
+@test "plan_promote: an unsafe declared slug falls back to the dated name" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: ../../escape'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]]
+    [ ! -e "${FAKE_REPO}/escape.md" ]
+}
+
+@test "plan_promote: a declared slug naming a DIFFERENT existing directive keeps it and writes the approved plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'older plan\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md")" = "older plan" ]
+    local linked
+    linked="$(readlink "$PLAN_PRIMARY")"
+    [[ "$linked" =~ ^docs/plans/directives/2026-11-25-widgets-[0-9]{6}\.md$ ]]
+    grep -q "APPROVED TEXT" "${FAKE_REPO}/${linked}"
+    git -C "$FAKE_REPO" check-ignore -q PROJECT_PLAN.md
+    local msg
+    msg="$(printf '%s' "$HOOK_OUT" | jq -r .systemMessage)"
+    _has "$msg" "$linked"
+    _has "$msg" "2026-11-25-widgets.md already exists"
+}
+
+@test "plan_promote: a declared slug whose directive already holds the approved plan is linked as it stands" {
+    local plan=$'# Plan\n\n- Plan-slug: `2026-11-25-widgets`\n\nAPPROVED TEXT'
+    _write_jsonl_with_plan "$JSONL_PATH" "$plan"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '%s\n' "$plan" > "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md"
+
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-25-widgets.md" ]
+    _has "$(printf '%s' "$HOOK_OUT" | jq -r .systemMessage)" "already holds the approved plan"
+}
+
+@test "plan_promote: a link that fails after the directive is written says so and names borg start, rc 0" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
+    [ ! -e "$PLAN_PRIMARY" ]
+    local msg
+    msg="$(printf '%s' "$HOOK_OUT" | jq -r .systemMessage)"
+    _has "$msg" "docs/plans/directives/widgets.md"
+    _has "$msg" "not linked"
+    _has "$msg" "borg start widgets"
+}
+
+@test "plan_promote: an Edit to an EXISTING directive file does not skip promotion" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'other\n' > "${FAKE_REPO}/docs/plans/directives/other.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/other.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/widgets.md" ]
+}
+
+@test "plan_promote: without borg on PATH the directive is written, nothing is linked, rc 0" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    rm "${BORG_TEST_HOME}/.local/bin/borg"
+    local jq_dir="${BATS_TEST_TMPDIR}/jqbin"
+    mkdir -p "$jq_dir"
+    ln -s "$(command -v jq)" "$jq_dir/jq"
+    ln -s "$(command -v python3)" "$jq_dir/python3"
+    ln -s "$(command -v git)" "$jq_dir/git"
+
+    local input
+    input="$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    mkdir -p "${BATS_TEST_TMPDIR}/emptybin"
+    HOME="$BORG_TEST_HOME" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" PATH="$jq_dir:/usr/bin:/bin" \
+        BORG_PLAN_PROMOTE_PATH="${BATS_TEST_TMPDIR}/emptybin" run /bin/bash "$HOOK" <<< "$input"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/widgets.md" ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: BORG_PLAN_PROMOTE_PATH stands in for the prepended dirs, so a borg there is the one used" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+    rm "${BORG_TEST_HOME}/.local/bin/borg"
+    mkdir -p "${BATS_TEST_TMPDIR}/fakeprepend"
+    printf '#!/bin/sh\necho "$@" > "%s/borg-called"\n' "$BATS_TEST_TMPDIR" > "${BATS_TEST_TMPDIR}/fakeprepend/borg"
+    chmod +x "${BATS_TEST_TMPDIR}/fakeprepend/borg"
+
+    local input
+    input="$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    HOME="$BORG_TEST_HOME" BORG_ORCHESTRATOR_ROOT="${BORG_TEST_HOME}/dev" \
+        BORG_PLAN_PROMOTE_PATH="${BATS_TEST_TMPDIR}/fakeprepend" run bash "$HOOK" <<< "$input"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/borg-called")" = "start widgets" ]
+}
+
+# A relative file_path (Cortex, or Claude's Edit in some cases) is relative to the payload cwd.
+@test "plan_promote: a relative or ./ directive path is still the creator (Claude and Cortex shapes)" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: `2026-11-25-widgets`'
+
+    local tool rel
+    for tool in Write Edit write edit; do
+        for rel in docs/plans/directives/2026-11-25-widgets.md ./docs/plans/directives/2026-11-25-widgets.md \
+            src/../docs/plans/directives/2026-11-25-widgets.md; do
+            _run_hook "$(_make_tool_input "$tool" "$SESSION_ID" "$FAKE_REPO" "$rel")"
+            [ "$status" -eq 0 ]
+            [ ! -e "${FAKE_REPO}/docs/plans/directives" ] || { echo "promoted on $tool $rel"; return 1; }
+            [ ! -L "$PLAN_PRIMARY" ] || { echo "linked on $tool $rel"; return 1; }
+        done
+    done
+}
+
+@test "plan_promote: a relative path to an ordinary file inside the repo still promotes" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_tool_input write "$SESSION_ID" "$FAKE_REPO" "src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a relative path that leaves the repo does not promote" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets'
+
+    _run_hook "$(_make_tool_input write "$SESSION_ID" "$FAKE_REPO" "../outside/file.py")"
+
+    [ "$status" -eq 0 ]
+    [ ! -e "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a declared slug ending in .md names x.md, not x.md.md, and links it" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: 2026-11-29-foo.md'
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ -f "${FAKE_REPO}/docs/plans/directives/2026-11-29-foo.md" ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives/2026-11-29-foo.md.md" ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-29-foo.md" ]
+}
+
+@test "plan_promote: an undeclared plan promoted twice while the link fails leaves ONE directive" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plain Plan\n\nNo slug here."
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/other.py")"
+    [ "$status" -eq 0 ]
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+}
+
+@test "plan_promote: a different undeclared plan the same day still gets its own file" {
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan A\n\nFirst."
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plan B\n\nSecond."
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+    [ "$status" -eq 0 ]
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+}
+
+@test "plan_promote: the hook keeps no link or exclude code of its own, it calls borg start" {
+    run grep -nE 'ln -s|info/exclude|PROJECT_PLAN.md"? *>>' "$HOOK"
+    [[ "$output" != *"ln -s"* ]] || false
+    grep -q 'borg start' "$HOOK"
+}
+
+@test "plan_promote: a session that Writes then Edits the approved plan's own directive gets no copy" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    local target="${FAKE_REPO}/docs/plans/directives/widgets.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    [ "$status" -eq 0 ]
+    [ ! -e "${FAKE_REPO}/docs/plans/directives" ]
+
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT, then edited by the skill\n' > "$target"
+    _run_hook_split "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$HOOK_RC" -eq 0 ]
+    [ -z "$HOOK_OUT" ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a directive that holds the approved text is the plan's own even with no declared slug" {
+    _write_jsonl_with_plan "$JSONL_PATH" "# Plain Plan\n\nNo slug here."
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    local target="${FAKE_REPO}/docs/plans/directives/mine.md"
+    printf '%s\n' "# Plain Plan\n\nNo slug here." > "$target"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 1 ]
+    [ ! -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: an Edit to ANOTHER directive that declares a different slug still promotes the plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Other\n\n- Plan-slug: gadgets\n' > "${FAKE_REPO}/docs/plans/directives/gadgets.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/gadgets.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/widgets.md" ]
+}
+
+@test "plan_promote: three Edits after a failed link on a taken declared slug leave ONE variant" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: widgets\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'older plan\n' > "${FAKE_REPO}/docs/plans/directives/widgets.md"
+    printf '#!/bin/sh\nexit 1\n' > "${BORG_TEST_HOME}/.local/bin/borg"
+
+    local f
+    for f in a b c; do
+        _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/${f}.py")"
+        [ "$status" -eq 0 ]
+    done
+
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ "$(cat "${FAKE_REPO}/docs/plans/directives/widgets.md")" = "older plan" ]
+}
+
+@test "plan_promote: a slug-less plan's directive with different text is not recognised: a dated copy is linked" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    local target="${FAKE_REPO}/docs/plans/directives/2026-11-30-foo.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Gadget Rework\n\n- Plan-slug: `2026-11-30-foo`\n\nTemplate text, not the approved text\n' > "$target"
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$target")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+}
+
+@test "plan_promote: an unrelated directive Written earlier in the session is never linked for a slug-less plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    local queued="${FAKE_REPO}/docs/plans/directives/2026-12-01-next.md"
+
+    _run_hook "$(_make_write_input "$SESSION_ID" "$FAKE_REPO" "$queued")"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Queued Work\n\nNot this plan.\n' > "$queued"
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(cat "$queued")" = $'# Queued Work\n\nNot this plan.' ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+}
+
+@test "plan_promote: an Edit to an unrelated existing directive still promotes a slug-less plan" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Gadget Rework\n\nNo slug declared here.'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Something Else\n\nOlder work.\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-01-older.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/2026-11-01-older.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ -L "$PLAN_PRIMARY" ]
+}
+
+@test "plan_promote: a directive whose name only starts with the declared slug is not reused for it" {
+    local text=$'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    _write_jsonl_with_plan "$JSONL_PATH" "$text"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '%s\n' "$text" > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth-rework.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth.md" ]
+}
+
+@test "plan_promote: a -HHMMSS variant of the declared slug, with collision x suffixes, is still reused" {
+    local text=$'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    _write_jsonl_with_plan "$JSONL_PATH" "$text"
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf 'older plan\n' > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth.md"
+    printf '%s\n' "$text" > "${FAKE_REPO}/docs/plans/directives/2026-11-30-auth-123456x.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth-123456x.md" ]
+}
+
+@test "plan_promote: a plan that declares a slug is not skipped for an older directive with the same title" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\n- Plan-slug: 2026-11-30-auth\n\nAPPROVED TEXT'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    printf '# Plan\n\nOlder work.\n' > "${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md")"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$PLAN_PRIMARY")" = "docs/plans/directives/2026-11-30-auth.md" ]
+}
+
+@test "plan_promote: an unrelated older directive with the same generic title is never reused or skipped" {
+    _write_jsonl_with_plan "$JSONL_PATH" $'# Plan\n\nNo slug declared here.'
+    mkdir -p "${FAKE_REPO}/docs/plans/directives"
+    local older="${FAKE_REPO}/docs/plans/directives/2026-10-01-other.md"
+    printf '# Plan\n\nOlder work.\n' > "$older"
+
+    _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "$older")"
+
+    [ "$status" -eq 0 ]
+    [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+    [ "$(cat "$older")" = $'# Plan\n\nOlder work.' ]
 }

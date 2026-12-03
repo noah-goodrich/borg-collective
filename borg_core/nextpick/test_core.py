@@ -1,4 +1,4 @@
-"""Oracles for the pure nextpick core. Expected orders are derived BY HAND from cmd_next's jq."""
+"""Oracles for the pure nextpick core. Expected orders are derived BY HAND: cmd_next's jq scores, newest first."""
 
 from __future__ import annotations
 
@@ -13,20 +13,20 @@ W = "w"
 
 def _fixture():
     return {
-        "a-wait-new": {"status": "waiting", "tmux_window": W, "last_activity": "2026-10-04"},
-        "b-wait-old": {"status": "waiting", "tmux_window": W, "last_activity": "2026-09-01"},
-        "c-wait-nowin": {"status": "waiting", "tmux_window": "", "last_activity": "2026-10-04"},
-        "d-act": {"status": "active", "tmux_window": W, "last_activity": "2026-10-05"},
-        "e-idle": {"status": "idle", "tmux_window": W, "last_activity": "2026-10-05"},
-        "f-idle": {"status": "idle", "tmux_window": W, "last_activity": "2026-10-05"},
+        "a-wait-old": {"status": "waiting", "tmux_window": W, "last_activity": "2026-09-01T00:00:00Z"},
+        "b-wait-new": {"status": "waiting", "tmux_window": W, "last_activity": "2026-10-04T00:00:00Z"},
+        "c-wait-nowin": {"status": "waiting", "tmux_window": "", "last_activity": "2026-10-04T00:00:00Z"},
+        "d-act": {"status": "active", "tmux_window": W, "last_activity": "2026-10-05T00:00:00Z"},
+        "e-idle": {"status": "idle", "tmux_window": W, "last_activity": "2026-10-05T00:00:00Z"},
+        "f-idle": {"status": "idle", "tmux_window": W, "last_activity": "2026-10-05T00:00:00Z"},
         "g-never": {"status": "idle"},
-        "h-weird": {"status": "weird", "last_activity": "2026-10-05"},
-        "i-pin-idle": {"status": "idle", "pinned": True, "tmux_window": W, "last_activity": "2026-08-01"},
+        "h-weird": {"status": "weird", "last_activity": "2026-10-05T00:00:00Z"},
+        "i-pin-idle": {"status": "idle", "pinned": True, "tmux_window": W, "last_activity": "2026-08-01T00:00:00Z"},
         "j-pin-null": {"status": "idle", "pinned": True},
         "k-empty-act": {"status": "idle", "last_activity": ""},
         "l-empty-win": {"status": "idle", "tmux_window": W, "last_activity": ""},
         "m-null-win": {"status": "idle", "tmux_window": W, "last_activity": None},
-        "z-arch": {"status": "archived", "pinned": True, "tmux_window": W, "last_activity": "2026-10-05"},
+        "z-arch": {"status": "archived", "pinned": True, "tmux_window": W, "last_activity": "2026-10-05T00:00:00Z"},
     }
 
 
@@ -36,13 +36,13 @@ def test_rank_order_and_scores_match_the_jq_by_hand():
     assert got == [
         ("i-pin-idle", 215),  # 200 + 10 + 5
         ("j-pin-null", 160),  # 200 + 10 - 50
-        ("b-wait-old", 105),  # tie at 105: older last_activity first
-        ("a-wait-new", 105),
+        ("b-wait-new", 105),  # tie at 105: newer last_activity first, against name order
+        ("a-wait-old", 105),
         ("c-wait-nowin", 100),  # empty window earns no +5
         ("d-act", 55),
-        ("l-empty-win", 15),  # tie at 15: "" sorts first, then name order e, f
-        ("e-idle", 15),
+        ("e-idle", 15),  # tie at 15: equal times fall to name order e, f; "" is never, so last
         ("f-idle", 15),
+        ("l-empty-win", 15),
         ("k-empty-act", 10),  # "" is NOT null: no -50
         ("h-weird", 0),  # unknown status scores 0
         ("m-null-win", -35),  # 10 + 5 - 50
@@ -118,7 +118,7 @@ def test_log_row_shape_and_top3():
     assert row["top3"] == [
         {"project": "i-pin-idle", "rank": 1, "score": 215, "status": "idle"},
         {"project": "j-pin-null", "rank": 2, "score": 160, "status": "idle"},
-        {"project": "b-wait-old", "rank": 3, "score": 105, "status": "waiting"},
+        {"project": "b-wait-new", "rank": 3, "score": 105, "status": "waiting"},
     ]
 
 

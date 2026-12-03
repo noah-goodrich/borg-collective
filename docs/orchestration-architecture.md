@@ -41,7 +41,7 @@ Queen receives a task
   │
   ├─ needs judgment, single concern?
   │     ├─ from-zero web research   → borg-researcher (Haiku/med,   writes to a file, ≤500 back)
-  │     ├─ blind adversarial review → borg-reviewer   (Sonnet/high, cold, ≤800 words)
+  │     ├─ blind proposal review → borg-reviewer      (Sonnet/high, cold, ≤800 words); code diff → /code-review
   │     └─ implement / fix / test   → borg-nanoprobe  (Sonnet/med,  own worktree → PR, ≤500 back)
   │
   └─ genuinely open-ended, no writable brief (RARE)

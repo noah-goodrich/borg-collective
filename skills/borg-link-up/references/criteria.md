@@ -4,7 +4,11 @@ Read only when the prepared document says `PLAN` is a path (not `none`). Moved v
 
 The gate is **mechanical, not judged**: the engine reads the plan's `Evidence:` annotations, resolves each against the real filesystem / git / `gh` / test runner, and returns `pass`, `fail` or `unknown` per criterion. **You do not decide what is met.** Let the engine flip what it proved and report what it did — never second-guess a verdict, never supply one of your own.
 
+**`PLAN_TRACKED: <path>` present.** `PROJECT_PLAN.md` is meant to be an untracked link to the in-flight directive, and this one is still tracked by git (a repository that has not migrated yet). It is still the plan: reconcile `PLAN` as below when it is a path, and write one line in §4 Blockers: `PROJECT_PLAN.md is tracked by git; migrate:` followed by the procedure the `PLAN_TRACKED:` line itself gives (do not paraphrase it). When `PLAN` is `none` (a tracked link whose target is missing) reconcile nothing and write the same line.
+
 **If absent, skip.** `PLAN: none` means nothing to reconcile: do not run the engine, do not emit a `## Criteria Reconciled` section, do not mention it in the checkpoint, and do not say "no plan found" anywhere. The step is a SILENT no-op.
+
+`PROJECT_PLAN.md` is normally a symlink to the in-flight directive (#538). Pass the link path as `<PLAN>` exactly as given: the engine writes through it to the directive and keeps the link, so never resolve it yourself or point the engine at the directive.
 
 `--apply` implies the derive and reports it, so one invocation both writes and tells you what it wrote. Run it **once per link-up**. If it fails or times out, do NOT retry and do NOT flip anything by hand — write one line in §4 Blockers naming the failure and move on.
 

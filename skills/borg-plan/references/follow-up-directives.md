@@ -10,8 +10,11 @@ immediately below the H1 heading.
 annotation; never compute it.** The helper Step 0.75 uses is the one to use here:
 
 ```
-source lib/promote-next.sh && _borg_plan_declared_slug PROJECT_PLAN.md
+borg checkpoint-prepare --plan-path --cwd <repository root>
+borg plan slug <the plan path it printed>
 ```
+
+Run them as two plain Bash calls (no `$(...)`); the second takes the first's printed path literally.
 
 If the annotation is missing, the plan predates it — add it and confirm the value with the developer
 before filing the directive. A computed slug writes a `*Parent plan:*` line no gate will ever match,

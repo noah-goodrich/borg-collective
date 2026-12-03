@@ -214,3 +214,28 @@ _live() {
     [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/history.jsonl" ]
 }
+
+_versioned_stub_claude() {
+    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "6.6.6 (Claude Code)" ;;\n    *) cat "%s" ;;\nesac\n' "$1" \
+        > "$BATS_TEST_TMPDIR/claude"
+    chmod +x "$BATS_TEST_TMPDIR/claude"
+}
+
+@test "run.sh live: every record written after the launch names the claude that ran; a skip before it names none" {
+    local rows='map("\(.case)=\(.verdict):\(.cli_version)") | sort | join(" ")'
+    _events 1 - 3 3 > "$BATS_TEST_TMPDIR/clean.jsonl"
+    _versioned_stub_claude "$BATS_TEST_TMPDIR/clean.jsonl"
+    _live "$BATS_TEST_TMPDIR/claude"
+    run jq -s -r "$rows" "$BATS_TEST_TMPDIR/history.jsonl"
+    [ "$output" = "hooks=pass:6.6.6 skills=pass:6.6.6" ]
+    rm "$BATS_TEST_TMPDIR/history.jsonl"
+    printf '{"type":"result"}\n' > "$BATS_TEST_TMPDIR/empty.jsonl"
+    _versioned_stub_claude "$BATS_TEST_TMPDIR/empty.jsonl"
+    _live "$BATS_TEST_TMPDIR/claude"
+    run jq -s -r "$rows" "$BATS_TEST_TMPDIR/history.jsonl"
+    [ "$output" = "hooks=error:6.6.6 skills=error:6.6.6" ]
+    rm "$BATS_TEST_TMPDIR/history.jsonl"
+    _live "$BATS_TEST_TMPDIR/no-such-claude" --skills-only
+    run jq -s -r "$rows" "$BATS_TEST_TMPDIR/history.jsonl"
+    [ "$output" = "skills=skip:null" ]
+}

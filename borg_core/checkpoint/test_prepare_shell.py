@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from borg_core import proc
-from borg_core.checkpoint import prepare, prepare_cli, prepare_shell
+from borg_core.checkpoint import prepare, prepare_cli, prepare_shell, tracked_hint
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +89,87 @@ def test_plan_path_prefers_the_root_file_then_docs_plans(tmp_path):
     assert prepare_shell.plan_path(str(tmp_path)).endswith(os.path.join("docs", "plans", "PROJECT_PLAN.md"))
     (tmp_path / "PROJECT_PLAN.md").write_text("x")
     assert prepare_shell.plan_path(str(tmp_path)) == str(tmp_path / "PROJECT_PLAN.md")
+
+
+def test_plan_path_follows_a_symlink_to_the_directive(tmp_path):
+    """#538: PROJECT_PLAN.md is a link to the in-flight directive; a live link is a plan, a dangling one is not."""
+    (tmp_path / "docs" / "plans" / "directives").mkdir(parents=True)
+    (tmp_path / "docs" / "plans" / "directives" / "d.md").write_text("x")
+    (tmp_path / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/d.md")
+    assert prepare_shell.plan_path(str(tmp_path)) == str(tmp_path / "PROJECT_PLAN.md")
+    (tmp_path / "docs" / "plans" / "directives" / "d.md").unlink()
+    assert prepare_shell.plan_path(str(tmp_path)) == ""
+
+
+def test_plan_tracked_is_true_only_for_a_plan_git_tracks(tmp_path):
+    repo = _git_repo(tmp_path)
+    plan = repo / "PROJECT_PLAN.md"
+    plan.write_text("x")
+    assert prepare_shell.plan_tracked(str(repo), str(plan), prepare_shell.Budget(20.0)) is False
+    subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
+    assert prepare_shell.plan_tracked(str(repo), str(plan), prepare_shell.Budget(20.0)) is True
+    assert prepare_shell.plan_tracked(str(repo), "", prepare_shell.Budget(20.0)) is False
+
+
+def test_a_tracked_plan_is_still_read_and_reported(tmp_path):
+    repo = _git_repo(tmp_path)
+    (repo / "PROJECT_PLAN.md").write_text("x")
+    subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
+    facts = prepare_shell.gather(str(repo))
+    assert facts.plan.endswith("PROJECT_PLAN.md")
+    assert facts.plan_tracked.endswith("PROJECT_PLAN.md")
+
+
+def test_a_tracked_dangling_link_is_reported_and_is_no_plan(tmp_path):
+    repo = _git_repo(tmp_path)
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/gone.md")
+    subprocess.run(["git", "-C", str(repo), "add", "PROJECT_PLAN.md"], check=True)
+    assert prepare_shell.tracked_plan(str(repo), prepare_shell.Budget(20.0)) == str(repo / "PROJECT_PLAN.md")
+    facts = prepare_shell.gather(str(repo))
+    assert facts.plan == ""
+    assert facts.plan_tracked.endswith("PROJECT_PLAN.md")
+    assert facts.plan_stem == ""
+
+
+def test_a_dangling_root_link_does_not_hide_a_tracked_legacy_plan(tmp_path):
+    """#538: each candidate is asked of git's index on its own, whatever state the root link is in."""
+    repo = _git_repo(tmp_path)
+    (repo / "docs" / "plans").mkdir(parents=True)
+    (repo / "docs" / "plans" / "PROJECT_PLAN.md").write_text("x")
+    subprocess.run(["git", "-C", str(repo), "add", "docs/plans/PROJECT_PLAN.md"], check=True)
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/gone.md")
+    legacy = str(repo / "docs" / "plans" / "PROJECT_PLAN.md")
+    assert prepare_shell.tracked_plan(str(repo), prepare_shell.Budget(20.0)) == legacy
+    facts = prepare_shell.gather(str(repo))
+    assert facts.plan_tracked == legacy
+    line = [x for x in prepare.render(facts).splitlines() if x.startswith("PLAN_TRACKED")][0]
+    assert "git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md" in line
+
+
+def test_tracked_hint_is_the_one_source_of_the_hook_text(tmp_path):
+    repo = _git_repo(tmp_path)
+    directives = repo / "docs" / "plans" / "directives"
+    directives.mkdir(parents=True)
+    (directives / "2026-11-29-my-slug.md").write_text("x")
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/2026-11-29-my-slug.md")
+    hint = tracked_hint.hint_for(str(repo), "PROJECT_PLAN.md")
+    assert hint == prepare.plan_tracked_hint(str(repo / "PROJECT_PLAN.md"), "2026-11-29-my-slug")
+    assert "git rm --cached PROJECT_PLAN.md" in hint and "borg start 2026-11-29-my-slug" in hint
+    legacy = tracked_hint.hint_for(str(repo), "docs/plans/PROJECT_PLAN.md")
+    assert "git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md" in legacy
+    assert "git rm --cached" not in legacy
+
+
+def test_directive_stem_is_the_full_stem_of_a_linked_directive_else_empty(tmp_path):
+    repo = _git_repo(tmp_path)
+    directives = repo / "docs" / "plans" / "directives"
+    directives.mkdir(parents=True)
+    (directives / "2026-11-29-my-slug.md").write_text("x")
+    (repo / "PROJECT_PLAN.md").symlink_to("docs/plans/directives/2026-11-29-my-slug.md")
+    assert prepare_shell.directive_stem(str(repo / "PROJECT_PLAN.md")) == "2026-11-29-my-slug"
+    (repo / "docs" / "plans" / "PROJECT_PLAN.md").write_text("x")
+    assert prepare_shell.directive_stem(str(repo / "docs" / "plans" / "PROJECT_PLAN.md")) == ""
+    assert prepare_shell.directive_stem("") == ""
 
 
 # ------------------------------------------------------------------------------------ git status
@@ -330,7 +411,7 @@ def test_gather_flags_an_unreadable_cwd(tmp_path):
 
 
 def test_build_with_bad_arguments_is_a_skeleton_with_a_fallback(capsys):
-    text = prepare_cli.build(["--no-such-flag"])
+    text = prepare_cli.build(prepare_cli.parse_quietly(["--no-such-flag"]))
     assert text.splitlines()[0] == "borg checkpoint-prepare v1"
     assert text.splitlines()[-1].startswith("STATUS: fallback: bad arguments:")
     assert capsys.readouterr().err == ""
@@ -341,7 +422,10 @@ def test_build_turns_a_crash_into_a_skeleton(monkeypatch):
         raise RuntimeError("kaput")
 
     monkeypatch.setattr(prepare_cli.prepare_shell, "gather", boom)
-    assert prepare_cli.build([]).splitlines()[-1] == "STATUS: fallback: internal error: RuntimeError: kaput"
+    assert (
+        prepare_cli.build(prepare_cli.parse_quietly([])).splitlines()[-1]
+        == "STATUS: fallback: internal error: RuntimeError: kaput"
+    )
 
 
 def test_build_passes_cwd_and_session_through(tmp_path, monkeypatch):
@@ -352,7 +436,7 @@ def test_build_passes_cwd_and_session_through(tmp_path, monkeypatch):
         return prepare.Facts()
 
     monkeypatch.setattr(prepare_cli.prepare_shell, "gather", spy)
-    prepare_cli.build(["--cwd", str(tmp_path), "--session", "abc"])
+    prepare_cli.build(prepare_cli.parse_quietly(["--cwd", str(tmp_path), "--session", "abc"]))
     assert seen == [(str(tmp_path), "abc")]
 
 
@@ -378,3 +462,17 @@ def test_main_returns_zero_on_a_closed_pipe(monkeypatch, tmp_path):
 
     monkeypatch.setattr(prepare_cli.sys, "stdout", Closed)
     assert prepare_cli.main(["--cwd", str(tmp_path)]) == 0
+
+
+def test_the_docs_give_the_same_migration_as_the_hint():
+    """One procedure: `git mv` into the directives directory, commit, `borg start`.
+
+    The docs say it or defer to the line."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "docs", "upgrading.md"), encoding="utf-8") as handle:
+        upgrading = handle.read()
+    with open(os.path.join(root, "skills", "borg-link-up", "references", "criteria.md"), encoding="utf-8") as handle:
+        criteria = handle.read()
+    assert "git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md`, commit, then `borg start" in upgrading
+    assert "git rm --cached PROJECT_PLAN.md, move" not in criteria
+    assert "PLAN_TRACKED:" in criteria and "do not paraphrase" in criteria

@@ -357,7 +357,7 @@ def test_heading_title(text, expected):
     [
         ("---\ntitle: T\n---\n# Heading\nbody", "Heading"),
         ("---\ntitle: T\n---\n\n## Sub heading", "Sub heading"),
-        ("---\ntitle: \"Quoted T\"\nx: 1\n...\nbody", "Quoted T"),
+        ('---\ntitle: "Quoted T"\nx: 1\n...\nbody', "Quoted T"),
         ("---  \ntitle: 'Single'\n---\nbody", "Single"),
         ("---\nx: 1\n---\n\nfirst prose line\nmore", "first prose line"),
         ("---\ntitle: Lost\n# Not closed\nbody", "Not closed"),
@@ -691,10 +691,20 @@ def _porcelain_repositories():
     }
 
 
-def test_order_repositories_matches_the_jq_three_key_sort():
+def test_order_repositories_ranks_pinned_then_status_then_newest_first():
     repositories = _porcelain_repositories()
     visible = {name: entry for name, entry in repositories.items() if entry["status"] != "archived"}
-    assert core.order_repositories(visible) == ["echo", "bravo", "charlie", "golf", "foxtrot", "alpha"]
+    assert core.order_repositories(visible) == ["echo", "bravo", "charlie", "alpha", "foxtrot", "golf"]
+
+
+def test_open_ranks_between_active_and_idle():
+    repositories = {
+        "idle": {"status": "idle", "last_activity": "2026-08-09T00:00:00Z"},
+        "open": {"status": "open", "last_activity": "2026-08-01T00:00:00Z"},
+        "active": {"status": "active", "last_activity": "2026-08-01T00:00:00Z"},
+        "waiting": {"status": "waiting", "last_activity": "2026-08-01T00:00:00Z"},
+    }
+    assert core.order_repositories(repositories) == ["waiting", "active", "open", "idle"]
 
 
 def test_order_repositories_treats_string_true_as_unpinned():
@@ -704,21 +714,18 @@ def test_order_repositories_treats_string_true_as_unpinned():
         "c": {"status": "idle", "pinned": True, "last_activity": "2026-08-03T00:00:00Z"},
     }
     # Only "c" is a real JSON boolean true, so it sorts first; "a" and "b" stay in the unpinned
-    # bucket and are ordered by their last_activity like any other unpinned row.
-    assert core.order_repositories(repositories) == ["c", "a", "b"]
+    # bucket and are ordered newest first like any other unpinned row.
+    assert core.order_repositories(repositories) == ["c", "b", "a"]
 
 
-def test_repository_sort_key_activity_sentinel_only_replaces_jq_falsy():
-    missing = core.repository_sort_key({"status": "idle"})
-    explicit_null = core.repository_sort_key({"status": "idle", "last_activity": None})
-    empty_string = core.repository_sort_key({"status": "idle", "last_activity": ""})
-    unparseable = core.repository_sort_key({"status": "idle", "last_activity": "2026-1-01T00:00:00Z"})
-
-    assert missing[2] == "0"
-    assert explicit_null[2] == "0"
-    assert empty_string[2] == ""
-    assert empty_string[2] < missing[2]  # "" sorts before "0"
-    assert unparseable[2] == "2026-1-01T00:00:00Z"  # raw string, never epoch-parsed, never raises
+@pytest.mark.parametrize("never", [{}, {"last_activity": None}, {"last_activity": ""}, {"last_activity": "2026-1-01"}])
+def test_a_row_never_touched_sorts_after_every_dated_row_in_its_rank(never):
+    """Missing, null, empty and unparseable all read as "never" and sort last; parsing never raises."""
+    repositories = {
+        "never": {"status": "idle", **never},
+        "old": {"status": "idle", "last_activity": "2020-01-01T00:00:00Z"},
+    }
+    assert core.order_repositories(repositories) == ["old", "never"]
 
 
 def test_visible_repositories_filters_archived_and_show_all_restores_it():
@@ -1068,9 +1075,16 @@ def test_assemble_flattens_summary_once_at_the_chokepoint():
     MUTATION: drop `_with_flat_summary` from `assemble`'s projects map and this goes red.
     """
     doc = core.assemble(
-        generated_at="2026-01-01T00:00:00Z", show_all=False, total_projects=1, capacity={},
-        projects={"alpha": {"summary": "a\tb\nc\rd", "status": "idle"}}, order=["alpha"],
-        directives=[], assimilated=[], cortex_pending=[], focus=None,
+        generated_at="2026-01-01T00:00:00Z",
+        show_all=False,
+        total_projects=1,
+        capacity={},
+        projects={"alpha": {"summary": "a\tb\nc\rd", "status": "idle"}},
+        order=["alpha"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     assert doc["projects"]["alpha"]["summary"] == "a b c d"
     assert doc["projects"]["alpha"]["status"] == "idle", "no other field may move"
@@ -1080,9 +1094,16 @@ def test_assemble_leaves_an_entry_without_a_summary_exactly_as_it_was():
     """Adding the key would change what the wire carries for a repository that never had it."""
     entry = {"status": "idle"}
     doc = core.assemble(
-        generated_at="t", show_all=False, total_projects=1, capacity={},
-        projects={"alpha": entry}, order=["alpha"], directives=[], assimilated=[],
-        cortex_pending=[], focus=None,
+        generated_at="t",
+        show_all=False,
+        total_projects=1,
+        capacity={},
+        projects={"alpha": entry},
+        order=["alpha"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     assert doc["projects"]["alpha"] == {"status": "idle"}
     assert "summary" not in doc["projects"]["alpha"]
@@ -1093,9 +1114,16 @@ def test_assemble_leaves_a_null_summary_null(absent):
     """The registry writes `"summary": null` for a repository with none yet. `is None`, not falsiness:
     this is what a `--json` consumer reads, and `str(None)` once put the string "None" on the wire."""
     doc = core.assemble(
-        generated_at="t", show_all=False, total_projects=1, capacity={},
-        projects={"alpha": {"status": "idle", "summary": absent}}, order=["alpha"], directives=[],
-        assimilated=[], cortex_pending=[], focus=None,
+        generated_at="t",
+        show_all=False,
+        total_projects=1,
+        capacity={},
+        projects={"alpha": {"status": "idle", "summary": absent}},
+        order=["alpha"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     assert doc["projects"]["alpha"]["summary"] is absent
 
@@ -1107,9 +1135,16 @@ def test_assemble_passes_a_non_string_summary_through_as_stored(stored):
     special-cased only None and False would still str() these at assembly; this pins that it
     does not."""
     doc = core.assemble(
-        generated_at="t", show_all=False, total_projects=1, capacity={},
-        projects={"alpha": {"status": "idle", "summary": stored}}, order=["alpha"], directives=[],
-        assimilated=[], cortex_pending=[], focus=None,
+        generated_at="t",
+        show_all=False,
+        total_projects=1,
+        capacity={},
+        projects={"alpha": {"status": "idle", "summary": stored}},
+        order=["alpha"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     assert doc["projects"]["alpha"]["summary"] is stored
 
@@ -1118,9 +1153,16 @@ def test_assemble_does_not_mutate_the_caller_s_registry_entry():
     """`assemble` is documented pure; the caller's dict is not this seam's to edit."""
     entry = {"summary": "a\nb"}
     core.assemble(
-        generated_at="t", show_all=False, total_projects=1, capacity={},
-        projects={"alpha": entry}, order=["alpha"], directives=[], assimilated=[],
-        cortex_pending=[], focus=None,
+        generated_at="t",
+        show_all=False,
+        total_projects=1,
+        capacity={},
+        projects={"alpha": entry},
+        order=["alpha"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     assert entry["summary"] == "a\nb", "the source entry must be untouched"
 
@@ -1130,9 +1172,16 @@ def test_a_new_consumer_reading_the_document_inherits_the_guarantee():
     the fourth-consumer shape that reintroduced this bug three times -- can no longer see a control
     character, because the field never enters the document carrying one."""
     doc = core.assemble(
-        generated_at="t", show_all=False, total_projects=2, capacity={},
-        projects={"a": {"summary": "x\ny"}, "b": {"summary": "p\tq"}}, order=["a", "b"],
-        directives=[], assimilated=[], cortex_pending=[], focus=None,
+        generated_at="t",
+        show_all=False,
+        total_projects=2,
+        capacity={},
+        projects={"a": {"summary": "x\ny"}, "b": {"summary": "p\tq"}},
+        order=["a", "b"],
+        directives=[],
+        assimilated=[],
+        cortex_pending=[],
+        focus=None,
     )
     for entry in doc["projects"].values():
         assert not set(entry["summary"]) & {"\t", "\n", "\r"}
@@ -1161,7 +1210,9 @@ def test_checkpoint_summary_accepts_a_bold_paragraph_under_accomplished():
     assert core.checkpoint_summary(text) == "Reviewed two PRs."
 
 
-@pytest.mark.parametrize("text", ["", "# only a heading\n\nprose\n", "## Accomplished\n\n## Next\n- x\n", "**tl;dr** —\n"])
+@pytest.mark.parametrize(
+    "text", ["", "# only a heading\n\nprose\n", "## Accomplished\n\n## Next\n- x\n", "**tl;dr** —\n"]
+)
 def test_checkpoint_summary_is_none_when_the_checkpoint_states_nothing(text):
     assert core.checkpoint_summary(text) is None
 
