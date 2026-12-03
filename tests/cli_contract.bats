@@ -1090,48 +1090,29 @@ EOF
     [[ "$output" != *"unknown command"* ]] || false
 }
 
-# cmd_reap wrapper had no prior coverage — tests/reap.bats only covers the lower-level
-# _borg_should_reap / borg_reap_overlay predicates directly. tmux is mocked because
-# borg_reap_persist -> borg_reap_overlay -> _borg_live_windows shells to the real `tmux` binary
-# unconditionally, even against an empty registry.
+# cmd_reap no longer reaps session status (derive-dont-store S2): every reader derives it from the live panes, so
+# a stale state file stays as written and only the missing-directory list remains.
 
 @test "contract: reap reports nothing to reap against an empty registry" {
-    setup_mock_bin
-    export BORG_PATH_PREFIX="$MOCK_BIN"
-    cat > "$MOCK_BIN/tmux" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-    chmod +x "$MOCK_BIN/tmux"
-
     run_zsh_borg reap
     [ "$status" -eq 0 ]
     [[ "$output" == *"Nothing to reap"* ]] || false
 }
 
-@test "contract: reap persists a stale active repository to idle via state.json" {
-    setup_mock_bin
-    export BORG_PATH_PREFIX="$MOCK_BIN"
-    cat > "$MOCK_BIN/tmux" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-    chmod +x "$MOCK_BIN/tmux"
-
+@test "contract: reap writes no state.json for a stale active repository" {
     local proj_dir="${BATS_TEST_TMPDIR}/proj-stale"
-    mkdir -p "$proj_dir/.borg"
-    printf '{"status":"active","last_activity":"2020-01-01T00:00:00Z"}' > "$proj_dir/.borg/state.json"
+    mkdir -p "$proj_dir"
+    local sf
+    sf=$(state_path_of "$proj_dir" "")
+    mkdir -p "${sf%/*}"
+    printf '{"status":"active","last_activity":"2020-01-01T00:00:00Z"}' > "$sf"
     printf '{"repositories":{"proj-stale":{"path":"%s","source":"cli"}}}' "$proj_dir" > "$BORG_REGISTRY"
 
     run_zsh_borg reap
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Reaped"* ]] || false
-    [[ "$output" == *"proj-stale"* ]] || false
-    [[ "$output" == *"1 stale session(s) downgraded to idle"* ]] || false
-
-    local new_status
-    new_status=$(jq -r '.status' "$(state_path_of "$proj_dir" "")")
-    [ "$new_status" = "idle" ]
+    [[ "$output" == *"Nothing to reap"* ]] || false
+    [[ "$output" != *"Reaped"* ]] || false
+    [ "$(jq -r '.status' "$sf")" = "active" ]
 }
 
 # cmd_reap_worktrees had no prior CLI-level coverage — tests/reap_worktrees.bats only exercises

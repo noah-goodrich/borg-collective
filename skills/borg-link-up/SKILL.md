@@ -53,6 +53,8 @@ The verb computes `CHECKPOINT_PATH` with the same code as `borg checkpoint-name`
 
 ## The checkpoint
 
+**Sweep marker.** Arguments: `$ARGUMENTS`. If exactly `auto` (the usage-watch sweep), the line after the tl;dr is `<!-- borg:auto-checkpoint session=sweep -->`; otherwise no marker.
+
 **Before section 1, the checkpoint MUST open with a tl;dr**: two lines, plain words — what the session was about and what happens next — because checkpoints are re-read at every SessionStart and shown head-first in `borg link`; the first lines a reader sees must be the point, not a section header. Use FULL `owner/repo#num` refs everywhere (self-addressing; the gp keymap opens them).
 
 Then use these five numbered sections, always, in this order. The five numbered sections are invariant: every checkpoint has all five, whatever happened in the session. After §5 come two unnumbered appendices (machine output, not session prose, so no section's number ever moves): ONE `## Criteria Reconciled` section when and only when the reconciliation actually ran and returned at least one criterion (otherwise it is ABSENT, never present-and-empty), then, always, the `## Manifest Row` section.

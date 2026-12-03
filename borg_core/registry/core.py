@@ -30,17 +30,19 @@ def merge_entry(existing: dict | None, data: dict) -> dict:
     return {**(existing or {}), **data}
 
 
-# JUSTIFICATION: six flat fields mirror cmd_add's `jq -n` object 1:1; a dataclass here is ceremony.
+# JUSTIFICATION: five flat fields mirror cmd_add's `jq -n` object 1:1; a dataclass here is ceremony.
 def build_add_entry(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     path: str,
     source: str,
     tmux_session: str,
     tmux_window: str | None,
     session_id: str | None,
-    last_activity: str | None,
     repo: str | None = None,
 ) -> dict:
     """Build the registry entry payload for `borg add`, mirroring cmd_add's `jq -n` object.
+
+    NO `last_activity`: last touched is derived from git and checkpoints at read time
+    (docs/plans/directives/2026-12-02-derive-dont-store.md, S2), so the add path seeds no copy.
 
     `repo` IS THE ONE IDENTITY FIELD, and it is additive. Every other key here describes a
     directory; `repo` -- the absolute `--git-common-dir` from `shell.git_common_dir` -- says which
@@ -62,7 +64,6 @@ def build_add_entry(  # pylint: disable=too-many-arguments,too-many-positional-a
         "tmux_session": tmux_session,
         "tmux_window": tmux_window or None,
         "claude_session_id": session_id or None,
-        "last_activity": last_activity or None,
         "summary": None,
         "repo": repo or None,
     }

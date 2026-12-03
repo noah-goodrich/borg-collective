@@ -96,4 +96,4 @@ Rules owned by this directory, moved verbatim from the top-level CLAUDE.md. Clau
 - **The `borg link` parity harness's `render` leg was retired 2026-08-27 (AC2/S4)**: its oracle
   (`ad99612`) renders a different document, so `render` exits 2 and points at the goldens. The `primitives`
   leg is still a live differential. The reasoning moved to docs/agents/learned.md.
-- **Status, last touched and dirty are DERIVED at read time (derive-dont-store S1)**: `facts.py` (pure) and `facts_shell.py` (I/O) own the rules; zsh readers go through `_borg_derived_registry`. Never read the stored `status`/`last_activity`/`has_uncommitted_changes` (only `borg reap` writes them until S3). Extend `test_truth.py` (real repos, fake panes), never swap it for synthetic rows.
+- **Status, last touched and dirty are DERIVED at read time (derive-dont-store S1)**: `facts.py` (pure) and `facts_shell.py` (I/O) own the rules; zsh readers go through `_borg_derived_registry`. Never read the stored `status`/`last_activity`/`has_uncommitted_changes` (since S2 only hooks write `status`). Extend `test_truth.py` (real repos, fake panes), never swap it for synthetic rows.
