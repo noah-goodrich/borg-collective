@@ -139,3 +139,28 @@ make_claude() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"PASS changelog"* ]]
 }
+
+@test "statusline probe never answers the trust prompt: no keys sent, FAIL names the folder" {
+    unset CI
+    export BORG_CANARY_LIVE=1
+    export BORG_CANARY_PROBE_TIMEOUT=4
+    export TMUX_CALLS="${BATS_TEST_TMPDIR}/tmux-calls"
+    : >"$TMUX_CALLS"
+    cat >"${BATS_TEST_TMPDIR}/bin/tmux" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$TMUX_CALLS"
+case "$1" in
+    capture-pane) echo "Do you trust this folder?"; echo "1. Yes, proceed" ;;
+esac
+exit 0
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/bin/tmux"
+    PATH="${BATS_TEST_TMPDIR}/bin:$PATH" run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    report="$output"
+    run grep "send-keys" "$TMUX_CALLS"
+    [ "$status" -ne 0 ]
+    grep -q "kill-session" "$TMUX_CALLS"
+    [[ "$report" == *"FAIL probe-statusline"*"${BORG_CANARY_LOG_DIR}/probe-cwd"* ]]
+    [[ "$report" == *"trust"* ]]
+}
