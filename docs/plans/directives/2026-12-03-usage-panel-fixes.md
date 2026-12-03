@@ -37,7 +37,7 @@ Measured 2026-12-03 with the fixed meter from PR #582, for a drone session in an
 1. **Fix the meter (AC1).** `borg spend` reads agent transcripts at any depth under `subagents/` and reports active hours, so the other levers can be proven.
 2. **Session-hygiene block (AC2).** A UserPromptSubmit hook refuses a prompt when the session is stale (idle over 60 minutes with context over 100k tokens) or long (8 or more active hours). The message gives the cost of waking it and the way out: `/borg-link-up`, then `/clear`.
 3. **Agent volume rules (AC3).** /borg-verify skips a PR that already has a PASS at the same head SHA. The Queen text says a single PR thread never uses Workflow.
-4. **Measure plugin context (AC4).** Record what the plugin adds to a session, then cut the largest piece or say why it stays.
+4. **Measure plugin context (AC4).** Record what the plugin adds to a session, then cut the largest piece or say why it stays. The skill and agent listing is measured with Claude Code's built-in /skill-doctor; SessionStart output and hook context are still counted from a transcript.
 5. **Outcome gate (AC5).** Read the fixed meter one week after AC2 ships.
 6. **Opus by default (AC7).** The main-model default is Opus and Fable is chosen by hand. SessionStart says so when a session's model outranks the default.
 
@@ -54,8 +54,8 @@ Measured 2026-12-03 with the fixed meter from PR #582, for a drone session in an
   - Verify: unit tests over each threshold above and below, the `keep:` override and the link-up pass-through. A bats test shows a block for a stale fixture, silence for a fresh one and silence with the kill switch.
 - [ ] AC3. Agent volume rules. /borg-verify skips a PR that already has a PASS verdict at the same head SHA, and the Queen orchestration text (near `borg.zsh:1966`) states that a single PR thread never uses Workflow.
   - Verify: a unit test on the skip decision; a bats contract test on the built Queen text.
-- [ ] AC4. Plugin context measured, then capped. An evidence file under `docs/evidence/` records the token size of each thing the plugin adds to a session (SessionStart output, each per-tool hook additionalContext, the skill and agent listing) from one real transcript. The largest one is cut, or the file says why it stays.
-  - Verify: `tests/context_budget.bats` caps each at its measured size or below.
+- [ ] AC4. Plugin context measured, then capped. An evidence file under `docs/evidence/` records the token size of each thing the plugin adds to a session (SessionStart output, each per-tool hook additionalContext, the skill and agent listing). SessionStart output and each hook additionalContext come from one real transcript. The skill and agent listing comes from a /skill-doctor run, which shows each skill's context cost and how often it is used; the file records the Claude Code CLI version and the date of that run. The largest one is cut, or the file says why it stays.
+  - Verify: `tests/context_budget.bats` caps each at its measured size or below. It stays the one automated cap; /skill-doctor is evidence, not a test.
 - [ ] AC5. One-week outcome gate, read 7 days after AC2 ships, with AC1's report:
   - no main session with 8 or more active hours, except those overridden with `keep:`
   - main-loop cold rewrites after idle under 5% of main cost
@@ -73,7 +73,7 @@ Measured 2026-12-03 with the fixed meter from PR #582, for a drone session in an
 - **AC1:** the active-hours count and the nested-transcript walk are pure functions in `borg_core/spend/`, tested with fixtures. The CLI is a thin shell around them.
 - **Hook cost:** the AC2 hook runs on every prompt, so it must not reparse a large transcript each time. It keeps a per-session state file, or reads only the transcript tail.
 - **Model source:** the SessionStart payload may not carry the model. If it does not, AC7 reads it from the transcript's first assistant message. Check the payload first.
-- **AC4 and AC5** are evidence files, checked by reading them. AC4's cap is the one automated check (`tests/context_budget.bats`).
+- **AC4 and AC5** are evidence files, checked by reading them. AC4's cap is the one automated check (`tests/context_budget.bats`). Its skill and agent listing figures are read from a /skill-doctor run (CLI version and date recorded in the evidence file), not from a transcript; /skill-doctor needs feature-flag fetching, so run it in an interactive session.
 - **Existing code with unknown coverage:** the UserPromptSubmit and SessionStart hook paths this touches. Measure their bats coverage before refactoring.
 
 ## Non-Goals
@@ -126,7 +126,7 @@ About 5 sessions of 2 hours, plus a 15-minute AC5 read. AC1 is already built; AC
 
 ## Scope changes
 
-None yet.
+- 2026-12-03: AC4's evidence for the skill and agent listing now comes from a /skill-doctor run (CLI version and date recorded), per research PR #586 (T1-11: /skill-doctor shows each skill's context cost and usage, GA since changelog 2.1.261). SessionStart and per-hook additionalContext are measured as before, and `tests/context_budget.bats` stays the one automated cap. No criterion is ticked and AC4 is not started; AC2 to AC7 stay gated on release 0.9.15.
 
 ## Decisions
 

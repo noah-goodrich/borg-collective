@@ -69,7 +69,8 @@ def test_cmd_add_with_discoverable_session_exits_0_and_prints_latest_session(iso
     assert exit_code == 0
     registry = shell.read_registry()
     assert registry["repositories"]["has-session"]["claude_session_id"] == "abc-123"
-    assert registry["repositories"]["has-session"]["last_activity"] is not None
+    # No seed from the transcript mtime: last touched is derived at read time (derive-dont-store S2).
+    assert "last_activity" not in registry["repositories"]["has-session"]
 
 
 def test_cmd_add_upserts_preserving_unrelated_existing_fields(isolated_env, capsys):

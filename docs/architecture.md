@@ -115,7 +115,7 @@ writing: **17 hooks**, **~14 lib files**, **13 skills**, **6 agents** (+ `docs/a
         borg-scout.md            Haiku — read-only locate/search
         borg-nanoprobe.md        Sonnet — single-task judgment work (implement/fix/refactor)
         borg-researcher.md       Haiku/medium — from-zero web research, one track
-        borg-reviewer.md         Sonnet/high — blind adversarial review
+        borg-reviewer.md         Sonnet/high — blind proposal review (diffs: /code-review)
     bin/
         borg-usage-watch         Usage Guardian poller (see below)
     lib/

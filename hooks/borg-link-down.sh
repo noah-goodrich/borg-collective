@@ -6,7 +6,7 @@
 # - Registry update: status=active, session_id
 # - Docker container status
 # - Plan-mode nudge (if no PROJECT_PLAN.md)
-# - Uncommitted-changes reminder from previous session
+# - Uncommitted-changes reminder (git status at session start)
 # - Latest checkpoint from .borg/checkpoints/ (written by /borg-link-up)
 # - Agent-routing card (both session modes; guide: docs/agent-routing.md)
 #
@@ -16,8 +16,9 @@ set -euo pipefail
 
 # Ensure pipx user bins and common system paths are available when this hook runs in
 # Claude Code's stripped PATH environment. Order mirrors a healthy interactive zsh PATH
-# so brew binaries shadow system equivalents (e.g. brew jq before /usr/bin/jq).
-PATH="${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
+# so brew binaries shadow system equivalents (e.g. brew jq before /usr/bin/jq). BORG_PATH_PREFIX goes first, as in
+# borg.zsh: a test points it at a dir it controls, so the derived read's `tmux list-panes` is the test's.
+PATH="${BORG_PATH_PREFIX:+$BORG_PATH_PREFIX:}${HOME}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin${PATH:+:$PATH}"
 export PATH
 
 BORG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/borg"
@@ -69,6 +70,34 @@ if ! declare -F _borg_plan_resolve >/dev/null; then
     _borg_phys_path() { printf '%s' "$1"; }
 fi
 
+# borg_core for the Python reads below: script-relative (checkout, symlinked install), then $BORG_ROOT, then the source
+# tree `borg` runs from (a plugin copy has no borg_core beside it). Prints nothing when none is found.
+_borg_core_root() {
+    if [[ -d "${BASH_SOURCE[0]%/*}/../borg_core" ]]; then
+        printf '%s' "${BASH_SOURCE[0]%/*}/.."
+    elif [[ -n "${BORG_ROOT:-}" && -d "$BORG_ROOT/borg_core" ]]; then
+        printf '%s' "$BORG_ROOT"
+    else
+        local bin dir
+        bin=$(command -v borg 2>/dev/null) || return 0
+        dir=$(python3 -I -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$bin" \
+            2>/dev/null) || return 0
+        [[ -d "$dir/borg_core" ]] && printf '%s' "$dir"
+    fi
+    return 0
+}
+
+# The registry with status and last touched DERIVED from live panes, the hook's word, git and checkpoints: the one
+# overlay `borg link` and `borg next` read (borg_core/link/overlay.py), never the stored copies
+# (docs/plans/directives/2026-12-02-derive-dont-store.md). Prints nothing on any failure.
+_borg_derived_overlay() {
+    local root
+    root=$(_borg_core_root)
+    [[ -n "$root" ]] && command -v python3 >/dev/null 2>&1 || return 0
+    BORG_REGISTRY="$BORG_REGISTRY" PYTHONSAFEPATH=1 PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" \
+        python3 -m borg_core.link.overlay 2>/dev/null || true
+}
+
 MODE=$(_borg_session_mode "$CWD")
 
 # Agent-routing card, injected into BOTH session modes (the Queen launches the Workflow fan-outs).
@@ -77,7 +106,7 @@ MODE=$(_borg_session_mode "$CWD")
 ROUTING_CARD="AGENT ROUTING — this session runs Opus (xhigh); every subagent it spawns must be BELOW that tier.
   Agent tool, subagent_type (deny-by-default allowlist): borg-collective:borg-scout (read-only search),
     -grunt (specified edit/run), -nanoprobe (one task, judgment), -researcher (web, one track),
-    -reviewer (blind review), -verifier, claude-code-guide.
+    -reviewer (blind proposal review), -verifier, claude-code-guide. Code diff review: /code-review (Queen only).
   claude-code-guide requires effort low/medium/high (it pins none; bare spawns are denied).
   Caps: model absent or sonnet/haiku; effort absent or low/medium/high. Denied: no subagent_type
     (fork), general-purpose, Explore, Plan, claude, anything unlisted.
@@ -155,39 +184,22 @@ _orch_next_hint() {
 
 if [[ "$MODE" == "orchestrator" ]]; then
     OVERVIEW=""
-    if [[ -f "$BORG_REGISTRY" ]]; then
-        # Read registry for identity fields, then overlay state.json for each repository.
-        # Build TSV: name, status, last_activity, path — sorted by last_activity desc.
-        _raw_tsv=$(jq -r '
+    _overlay=""
+    [[ -f "$BORG_REGISTRY" ]] && _overlay=$(_borg_derived_overlay)
+    if [[ -n "$_overlay" ]]; then
+        # TSV: name, derived status, derived last touched, path; newest first (ISO timestamps sort lexicographically).
+        # Sentinel ("-") for an empty column: bash `read` with a whitespace IFS (tab is whitespace) collapses
+        # consecutive separators, so an empty last touched (field 3 of 4) would shift the path into it.
+        _repositories_tsv=$(printf '%s' "$_overlay" | jq -r '
             .repositories // {} | to_entries
             | map(select(.value.archived // false | not))
+            | sort_by(.value.last_activity // "") | reverse
             | .[]
-            | [.key, (if (.value.path // "") == "" then "-" else .value.path end), (.value.repo // "")]
+            | [.key, (.value.status // "idle"),
+               (if (.value.last_activity // "") == "" then "-" else .value.last_activity end),
+               (if (.value.path // "") == "" then "-" else .value.path end)]
             | @tsv
-        ' "$BORG_REGISTRY" 2>/dev/null || true)
-
-        _repositories_tsv=""
-        while IFS=$'\t' read -r _name _path _repo; do
-            [[ -z "$_name" ]] && continue
-            [[ "$_path" == "-" ]] && _path=""
-            _status="idle"
-            _last=""
-            # New per-repository path first, else legacy (AC5 expand); the registry's repo spares a git fork.
-            _sf=""
-            [[ -n "$_path" ]] && _sf=$(_borg_state_read_path "$_path" "$_repo")
-            if [[ -n "$_sf" && -f "$_sf" ]]; then
-                _status=$(jq -r '.status // "idle"' "$_sf" 2>/dev/null || echo "idle")
-                _last=$(jq -r '.last_activity // ""' "$_sf" 2>/dev/null || echo "")
-            fi
-            # Sentinel ("-") for an empty last_activity: bash `read` with a whitespace IFS (tab is
-            # whitespace) collapses consecutive separators, so an empty _last (field 3 of 4, NOT
-            # the last field) would shift _path into _last and leave _path empty. Same class of
-            # bug as the sentinel pattern below (~line 260) — keep every column populated here too.
-            _repositories_tsv+=$(printf '%s\t%s\t%s\t%s' "$_name" "$_status" "${_last:--}" "$_path")$'\n'
-        done <<< "$_raw_tsv"
-
-        # Sort by last_activity desc (ISO timestamps sort lexicographically)
-        _repositories_tsv=$(printf '%s' "$_repositories_tsv" | sort -t$'\t' -k3 -r 2>/dev/null || printf '%s' "$_repositories_tsv")
+        ' 2>/dev/null || true)
 
         _proj_count=$(printf '%s' "$_repositories_tsv" | grep -c . 2>/dev/null || echo 0)
         OVERVIEW+="You are the QUEEN (${_proj_count} repositories)"$'\n\n'
@@ -198,6 +210,7 @@ if [[ "$MODE" == "orchestrator" ]]; then
             while IFS=$'\t' read -r _name _status _last _path; do
                 [[ -z "$_name" ]] && continue
                 [[ "$_last" == "-" ]] && _last=""
+                [[ "$_path" == "-" ]] && _path=""
                 # Waiting and active always show; anything else older than the cutoff (or never active) is counted.
                 if [[ "$_status" != "waiting" && "$_status" != "active" ]] \
                     && { [[ -z "$_last" ]] || (( $(_orch_age_secs "$_last") > _idle_days * 86400 )); }; then
@@ -212,6 +225,9 @@ if [[ "$MODE" == "orchestrator" ]]; then
         else
             OVERVIEW+="  (no repositories registered — run 'borg add <path>' or 'borg scan')"$'\n'
         fi
+    elif [[ -f "$BORG_REGISTRY" ]]; then
+        # Never fall back to the stored copies: a roster of stale words is the bug this read replaced.
+        OVERVIEW="You are the QUEEN — roster unavailable (the derived state read failed). Run 'borg link'."
     else
         OVERVIEW="You are the QUEEN — registry not initialized. Run 'borg setup'."
     fi
@@ -231,7 +247,6 @@ fi
 # ── Repository-mode (existing behavior) ──────────────────────────────────────
 
 REPOSITORY=$(_borg_find_repository "$CWD")
-NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 PROJ_DIR=$(_borg_resolve_proj_dir "$REPOSITORY" "$CWD")
 
@@ -246,15 +261,14 @@ if [[ ! -f /.dockerenv ]]; then
 fi
 
 # ── 1. State update ──────────────────────────────────────────────────────────
-# Write status=active, last_activity, and claude_session_id to the per-repository
-# state.json (not the shared registry).
+# Write status=active and claude_session_id to the per-repository state.json (not the shared registry). No
+# last_activity: last touched is derived from git and checkpoints at read time.
 
 _borg_proj_repo "$REPOSITORY" "$PROJ_DIR"
 _cur_state=$(_borg_state_read "$PROJ_DIR" ${_REPO+"$_REPO"})
 _new_state=$(printf '%s' "$_cur_state" | jq \
     --arg sid "$SESSION_ID" \
-    --arg now "$NOW" \
-    '.status = "active" | .last_activity = $now | del(.waiting_reason) |
+    '.status = "active" | del(.waiting_reason) |
      (if $sid != "" then .claude_session_id = $sid else . end)')
 _borg_state_write "$PROJ_DIR" "$_new_state" ${_REPO+"$_REPO"} || true
 
@@ -325,12 +339,7 @@ if [[ -n "$CWD" ]]; then
     fi
 fi
 if [[ -n "$_tracked_plan" ]]; then
-    _core_root=""
-    if [[ -d "${BASH_SOURCE[0]%/*}/../borg_core" ]]; then
-        _core_root="${BASH_SOURCE[0]%/*}/.."
-    elif [[ -n "${BORG_ROOT:-}" && -d "$BORG_ROOT/borg_core" ]]; then
-        _core_root="$BORG_ROOT"
-    fi
+    _core_root=$(_borg_core_root)
     _hint=""
     if [[ -n "$_core_root" ]] && command -v python3 >/dev/null 2>&1; then
         _hint=$(PYTHONSAFEPATH=1 PYTHONPATH="$_core_root${PYTHONPATH:+:$PYTHONPATH}" \
@@ -381,39 +390,15 @@ died in. See docs/plans/directives/2026-08-08-cairn-decommission-and-uncondition
 Phase 1.6 for the pre-registered null and what to do about it.")
 fi
 
-# Capacity warning — count active/waiting by scanning per-repository state.json files.
-# Reaper-aware: a stale active/waiting session (no live tmux window AND no recent
-# activity) is treated as idle and excluded, matching the CLI capacity count.
+# Capacity warning: repositories whose DERIVED status is active or waiting (a live agent pane plus the hook's word),
+# the same count as the CLI's _borg_active_count. A dead session never counts, whatever its state file says.
 if [[ -f "$BORG_REGISTRY" ]]; then
     _max_active=$(grep -m1 '^BORG_MAX_ACTIVE=' "$BORG_DIR/config.zsh" 2>/dev/null \
         | sed 's/BORG_MAX_ACTIVE=//' | tr -d '"' || echo "3")
     [[ "$_max_active" =~ ^[0-9]+$ ]] || _max_active=3
-    _live_windows=$(_borg_live_windows)
-    _active_count=0
-    # Sentinel ("-") for empty columns — bash `read` with a whitespace IFS (tab is
-    # whitespace) collapses consecutive separators, shifting fields. Keep every
-    # column populated, then map sentinels back below.
-    while IFS=$'\t' read -r _rname _rpath _rwin _rrepo; do
-        [[ -z "$_rpath" || "$_rpath" == "-" || "$_rpath" == "null" ]] && continue
-        _sf=$(_borg_state_read_path "$_rpath" "$_rrepo")
-        [[ -f "$_sf" ]] || continue
-        _s=$(jq -r '.status // "idle"' "$_sf" 2>/dev/null || true)
-        [[ "$_s" == "active" || "$_s" == "waiting" ]] || continue
-        _last=$(jq -r '.last_activity // ""' "$_sf" 2>/dev/null || true)
-        [[ "$_rwin" == "-" || -z "$_rwin" || "$_rwin" == "null" ]] && _rwin="$_rname"
-        _live=0
-        # -F: a window name is data, never a pattern (see lib/registry.zsh's reap overlay).
-        if [[ -n "$_live_windows" ]] && printf '%s\n' "$_live_windows" | grep -qxF "$_rwin"; then
-            _live=1
-        fi
-        _borg_should_reap "$_s" "$_last" "$_live" && continue
-        _active_count=$(( _active_count + 1 ))
-    done < <(jq -r '.repositories | to_entries[]
-        | [.key,
-           (if (.value.path // "") == "" then "-" else .value.path end),
-           (if (.value.tmux_window // "") == "" then "-" else .value.tmux_window end),
-           (.value.repo // "")]
-        | @tsv' "$BORG_REGISTRY" 2>/dev/null || true)
+    _active_count=$(_borg_derived_overlay \
+        | jq '[.repositories[]? | select(.status == "waiting" or .status == "active")] | length' 2>/dev/null || true)
+    [[ "$_active_count" =~ ^[0-9]+$ ]] || _active_count=0
     if (( _active_count > _max_active )); then
         CONTEXT_PARTS+=("⚠ CAPACITY WARNING: $_active_count repositories active/waiting (limit: $_max_active).
 Too many concurrent threads degrades quality and increases context-switching overhead.
@@ -421,11 +406,11 @@ Complete or pause a repository before starting new work.")
     fi
 fi
 
-# Uncommitted-changes reminder from previous session (read from state.json)
-UNCOMMITTED_FLAG=$(jq -r '.has_uncommitted_changes // false' \
-    "$(_borg_state_read_path "$PROJ_DIR" ${_REPO+"$_REPO"})" 2>/dev/null || echo "false")
-if [[ "$UNCOMMITTED_FLAG" == "true" ]]; then
-    CONTEXT_PARTS+=("REMINDER: Last session ended with uncommitted changes in $REPOSITORY.
+# Uncommitted-changes reminder, read from git now: untracked files count, as in the derived dirty count.
+# --no-optional-locks: a plain status can take index.lock under a live session's commit.
+_dirty=$(git --no-optional-locks -C "$CWD" status --porcelain 2>/dev/null || true)
+if [[ -n "$_dirty" ]]; then
+    CONTEXT_PARTS+=("REMINDER: $REPOSITORY has uncommitted changes.
 Run 'git status' to see what's pending. Consider /simplify and committing before new work.")
 fi
 

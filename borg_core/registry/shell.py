@@ -159,8 +159,7 @@ def claude_latest_session_id(path: str) -> str | None:
     if not jsonl_files:
         return None
     # A file can vanish between the glob above and the stat below (e.g. Claude Code rotating an
-    # old transcript concurrently) -- treat a since-deleted candidate as oldest rather than crash,
-    # consistent with file_mtime_iso's own OSError handling a few lines below.
+    # old transcript concurrently) -- treat a since-deleted candidate as oldest rather than crash.
     newest = max(jsonl_files, key=_mtime_or_epoch)
     return newest.stem
 
@@ -170,31 +169,6 @@ def _mtime_or_epoch(path: Path) -> float:
         return path.stat().st_mtime
     except OSError:
         return 0.0
-
-
-def claude_session_jsonl(path: str, session_id: str) -> Path:
-    """Full path to a session's JSONL transcript, mirroring borg_claude_session_jsonl."""
-    return claude_project_dir(path) / f"{session_id}.jsonl"
-
-
-def file_mtime_iso(path: Path) -> str | None:
-    """A file's mtime formatted like `stat -f "%Sm" -t "%Y-%m-%dT%H:%M:%SZ" "$jsonl"`, or None if
-    the file doesn't exist.
-
-    KNOWN BUG, preserved for parity: BSD stat's %Sm formats in LOCAL time -- the trailing 'Z' in
-    the format string is a literal character, not a UTC conversion request. So the value this
-    (and the original cmd_add) produces is local time mislabeled as UTC, not real UTC. Confirmed
-    load-bearing: the sole downstream reader, lib/reaper.sh's _borg_should_reap, parses this same
-    field with `date -j -u -f ...` (forcing UTC interpretation), so the write-side mislabel and the
-    read-side mislabel cancel out into a correct staleness calculation. Computing genuine UTC here
-    (e.g. via datetime.fromtimestamp(mtime, tz=timezone.utc)) would silently break that
-    cancellation on any non-UTC machine. A future deliberate fix must change both sides together.
-    """
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        return None
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.localtime(mtime))
 
 
 def tmux_session_name() -> str:
@@ -246,9 +220,7 @@ def git_common_dir(path: str) -> str | None:
     than as the absence of a key. `core.repo_sources` treats both as "resolve to yourself", so the
     distinction costs nothing to read and keeps the JSON honest about what was knowable.
     """
-    captured = proc.run_capture(
-        ["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"]
-    )
+    captured = proc.run_capture(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
     if captured is None:
         return None
     returncode, stdout = captured

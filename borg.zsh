@@ -536,7 +536,6 @@ _borg_do_switch() {
 _borg_scan_source() {
     local source="$1" get_session_id="$2" scan_log="$3" label="${4:-}"
     local ppath name tmux_window session_id tw_json sid_json json
-    local la_json jsonl_path mtime
 
     while IFS= read -r ppath; do
         [[ -z "$ppath" ]] && continue
@@ -559,30 +558,19 @@ _borg_scan_source() {
         [[ -n "$tmux_window" ]] && tw_json="\"$tmux_window\"" || tw_json="null"
         [[ -n "$session_id" ]] && sid_json="\"$session_id\"" || sid_json="null"
 
-        # Seed last_activity from transcript mtime
-        la_json="null"
-        if [[ -n "$session_id" ]]; then
-            jsonl_path=$(borg_claude_session_jsonl "$ppath" "$session_id" 2>/dev/null) || jsonl_path=""
-            if [[ -n "$jsonl_path" && -f "$jsonl_path" ]]; then
-                mtime=$(stat -f "%Sm" -t "%Y-%m-%dT%H:%M:%SZ" "$jsonl_path" 2>/dev/null) || mtime=""
-                [[ -n "$mtime" ]] && la_json="\"$mtime\""
-            fi
-        fi
-
+        # No last_activity seed: last touched is derived from git and checkpoints at read time.
         json=$(jq -n \
             --arg path "$ppath" \
             --arg source "$source" \
             --arg tmux_session "$BORG_TMUX_SESSION" \
             --argjson tmux_window "$tw_json" \
             --argjson session_id "$sid_json" \
-            --argjson last_activity "$la_json" \
             '{
                 path: $path,
                 source: $source,
                 tmux_session: $tmux_session,
                 tmux_window: $tmux_window,
                 claude_session_id: $session_id,
-                last_activity: $last_activity,
                 summary: null
             }')
 
@@ -635,7 +623,7 @@ cmd_scan() {
     registry_json=$(borg_registry_read)
     local updated=0
 
-    local repositories name ppath session_id jsonl cur_activity file_mtime summary new_json
+    local repositories name ppath session_id jsonl summary new_json
     repositories=$(printf '%s' "$registry_json" | jq -r '.repositories | keys[]')
 
     while IFS= read -r name; do
@@ -661,20 +649,6 @@ cmd_scan() {
         if [[ ! -f "$jsonl" ]]; then
             dbg "$name: transcript file not found"
             continue
-        fi
-
-        # Seed last_activity from transcript mtime if not already set
-        cur_activity=$(printf '%s' "$registry_json" | jq -r --arg p "$name" \
-            '.repositories[$p].last_activity // ""')
-        if [[ -z "$cur_activity" || "$cur_activity" == "null" ]]; then
-            file_mtime=$(stat -f "%Sm" -t "%Y-%m-%dT%H:%M:%SZ" "$jsonl" 2>/dev/null) || file_mtime=""
-            if [[ -n "$file_mtime" ]]; then
-                registry_json=$(printf '%s' "$registry_json" | jq \
-                    --arg p "$name" \
-                    --arg t "$file_mtime" \
-                    '.repositories[$p].last_activity = $t') || true
-                updated=1
-            fi
         fi
 
         summary=$(python3 "$BORG_HOME/summarize.py" $llm_flag "$jsonl" 2>/dev/null) || summary=""
@@ -1118,11 +1092,9 @@ cmd_unpin() {
     info "Unpinned: $repository"
 }
 
-# Durably reap stale active/waiting sessions to idle. A session is stale when it
-# is active/waiting with no live tmux window AND no activity within
-# BORG_REAP_STALE_HOURS (default 12). The read path (next/ls/capacity) already
-# treats these as idle non-destructively; this command persists status=idle to
-# the corresponding state.json files (atomic write).
+# List (or with --drop-missing remove) registry entries whose directory is gone. Session status is no longer reaped:
+# every reader derives it from the live tmux panes (a dead session reads idle whatever its state file says), so this
+# command writes no state.json (docs/plans/directives/2026-12-02-derive-dont-store.md, S2).
 cmd_reap() {
     local drop_missing=0 arg
     for arg in "$@"; do
@@ -1132,21 +1104,7 @@ cmd_reap() {
         esac
     done
 
-    local reaped name from count=0
-    reaped=$(borg_reap_persist)
-    if [[ -z "$reaped" ]]; then
-        info "Nothing to reap — all active/waiting sessions are live or recent."
-    else
-        # tab-safe: name is field 1 of 2 (borg_reap_persist never emits an empty name); an empty
-        # `from` (field 2, last) cannot shift anything after it.
-        while IFS=$'\t' read -r name from; do
-            [[ -z "$name" ]] && continue
-            info "Reaped ${BOLD}$name${NC} ($from → idle) — no live session"
-            count=$((count + 1))
-        done <<< "$reaped"
-        echo
-        info "$count stale session(s) downgraded to idle (threshold: ${BORG_REAP_STALE_HOURS:-12}h)"
-    fi
+    info "Nothing to reap — session status is read from the live tmux panes."
     _borg_reap_missing "$drop_missing"
 }
 
@@ -1346,6 +1304,14 @@ cmd_resume() {
     esac
     [[ -x "$bin" ]] || die "borg-resume not found at $bin"
     "$bin" "$verb" "$@"
+}
+
+# borg canary --claude <binary>: gate a Claude Code CLI upgrade (changelog grep, offline suite, live probes).
+# Thin delegate to bin/borg-canary. BORG_CANARY_BIN overrides the binary (tests).
+cmd_canary() {
+    local bin="${BORG_CANARY_BIN:-$BORG_HOME/bin/borg-canary}"
+    [[ -x "$bin" ]] || die "borg-canary not found at $bin"
+    BORG_HOME="$BORG_HOME" "$bin" "$@"
 }
 
 cmd_down() {
@@ -2818,13 +2784,13 @@ CONF
         if _borg_ensure_state_gitignored "$_proj_path"; then
             info "  Added .borg/state.json to ${_proj_path##*/}/.gitignore"
         fi
-        # Initialise an empty state.json if one doesn't exist yet.
-        # Either location existing counts as initialised; the write goes to the per-repository state-root path.
+        # Initialise an empty state.json if one doesn't exist yet: hook-owned fields only (last touched and dirty are
+        # derived at read time). Either location existing counts as initialised; the write goes to the state root.
         local _sf=""
         _sf=$(borg_state_read_path "$_proj_path" "$_proj_repo")
         if [[ ! -f "$_sf" ]]; then
             borg_state_write "$_proj_path" \
-                '{"status":"idle","last_activity":null,"claude_session_id":null,"has_uncommitted_changes":false,"waiting_reason":null,"notify_origin":"host"}' \
+                '{"status":"idle","claude_session_id":null,"waiting_reason":null,"notify_origin":"host"}' \
                 "$_proj_repo"
             info "  Initialised state.json for ${_proj_path##*/}"
         fi
@@ -3989,6 +3955,7 @@ cmd_help() {
     version             Print the installed borg version (alias: --version, -V)
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
+    canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4003,7 +3970,7 @@ cmd_help() {
                           gate <n> [--repo R] [--wait]   0 green, 1 failing, 2 pending, 3 cancelled w/o runner
                           merge-train <n...> [--dry-run] Update, wait, rerun once, merge in order; MERGES:
                                                          human or orchestrator main loop only, NEVER agents
-    reap [--drop-missing]  Persist idle to stale sessions; list (or drop) entries whose directory is gone
+    reap [--drop-missing]  List (or drop) entries whose directory is gone; status is derived, never reaped
     reap-worktrees [--dry-run] [p]  Remove stale/merged (incl. squash) nanoprobe worktrees
     doctor              Verify the 4 launchd agents + headless claude -p reachability
     help                Show this message
@@ -4658,6 +4625,7 @@ case "${1:-help}" in
     focus)    cmd_focus "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;
+    canary)         cmd_canary "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
     spend)          cmd_spend "${@:2}" ;;

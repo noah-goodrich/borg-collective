@@ -48,7 +48,6 @@ if [[ "$(_borg_session_mode "$CWD")" == "orchestrator" ]]; then
 fi
 
 REPOSITORY=$(_borg_find_repository "$CWD")
-NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 # Origin tag lets borg-notifyd suppress its own popup when notify.sh already fired on the host.
 # Container sessions have no local terminal-notifier, so they rely on the daemon to pop on the host.
@@ -57,14 +56,13 @@ _borg_is_container && ORIGIN=container
 
 PROJ_DIR=$(_borg_resolve_proj_dir "$REPOSITORY" "$CWD")
 
-# Write status=waiting + notification context to state.json.
+# Write status=waiting + notification context to state.json. No last_activity: it is derived at read time.
 _borg_proj_repo "$REPOSITORY" "$PROJ_DIR"
 _cur_state=$(_borg_state_read "$PROJ_DIR" ${_REPO+"$_REPO"})
 _new_state=$(printf '%s' "$_cur_state" | jq \
-    --arg now "$NOW" \
     --arg msg "$MESSAGE" \
     --arg origin "$ORIGIN" \
-    '.status = "waiting" | .last_activity = $now | .notify_origin = $origin |
+    '.status = "waiting" | .notify_origin = $origin |
      (if $msg != "" then .waiting_reason = $msg else . end)')
 _borg_state_write "$PROJ_DIR" "$_new_state" ${_REPO+"$_REPO"} || true
 
