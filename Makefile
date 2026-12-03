@@ -52,7 +52,7 @@ test-bats:
 # shellcheck missing is a FAILURE, not a skip: `make lint` has to cover what CI's lint job covers.
 lint-sh:
 	@command -v shellcheck > /dev/null 2>&1 || { echo "shellcheck is not installed: brew install shellcheck" >&2; exit 1; }
-	shellcheck hooks/*.sh lib/*.sh evals/*/run.sh
+	shellcheck hooks/*.sh lib/*.sh evals/*/run.sh scripts/release-gate.sh
 
 # Both halves always run, so a shellcheck warning never hides the ruff, mypy and pylint results (CI splits them into
 # two jobs for the same reason); the target exits non-zero if either half failed.

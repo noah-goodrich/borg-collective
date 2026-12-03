@@ -10,8 +10,9 @@
         <string>-m</string>
         <string>borg_core.evals.sweep.cli</string>
     </array>
-    <!-- The weekly PAID live eval sweep (borg_core/evals/sweep): at most $10 a run. Sunday 04:00 local. launchd runs
-         a calendar job it missed while the machine slept on the next wake. RunAtLoad is false on purpose:
+    <!-- The weekly PAID live eval sweep (borg_core/evals/sweep): each run is capped by sweep_cap_usd, not a fixed
+         figure. Sunday 04:00 local. launchd runs a calendar job it missed while the machine slept on the next wake.
+         RunAtLoad is false on purpose:
          installing must never spend; the first run is an explicit `launchctl kickstart`. -->
     <key>RunAtLoad</key>
     <false/>

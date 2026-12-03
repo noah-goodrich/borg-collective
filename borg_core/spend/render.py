@@ -70,6 +70,13 @@ def render(report: dict, session: str) -> str:
 def render_cross_check(check: dict[str, list[str]]) -> str:
     """The cross-check result: PRs found in only one of the two lists."""
     lines = [f"cross-check: {len(check['both'])} PRs in both lists"]
+    repos = check.get("repositories")
+    if repos is not None:
+        lines.append(f"  checked only in: {', '.join(repos) or 'none'} (PRs in other repositories are not checked)")
+    lines += [
+        f"  list hit the limit in {repo}: older PRs may be missing from gh pr list"
+        for repo in check.get("truncated", [])
+    ]
     lines += [f"  only in transcripts: {url}" for url in check["only_transcripts"]]
     lines += [f"  only in gh pr list:  {url}" for url in check["only_gh"]]
     if not (check["only_transcripts"] or check["only_gh"]):

@@ -77,10 +77,11 @@ EVAL_MODEL="${EVAL_MODEL:-claude-opus-5-5}"
 EVAL_EFFORT="${EVAL_EFFORT:-xhigh}"
 CAP_EXPLICIT="${EVAL_MAX_BUDGET_USD:+1}"
 EVAL_MAX_BUDGET_USD="${EVAL_MAX_BUDGET_USD:-1.00}"
-# The run directory is resolved to its physical path (below, once it exists). On macOS TMPDIR ends in "/" and sits behind the /var -> /private/var
-# symlink, so an unresolved sandbox path ("T//borg-eval-...") never equals the path the model reports for a file it edits
-# ("/private/var/..."). That mismatch made BG1's allow-write hook refuse its one file and RS2's grader miss the script path
-# in the first scheduled sweep (2026-11-22), both for a reason unrelated to the skill under test.
+# The run directory is resolved to its physical path (below, once it exists). On macOS TMPDIR ends in "/" and sits
+# behind the /var -> /private/var symlink, so an unresolved sandbox path ("T//borg-eval-...") never equals the path the
+# model reports for a file it edits ("/private/var/..."). That mismatch made BG1's allow-write hook refuse its one file
+# and RS2's grader miss the script path in the first scheduled sweep (2026-11-22), both for a reason unrelated to the
+# skill under test.
 OUT="${EVAL_OUT:-${TMPDIR:-/tmp}/borg-eval-orchestrator-skills}"
 PYTHON="$(_os_python "$REPO")"
 
@@ -335,14 +336,21 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 # ── preflight ────────────────────────────────────────────────────────────────────────────────────────────────────
+# The claude launches through borg_claude_launch (lib/borg/claude-bin.sh), which resolves the binary once and reads its
+# version before the run. CLAUDE_RAN is set by that launch (empty until _run_case reaches it): a record written after
+# it carries the version read at that launch, one written before it carries none.
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
 _rec() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness orchestrator-skills --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        ${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"} \
         || echo "warning: could not append to the eval history" >&2
 }
 _abort() { echo "$1" >&2; exit 2; }
 
-for tool in claude jq git zsh; do
+borg_claude_resolve claude || _abort "claude not found on PATH; the live run cannot start"
+for tool in jq git zsh; do
     command -v "$tool" >/dev/null 2>&1 || _abort "$tool not found on PATH; the live run cannot start"
 done
 command -v "$PYTHON" >/dev/null 2>&1 || _abort "interpreter '$PYTHON' not found"
@@ -383,9 +391,10 @@ _pair() {
     return 0
 }
 _run_case() {
-    local c="$1" sb="$OUT/$1" prompt pct cost verdict line envargs=() unsets=() bin stublog
+    local c="$1" sb="$OUT/$1" prompt pct cost verdict line envargs=() unsets=() launch_env=() bin stublog
     rm -rf "$sb"
     mkdir -p "$sb"
+    CLAUDE_RAN=""; CLAUDE_RAN_VERSION=""
     pct="$(_session_pct)"
     if [ "${pct%.*}" -ge 85 ]; then
         echo "STOP: the usage guardian reads session_pct=$pct, not starting $c" >&2
@@ -412,8 +421,11 @@ _run_case() {
 
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/before.json"
     # BORG_PATH_PREFIX keeps the sandbox bin in front if a skill reaches borg.zsh, which rebuilds PATH at startup.
-    ( cd "$sb/repo" && env ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin" \
-        claude "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt" )
+    launch_env=()
+    for line in ${unsets[@]+"${unsets[@]}"} "${envargs[@]}" PATH="$bin" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$bin"; do
+        launch_env+=(--env "$line")
+    done
+    borg_claude_launch --cwd "$sb/repo" "${launch_env[@]}" "${ARGV[@]}" > "$sb/stream.jsonl" 2> "$sb/stderr.txt"
     "$PYTHON" "$HERE/check.py" snapshot "$sb/repo" "$sb/home" ${stublog:+"$stublog"} > "$sb/after.json"
 
     jq -nc --arg case "$c" --arg sandbox "$sb" --arg plugin "$PLUGIN" --argjson expect "$(_expect "$c" "$sb")" \

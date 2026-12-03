@@ -4009,7 +4009,8 @@ cmd_help() {
     nanoprobes          List recent nanoprobe (subagent) runs (alias: np)
     nanoprobe-log <id>  Show transcript for a nanoprobe run (id prefix matches)
     spend               Main-vs-subagent spend split + trend (this machine; --project/--by-model/--last)
-                          --session <id> [--since T] [--until T] [--json] [--cross-check]   live cost report for one session
+                          --session <id> [--since T] [--until T] [--json] [--cross-check]
+                                                         live cost report for one session
     pr <verb>           PR check/merge verbs over gh (exit code = verdict; JSON when piped)
                           gate <n> [--repo R] [--wait]   0 green, 1 failing, 2 pending, 3 cancelled w/o runner
                           merge-train <n...> [--dry-run] Update, wait, rerun once, merge in order; MERGES:

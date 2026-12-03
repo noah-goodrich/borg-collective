@@ -54,7 +54,9 @@ elif [ -x "$REPO/.venv/bin/python" ]; then
 else
     PYTHON="python3"
 fi
-CLAUDE_BIN="${BORG_EVAL_CLAUDE:-claude}"
+CLAUDE_ASKED="${BORG_EVAL_CLAUDE:-claude}"
+# shellcheck source=../../lib/borg/claude-bin.sh
+. "$HERE/../../lib/borg/claude-bin.sh"
 CLAUDE_HOME="${BORG_EVAL_CLAUDE_HOME:-${HOME:-/nonexistent}/.claude}"
 
 # GUARD BEFORE THE rm -rf (borg.zsh is the tracked root marker; see evals/s4-k3/run.sh).
@@ -111,9 +113,14 @@ _report() {
 # request that could not run is a visible skip or error, never an absence. Cost, turns, tokens and the model id are
 # read from the kept session stream. `--skip-model` never reaches LIVE and records nothing. See
 # borg_core/evals/history.py; BORG_EVAL_HISTORY overrides the file.
+# CLAUDE_ASKED is what was asked for (BORG_EVAL_CLAUDE or `claude`); LIVE resolves it once (CLAUDE_BIN, an absolute
+# path) and launches through borg_claude_launch, which reads its version before the run. CLAUDE_RAN is set by that
+# launch (empty until then): a record written after it (a premise-broken or no-grade error included) carries the
+# launch-time version, a skip before it carries none.
 _rec_one() {
     PYTHONPATH="$REPO" "$PYTHON" -m borg_core.evals.history --record --harness session-load --case "$1" \
         --verdict "$2" --reason "$3" --repo "$REPO" ${4:+--result "$4"} \
+        ${CLAUDE_RAN:+--cli-version="$CLAUDE_RAN_VERSION"} \
         || echo "warning: could not append to the eval history" >&2
 }
 _rec_modes() {
@@ -173,21 +180,23 @@ fi
 LIVE_REQUESTED=0
 if [ "$SKIP_MODEL" -eq 0 ]; then
     LIVE_REQUESTED=1
-    if ! command -v "$CLAUDE_BIN" >/dev/null 2>&1; then
-        skip "LIVE: resolved claude CLI '$CLAUDE_BIN' not found -- install it or set BORG_EVAL_CLAUDE"
-        _rec_modes skip "claude unavailable: '$CLAUDE_BIN' not found"
+    if ! borg_claude_resolve "$CLAUDE_ASKED"; then
+        skip "LIVE: resolved claude CLI '$CLAUDE_ASKED' not found -- install it or set BORG_EVAL_CLAUDE"
+        _rec_modes skip "claude unavailable: '$CLAUDE_ASKED' not found"
     elif ! command -v "$PYTHON" >/dev/null 2>&1; then
         skip "LIVE: interpreter '$PYTHON' not found -- set BORG_EVAL_PYTHON"
     else
         mkdir -p "$OUT/xdg-config" "$OUT/xdg-state" "$OUT/repository"
-        ( cd "$OUT/repository" && unset BORG_ORCHESTRATOR_ROOT BORG_DIR BORG_REGISTRY \
-            && XDG_CONFIG_HOME="$OUT/xdg-config" XDG_STATE_HOME="$OUT/xdg-state" \
-               "$CLAUDE_BIN" -p 'Reply with the single word OK.' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
-               --output-format stream-json --verbose --include-hook-events --no-session-persistence \
-               > "$OUT/session.jsonl" 2> "$OUT/session.err" )
+        borg_claude_launch --cwd "$OUT/repository" \
+            --env -u --env BORG_ORCHESTRATOR_ROOT --env -u --env BORG_DIR --env -u --env BORG_REGISTRY \
+            --env XDG_CONFIG_HOME="$OUT/xdg-config" --env XDG_STATE_HOME="$OUT/xdg-state" \
+            -p 'Reply with the single word OK.' --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
+            --output-format stream-json --verbose --include-hook-events --no-session-persistence \
+            > "$OUT/session.jsonl" 2> "$OUT/session.err"
         session_rc=$?
         if [ "$session_rc" -ne 0 ] && [ ! -s "$OUT/session.jsonl" ]; then
-            bad "LIVE: premise broken: '$CLAUDE_BIN -p' exited $session_rc with no events -- $(head -1 "$OUT/session.err" 2>/dev/null)"
+            bad "LIVE: premise broken: '$CLAUDE_ASKED -p' exited $session_rc with no events -- \
+$(head -1 "$OUT/session.err" 2>/dev/null)"
             _rec_modes error "premise broken: claude -p exited $session_rc with no events"
         else
             "$PYTHON" "$CHECK" --events "$OUT/session.jsonl" --repo "$REPO" --claude-home "$CLAUDE_HOME" \

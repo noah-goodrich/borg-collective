@@ -7,11 +7,13 @@ setup() {
 }
 
 @test "lifecycle eval pins --model and --effort at every claude -p site" {
-    sites="$(grep -E 'claude -p' "$RUN" | grep -v '^[[:space:]]*#' | wc -l)"
+    site='(claude|"[$]CLAUDE_BIN"|borg_claude_launch( --cwd "[^"]*")?) -p'
+    joined="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$RUN" | grep -v '^[[:space:]]*#')"
+    sites="$(printf '%s\n' "$joined" | grep -E "$site" | wc -l)"
     [ "$sites" -ge 2 ]
-    unpinned="$(grep -E 'claude -p' "$RUN" | grep -v '^[[:space:]]*#' | grep -v -- '--model' || true)"
+    unpinned="$(printf '%s\n' "$joined" | grep -E "$site" | grep -v -- '--model' || true)"
     [ -z "$unpinned" ]
-    unpinned="$(grep -E 'claude -p' "$RUN" | grep -v '^[[:space:]]*#' | grep -v -- '--effort' || true)"
+    unpinned="$(printf '%s\n' "$joined" | grep -E "$site" | grep -v -- '--effort' || true)"
     [ -z "$unpinned" ]
 }
 

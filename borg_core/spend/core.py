@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from borg_core.spend.parse import CI_WAIT_KIND, PR_URL, Assist, Transcript
+from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
 
 LONG_TOOL_S = 300
@@ -41,6 +41,11 @@ class Request:  # pylint: disable=too-many-instance-attributes
     read: int
     calls: tuple[tuple[str, float | None], ...]
     prs: tuple[str, ...]
+
+    @property
+    def last_return(self) -> datetime:
+        """When the last tool call of this request returned (the request's end when none was measured)."""
+        return max([self.end, *(self.end + timedelta(seconds=dur) for _, dur in self.calls if dur is not None)])
 
     @property
     def write(self) -> int:
@@ -115,8 +120,7 @@ def _request(tr: Transcript, group: list[Assist]) -> Request:
     for tool in merged.tools:
         done = tr.results.get(tool.id)
         calls.append((tool.kind, (done[0] - end).total_seconds() if done else None))
-        if done and tool.pr:
-            prs.extend(match.group(0) for match in PR_URL.finditer(done[1]))
+        prs.extend(done[1][: tool.pr] if done else ())
     return Request(
         tr.key, tr.agent, tr.agent_type, merged.model, merged.ts, end,
         merged.fresh, merged.out, write_5m, write_1h, merged.read, tuple(calls), tuple(prs),
@@ -132,16 +136,42 @@ def build_requests(tr: Transcript) -> list[Request]:
 
 
 def classify_cold(prev: Request | None, req: Request, boundaries: list[datetime]) -> str:
-    """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls."""
+    """Why the cache was cold for `req`, from the measured duration of the previous request's tool calls.
+
+    A tool that waits on a person (`HUMAN_TOOLS`) is left out: its duration is the person's, not work. So is every call
+    that returned before the person answered (it ended inside their wait, which set the gap), and the person's time
+    inside a call that returned after the answer: such a call keeps only the time after the answer. The exception is a
+    Bash call (not a read-only one) listed before the question: borg relies on such a call having run before the
+    question was shown, so its whole duration is work, not the person's wait. That is borg's own classification ("not
+    Bash:read"), not a Claude Code concurrency rule: a call Claude Code runs concurrently with the question is a known
+    misattribution (its time past the answer is read as work). Every call is timed
+    from the message end, so the question's own duration includes that run. A Bash call held at a permission prompt
+    cannot be told apart from a long command, so it still counts as a long tool call.
+    """
     if prev is None:
         return FIRST
     if any(prev.end <= b <= req.start for b in boundaries):
         return COMPACTION
     gap = (req.start - prev.end).total_seconds()
-    if gap >= HOURS_S:
-        return HOURS
-    timed = [(dur, kind) for kind, dur in prev.calls if dur is not None]
+    # Every call's duration is measured from the request end, so a call that returned after a person answered also
+    # holds the time the person took: that part is theirs, not the tool's.
+    waits = [dur for kind, dur in prev.calls if dur is not None and kind in HUMAN_TOOLS]
+    human = max(waits, default=0.0)
+    # A call that returned before the person answered ended inside their wait: the wait set the gap, so it is no cause.
+    timed = [
+        (dur - human, kind) for kind, dur in prev.calls if dur is not None and kind not in HUMAN_TOOLS and dur > human
+    ]
+    # A non-read-only Bash call listed before the question ran before it was shown: all of its time is its own.
+    asked = next((i for i, (kind, _) in enumerate(prev.calls) if kind in HUMAN_TOOLS), len(prev.calls))
+    timed += [
+        (dur, kind)
+        for kind, dur in prev.calls[:asked]
+        if dur is not None and kind.startswith("Bash:") and kind != "Bash:read"
+    ]
     dur, kind = max(timed, default=(0.0, ""))
+    # A tool call that ran for most of the gap explains it; only the time after the tools returned can be a wake-up.
+    if gap - dur >= HOURS_S:
+        return HOURS
     if dur >= LONG_TOOL_S:
         return CI if kind == CI_WAIT_KIND else f"{LONG_TOOL} ({kind})"
     return IDLE if gap >= IDLE_S else UNDER
@@ -176,22 +206,17 @@ def _side(reqs: list[Request]) -> dict:
 def _agent_types(reqs: list[Request]) -> list[dict]:
     rows: dict[str, dict] = {}
     for req in reqs:
-        row = rows.setdefault(req.agent_type or "unknown", {"type": req.agent_type or "unknown", **_blank()})
+        label = req.agent_type or "unknown"
+        # `tokens` is deprecated: always 0, kept so a reader of --json keeps working until the contract step drops it.
+        row = rows.setdefault(label, {"type": label, **_blank()})
         row["count"] += 1
         row["cost"] += req.cost
     return sorted(rows.values(), key=lambda r: -r["cost"])
 
 
-def _prs(transcripts: list[Transcript], reqs: list[Request], since, until) -> list[str]:
-    """PR URLs from PR-create tool results, plus the harness's own `pr-link` records, deduplicated by URL."""
-    found = [(r.start, url) for r in reqs for url in r.prs]
-    found += [
-        (ts, url)
-        for tr in transcripts
-        for ts, url in tr.pr_links
-        if (since is None or ts >= since) and (until is None or ts <= until)
-    ]
-    return list(dict.fromkeys(url for _, url in sorted(found)))
+def _prs(reqs: list[Request]) -> list[str]:
+    """The PRs the session opened: each PR URL a `gh pr create` result printed, once, in request order."""
+    return list(dict.fromkeys(url for req in sorted(reqs, key=lambda r: r.start) for url in req.prs))
 
 
 def _per(total: float, count: int) -> float | None:
@@ -209,7 +234,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
     total = sum(r.cost for r in reqs)
     main_cost, agent_cost = sum(r.cost for r in main), sum(r.cost for r in agents)
     parts = {p: sum(r.parts()[p] for r in reqs) for p in PARTS}
-    prs = _prs(transcripts, reqs, since, until)
+    prs = _prs(reqs)
     causes = cold_causes(transcripts, keep)
     cold_cost = sum(r.write_cost for r in reqs if r.cold)
     unpriced = [r for r in reqs if not r.priced]
@@ -217,6 +242,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
         "window": {
             "start": min((r.start for r in reqs), default=None),
             "end": max((r.end for r in reqs), default=None),
+            "last_return": max((r.last_return for r in reqs), default=None),
         },
         "total_usd": total,
         "main": {**_side(main), "share": main_cost / total if total else 0.0},
