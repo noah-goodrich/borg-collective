@@ -79,7 +79,7 @@ agents/ (6, ephemeral nanoprobe roster; routing guide is docs/agent-routing.md)
     borg-nanoprobe.md       Default worker: one discrete unit of work, manages its own worktree
     borg-grunt.md           Narrow mechanical task executor
     borg-researcher.md      Read-heavy investigation/research subagent
-    borg-reviewer.md        Independent review/verdict subagent
+    borg-reviewer.md        Blind proposal review (diffs: /code-review)
     borg-scout.md           Lightweight recon/discovery subagent
     borg-verifier.md        Read-only pre-merge evaluator (PASS/FAIL)
 bin/borg-statusline         Statusline script `borg setup --statusline` installs (opt-in): `borg next --line` + model/context

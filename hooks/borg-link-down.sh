@@ -106,7 +106,7 @@ MODE=$(_borg_session_mode "$CWD")
 ROUTING_CARD="AGENT ROUTING — this session runs Opus (xhigh); every subagent it spawns must be BELOW that tier.
   Agent tool, subagent_type (deny-by-default allowlist): borg-collective:borg-scout (read-only search),
     -grunt (specified edit/run), -nanoprobe (one task, judgment), -researcher (web, one track),
-    -reviewer (blind review), -verifier, claude-code-guide.
+    -reviewer (blind proposal review), -verifier, claude-code-guide. Code diff review: /code-review (Queen only).
   claude-code-guide requires effort low/medium/high (it pins none; bare spawns are denied).
   Caps: model absent or sonnet/haiku; effort absent or low/medium/high. Denied: no subagent_type
     (fork), general-purpose, Explore, Plan, claude, anything unlisted.

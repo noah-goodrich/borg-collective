@@ -26,7 +26,7 @@ _description() { sed -n 's/^description: //p' "$REVIEWER" | head -1; }
     local d
     d=$(_description)
     [[ "$d" == *"/code-review"* ]] || false
-    [[ "$d" == *"not"*"diff"* ]] || false
+    [[ "$d" == *"Not for a code diff"* ]] || false
 }
 
 @test "borg-reviewer body says a code diff or PR goes to /code-review, and keeps Cortex" {
