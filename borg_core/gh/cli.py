@@ -57,7 +57,7 @@ def _waiter(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 def _gate(args: argparse.Namespace) -> int:
     n = args.pr
     if args.wait:
-        doc = _waiter(n, args, time.monotonic() + args.timeout)
+        doc = _waiter(n, args, time.monotonic() + args.timeout, empty_grace=EMPTY_ROLLUP_GRACE_POLLS)
     else:
         doc = core.classify(shell.view(n, args.repo))
     out = {

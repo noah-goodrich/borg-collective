@@ -150,6 +150,13 @@ def test_gate_wait_returns_when_checks_turn_green(fake, capsys):
     assert rc == 0
 
 
+def test_gate_wait_holds_an_empty_rollup_until_checks_register_and_pass(fake, capsys):
+    fake.scenario(views={"7": [view([]), view([]), view([OK])]})
+    rc, out, _ = run(capsys, "gate", "7", "--wait", "--json", *FAST)
+    views = [c for c in fake.calls() if c[:2] == ["pr", "view"]]
+    assert rc == 0 and json.loads(out)["checks"]["pass"] == 1 and len(views) == 3
+
+
 def test_gate_passes_repo_through(fake, capsys):
     fake.scenario(views={"7": [view([OK])]})
     run(capsys, "gate", "7", "--repo", "o/r", "--json")

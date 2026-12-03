@@ -119,15 +119,17 @@ Read the reviewer's JSON output. Apply the gate:
 
 **FAIL**
 - Block merge. Do NOT call `gh pr merge`.
-- Report to the worker (or spawn a fresh fixer `borg-collective:borg-nanoprobe`) with `findings` as the task brief.
-- After the fix, re-run /borg-verify on the updated diff.
-- **CEILING: 2 fix iterations maximum.** Track with a counter starting at 0.
-  - Iteration 1 FAIL → fix attempt 1 → re-verify.
-  - Iteration 2 FAIL → fix attempt 2 → re-verify.
-  - **3rd FAIL: STOP. Do NOT loop further.** Escalate to the human:
-    "borg-verify: 3 consecutive FAIL verdicts on <branch>. Human review required.
-     Last findings: <findings list>. Branch is NOT merged."
-  - Never debate the verdict with the reviewer. Never ask for a softer verdict.
+- **No automatic fix rounds.** Do not spawn a fixer or re-run /borg-verify on your own. Send the findings to the human as merge / park / close; "another round" is never the default option:
+  "borg-verify: FAIL on <branch>. Findings: <findings list>. Branch is NOT merged."
+- Never debate the verdict with the reviewer. Never ask for a softer verdict.
+
+## The merge bar
+
+- A PR merges when borg-verifier passes (suites green, acceptance criteria met) and the review of the latest delta has no bug that blocks.
+- A review finding blocks only if all three hold: it was reproduced by running it, it is wrong behaviour (not wording), and it hits a caller or usage that exists today.
+- Latent edges, unverified candidates and cleanups go into ONE follow-up issue per PR, filed at merge. Doc wording is corrected in the same merge with no re-review.
+- One verifier run and one review per head. A doc-only or follow-up-only touch-up is not re-reviewed.
+- Verify the pushed head (compare `gh pr view --json headRefOid` with the SHA that was verified) and read CI buckets (`gh pr checks --json name,bucket`), never the exit code.
 
 ## Output to Orchestrator
 
@@ -139,8 +141,7 @@ borg-verify: <PASS|PASS_WITH_NITS|FAIL|ESCALATED>
   Tests: <ran/green or skipped>
   ACs: <N met, M partial, K unmet> (or "no ACs — scope+tests only")
   Findings: <count> (<error/warning/nit breakdown>)
-  Iterations: <n of 2>
-  Action: <merged | blocked — fix iteration N | escalated to human>
+  Action: <merged | blocked — escalated to human: merge / park / close>
 ```
 
 ## Rules
@@ -148,5 +149,5 @@ borg-verify: <PASS|PASS_WITH_NITS|FAIL|ESCALATED>
 - The reviewer is NEVER the worker. Always a fresh spawn. Single-agent self-critique degenerates.
 - The reviewer NEVER edits files. Read-only + run tests only.
 - The existing SubagentStop citation hook remains the always-on floor; this gate is additive.
-- Bounded termination: 2-iteration ceiling is hard. No exceptions, no judgment calls.
+- Bounded termination: one verifier run per head, no automatic fix rounds. No exceptions, no judgment calls.
 - Nits are advisory. Do not block on nits. Log them so the next session can clean them up.
