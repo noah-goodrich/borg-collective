@@ -232,7 +232,7 @@ probe_statusline() {
     local d dump settings sess i cwd
     d="$(probe_dir)"
     dump="$d/statusline.jsonl"
-    # A stable cwd, so the one-time "trust this folder" answer persists instead of piling up a project per run.
+    # A stable cwd, so trusting it is a one-time manual step (the probe never answers the trust prompt itself).
     cwd="$LOG_DIR/probe-cwd"
     mkdir -p "$cwd"
     settings="$(jq -nc --arg c "cat >> '$dump'; echo canary" '{statusLine:{type:"command",command:$c}}')"
@@ -245,9 +245,9 @@ probe_statusline() {
     for ((i = 0; i < 10; i++)); do
         sleep 1
         if tmux capture-pane -p -t "$sess" 2>/dev/null | grep -q "trust this folder"; then
-            tmux send-keys -t "$sess" Up Enter 2>/dev/null
-            sleep 3
-            break
+            tmux kill-session -t "$sess" 2>/dev/null
+            record FAIL probe-statusline "claude asks to trust this folder; the probe will not answer it. Open claude once in $cwd by hand and trust it, then re-run"
+            return
         fi
     done
     sleep 2
