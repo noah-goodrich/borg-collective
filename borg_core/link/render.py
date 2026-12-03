@@ -191,11 +191,12 @@ GLYPH_LEGEND: tuple[tuple[str, str], ...] = (
 
 # THE CLOSED SET OF STATUS WORDS: every word the page uses to say what state a thing is in. Three families, all here
 # and nowhere else. The five that sit beside a state glyph are read off `STATE_GLYPHS`, so the legend and this set
-# cannot name different words. The board's session statuses are `active`, `waiting`, `idle`, `archived` and the
-# registry fallback (`_JQ_ABSENT_STATUS`). The destination states the board's `· <state>` suffix prints are the
-# compass's (`_COMPASS_STATES`' words, then `off leg`, and the parked statuses `frozen`, `proposed`, `done`, `killed`
-# from the map's own `STATUSES`). The legend prints the glyph words, the contract test reads the whole set, and a status
-# word the page prints that is in none of these is a vocabulary leak.
+# cannot name different words. The board's session statuses are `active`, `waiting`, `open` (a glyph word already,
+# so not repeated below), `idle`, `archived` and the registry fallback (`_JQ_ABSENT_STATUS`). The destination states
+# the board's `· <state>` suffix prints are the compass's (`_COMPASS_STATES`' words, then `off leg`, and the parked
+# statuses `frozen`, `proposed`, `done`, `killed` from the map's own `STATUSES`). The legend prints the glyph words,
+# the contract test reads the whole set, and a status word the page prints that is in none of these is a vocabulary
+# leak.
 STATUS_WORDS: tuple[str, ...] = (
     *(word for _, word in STATE_GLYPHS),
     "active",
@@ -390,6 +391,8 @@ def _status_color(status: str) -> str:
         return GREEN
     if status == "waiting":
         return YELLOW
+    if status == "open":
+        return CYAN
     if status == "idle":
         return DIM
     # The archived arm (and any other status) reproduces NC + text + NC -- a genuine double reset,
@@ -774,10 +777,7 @@ def _checkpoint_waits(doc: dict) -> list[str]:
     """
     rows = (doc.get("waiting") or {}).get("rows") or []
     return [
-        text
-        for row in rows
-        if _is_checkpoint_wait(row)
-        if (text := _clean(row.get("detail") or row.get("next_step")))
+        text for row in rows if _is_checkpoint_wait(row) if (text := _clean(row.get("detail") or row.get("next_step")))
     ]
 
 
@@ -848,17 +848,25 @@ def _last_time(summary: str) -> list[str]:
     return ["\n", *(f"{line}\n" for line in _wrap_atoms(atoms, PAGE_COLUMNS, "  ", "    "))]
 
 
+def _dirty_text(focus: dict) -> str:
+    """The repository page's and the arrival brief's dirty count: `N files` from git, or `not a git repo` (never 0)."""
+    count = focus.get("dirty")
+    if not isinstance(count, int) or isinstance(count, bool):
+        return "not a git repo"
+    return f"{count} file" if count == 1 else f"{count} files"
+
+
 def _focus_section(doc: dict, full: bool = False) -> tuple[str, list[str]]:
     """IN FOCUS: the page of repository scope -- ONE directory's card, held to fewer things, whole.
 
     The header note is the one-line SCOPE LABEL (`worktree.scope_label`): the directory and what it is to its
-    repository. The card states the directory's identity (branch, worktree-of), its status and last activity, the
-    compass leg when one was chosen, `Last time` (the checkpoint's own summary), then the two lists that answer "what
-    now": `Waits on you` and `Next` (`_item_lists`). The registry-only fields (Source, Path, tmux window, Session ID),
-    the checkpoint filenames and the checkpoint excerpt are NOT on the page; `--json` carries every one of them
-    (`focus.entry`, `focus.checkpoints`, `focus.checkpoint_head`). There is no Active Plan block: since 2026-10-13
-    the repository-scope page is strictly the directory, and the plan is a repository-level section (still in
-    `--json` as `focus.plan`).
+    repository. The card states the directory's identity (branch, worktree-of), its status, last touch and dirty
+    count, the compass leg when one was chosen, `Last time` (the checkpoint's own summary), then the two lists that
+    answer "what now": `Waits on you` and `Next` (`_item_lists`). The registry-only fields (Source, Path, tmux
+    window, Session ID), the checkpoint filenames and the checkpoint excerpt are NOT on the page; `--json` carries
+    every one of them (`focus.entry`, `focus.checkpoints`, `focus.checkpoint_head`). There is no Active Plan block:
+    since 2026-10-13 the repository-scope page is strictly the directory, and the plan is a repository-level section
+    (still in `--json` as `focus.plan`).
 
     Its Directives and Recently-assimilated blocks are NOT here either -- they are the QUEUED and
     SHIPPED sections, which only the Queen's page renders. `full` prints every item of both lists.
@@ -891,7 +899,9 @@ def _focus_section(doc: dict, full: bool = False) -> tuple[str, list[str]]:
     # source of text, so drone.zsh:964-965's `grep -m1` finds it before any PR title. See the module
     # docstring for why that ordering is the invariant rather than a scrubbing rule.
     out.append(_label("Status:", str(status)))
-    out.append(_label("Last active:", str(last_activity)))
+    source = entry.get("last_activity_source")
+    out.append(_label("Last active:", f"{last_activity} ({source})" if source else str(last_activity)))
+    out.append(_label("Uncommitted:", _dirty_text(focus)))
     # AFTER the `Status:` line, never before it: the leg is text from the owner's map and the `grep -m1 'Status:'`
     # invariant (module docstring) holds only while nothing the renderer does not control precedes that line.
     # The names offered are this directory's own and the repository it is a worktree of: the map speaks of the

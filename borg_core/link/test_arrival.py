@@ -26,13 +26,16 @@ def _generated(checkpoint: str, days: int) -> str:
 HEAD = "tl;dr: Shipped the doorways slices and merged #440.\nsecond line of the same paragraph.\n\n## 1. Goal\n- x"
 
 
-def _doc(*, checkpoint: str = "2026-10-19-162310-0e958b.md", days: int = 1, rows: list | None = None, **entry) -> dict:
+def _doc(
+    *, checkpoint: str = "2026-10-19-162310-0e958b.md", days: int = 1, rows: list | None = None, dirty: int | None = 0, **entry
+) -> dict:
     focus = _focus(
         name="p",
         entry={"path": "/ws/p", "status": "idle", "relative_activity": "3h ago", **entry},
         checkpoints=[checkpoint] if checkpoint else [],
         checkpoint_head=HEAD if checkpoint else "",
         since={"head_moves": 4},
+        dirty=dirty,
         assimilated=[{"slug": "2026-10-19-done", "ship_date": "2026-10-19"}, {"slug": "old", "ship_date": "2026-09-01"}],
     )
     doc = _repository_doc(focus=focus, generated_at=_generated(checkpoint or "2026-10-19", days))
@@ -69,7 +72,7 @@ def test_since_then_leads_with_derived_facts():
 
 
 def test_every_line_fits_the_page_even_with_hostile_free_text():
-    doc = _doc(summary="s" * 500, waiting_reason="w" * 300, has_uncommitted_changes=True)
+    doc = _doc(summary="s" * 500, waiting_reason="w" * 300, dirty=3)
     doc["focus"]["checkpoint_head"] = "tl;dr: " + "very long words " * 40
     rows = [{"project": "r" * 60, "item": "session", "next_step": "n" * 200, "owner": "YOU", "ref": None}]
     doc["waiting"]["rows"] = rows
@@ -117,10 +120,10 @@ def test_last_time_wraps_a_long_tldr_whole_with_a_hanging_indent():
 
 
 def test_an_old_checkpoint_leads_watch_out_with_stale():
-    doc = _doc(checkpoint="2026-10-02-0900.md", days=17, has_uncommitted_changes=True)
+    doc = _doc(checkpoint="2026-10-02-0900.md", days=17, dirty=3)
     watch = _rows(doc)[3]
     assert watch.startswith(" watch out   STALE: checkpoint is 17d old")
-    assert "uncommitted work left behind" in watch
+    assert "3 uncommitted files" in watch
     assert "STALE" not in _rows(_doc())[3]
     assert "nothing flagged" in _rows(_doc())[3]
 
@@ -135,7 +138,7 @@ def test_other_watch_out_facts():
 
 
 def test_facts_that_do_not_fit_are_counted_never_cut():
-    doc = _doc(summary="x", waiting_reason="w" * 70, has_uncommitted_changes=True, checkpoint="2026-10-02-0900.md", days=20)
+    doc = _doc(summary="x", waiting_reason="w" * 70, dirty=3, checkpoint="2026-10-02-0900.md", days=20)
     watch = _rows(doc)[3]
     assert watch.startswith(" watch out   STALE: checkpoint is 20d old") and "more" in watch
     assert picture.visible_len(watch) <= render.PAGE_COLUMNS

@@ -97,7 +97,7 @@ def isolated(tmp_path, monkeypatch):
         "BORG_LINK_FETCH_TIMEOUT",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr("borg_core.link.shell.live_windows", lambda: [])
+    monkeypatch.setattr("borg_core.link.facts_shell.live_panes", lambda: [])
     return tmp_path
 
 
@@ -394,9 +394,13 @@ def test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_reposito
     subprocess the opted-down repository path is allowed, so deleting the fork goes red (the slug
     disappears) and adding a second one goes red too.
 
-    NEITHER LEG SEES `tmux list-windows`, and that is the fixture rather than the flag: `isolated`
-    stubs `shell.live_windows`, so the reap overlay's fork is out of frame in both scopes. In
-    production it runs in both and `--local` does not touch it -- `BORG_NO_REAP` is what removes it.
+    THE REPOSITORY LEG ALSO RUNS ONE `git status` (derive-dont-store S1, AC1): the page states the
+    directory's dirty count from git at render time. The Queen leg runs none, which is what keeps
+    the board free of a dirty column (a Non-Goal of that directive).
+
+    NEITHER LEG SEES `tmux list-panes`, and that is the fixture rather than the flag: `isolated`
+    stubs `facts_shell.live_panes`, so the one pane-listing fork is out of frame in both scopes. In
+    production it runs in both and `--local` does not touch it.
 
     A REAL, EXECUTABLE ADAPTER IS ON THE SEARCH PATH THROUGHOUT. Without it this assertion is
     vacuously true -- verified by mutation: with `--local` ignored entirely, an empty search path
@@ -419,7 +423,10 @@ def test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_reposito
 
     document = cli._document("", False, "json", local=True)
 
-    assert record_forks == [["git", "-C", dirs["delta"], "remote", "get-url", "origin"]]
+    assert record_forks == [
+        ["git", "--no-optional-locks", "-C", os.path.realpath(dirs["delta"]), "status", "--porcelain"],
+        ["git", "-C", dirs["delta"], "remote", "get-url", "origin"],
+    ]
     assert [m["id"] for m in document["grid"]["manifests"]] == ["cross-repository"], (
         "the slug is what selects; a leg that selected nothing would pass the fork assertion for the wrong reason"
     )
@@ -443,7 +450,10 @@ def test_local_in_a_linked_worktree_without_a_plan_link_forks_only_the_slug(
 
     cli._document("", False, "json", local=True)
 
-    assert record_forks == [["git", "-C", str(worktree), "remote", "get-url", "origin"]]
+    assert record_forks == [
+        ["git", "--no-optional-locks", "-C", os.path.realpath(worktree), "status", "--porcelain"],
+        ["git", "-C", str(worktree), "remote", "get-url", "origin"],
+    ]
     assert link_shell.read_plan(str(worktree)) is not None, "the fallback found the plan, so the resolver did run"
 
 
@@ -527,7 +537,7 @@ def test_unread_status_rides_the_grid_warnings_and_adds_no_wire_key():
     manifest = _status_manifest("review")
     block = link_grid.build_grid({"kind": "repository"}, "o/r", {}, {}, [manifest], ["earlier"])
     assert block["warnings"][0] == "earlier" and len(block["warnings"]) == 2
-    assert 'unread' not in " ".join(block)
+    assert "unread" not in " ".join(block)
 
 
 def test_a_swept_state_beats_a_declared_one_and_is_taken_verbatim():
