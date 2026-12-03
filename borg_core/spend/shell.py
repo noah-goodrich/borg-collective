@@ -23,7 +23,10 @@ def default_projects_dir() -> Path:
 
 
 def find_session(projects_dir: Path, prefix: str) -> tuple[Path, list[Path]]:
-    """The main transcript whose uuid starts with `prefix`, and its subagent transcripts at any depth (direct and workflow-nested). Refuses 0 or 2+ matches."""
+    """The main transcript whose uuid starts with `prefix`, and its subagent transcripts at any depth.
+
+    Direct and workflow-nested agents both count. Refuses 0 or 2+ matches.
+    """
     if not prefix:
         raise SpendError("--session needs a session id or prefix")
     found = sorted(p for p in projects_dir.glob(f"*/{prefix}*.jsonl") if p.is_file())

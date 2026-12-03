@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from borg_core.spend.parse import CI_WAIT_KIND, HUMAN_TOOLS, PR_URL, Assist, Transcript
 from borg_core.spend.pricing import COLD_WRITE_TOKENS, Rate, rate_for
@@ -46,6 +46,11 @@ class Request:  # pylint: disable=too-many-instance-attributes
     def last_return(self) -> datetime:
         """When the last tool call of this request returned (the request's end when none was measured)."""
         return max([self.end, *(self.end + timedelta(seconds=dur) for _, dur in self.calls if dur is not None)])
+
+    @property
+    def utc_hour(self) -> int:
+        """Whole hours since the epoch at the request's start: one number per UTC clock hour."""
+        return int(self.start.timestamp() // 3600)
 
     @property
     def write(self) -> int:
@@ -221,7 +226,7 @@ def _prs(reqs: list[Request]) -> list[str]:
 
 def active_hours(reqs: list[Request]) -> int:
     """The distinct clock hours (UTC, truncated to the hour) holding at least one main-transcript request."""
-    return len({r.start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) for r in reqs if not r.agent})
+    return len({r.utc_hour for r in reqs if not r.agent})
 
 
 def _per(total: float, count: int) -> float | None:
