@@ -68,7 +68,10 @@ borg nanoprobe-log <id>  Fetch the transcript/summary for a nanoprobe run
 borg spend               Summarize accurate token spend from ~/.claude/token-spend.jsonl
 borg spend --session <id>  Live cost report for one session read from
                          its transcripts (borg_core/spend): total,
-                         main vs agent, cold rewrites by cause, PRs
+                         main vs agent (agents at any depth under
+                         subagents/, workflow-nested included), active
+                         hours (distinct UTC hours with a main
+                         request), cold rewrites by cause, PRs
                          opened; --since/--until (request start, UTC
                          ISO), --json, --projects-dir, --cross-check
                          (vs gh pr list, only in the repositories the

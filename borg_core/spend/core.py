@@ -48,6 +48,11 @@ class Request:  # pylint: disable=too-many-instance-attributes
         return max([self.end, *(self.end + timedelta(seconds=dur) for _, dur in self.calls if dur is not None)])
 
     @property
+    def utc_hour(self) -> int:
+        """Whole hours since the epoch at the request's start: one number per UTC clock hour."""
+        return int(self.start.timestamp() // 3600)
+
+    @property
     def write(self) -> int:
         """Total cache-write tokens."""
         return self.write_5m + self.write_1h
@@ -219,6 +224,11 @@ def _prs(reqs: list[Request]) -> list[str]:
     return list(dict.fromkeys(url for req in sorted(reqs, key=lambda r: r.start) for url in req.prs))
 
 
+def active_hours(reqs: list[Request]) -> int:
+    """The distinct clock hours (UTC, truncated to the hour) holding at least one main-transcript request."""
+    return len({r.utc_hour for r in reqs if not r.agent})
+
+
 def _per(total: float, count: int) -> float | None:
     return total / count if count else None
 
@@ -252,6 +262,7 @@ def build_report(transcripts: list[Transcript], since: datetime | None = None, u
             "by_type": _agent_types(agents),
         },
         "parts": parts,
+        "active_hours": active_hours(main),
         "requests": {"main": len(main), "agents": len(agents), "total": len(reqs)},
         "prs": prs,
         "per_pr": {

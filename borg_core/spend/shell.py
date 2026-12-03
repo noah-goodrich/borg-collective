@@ -23,7 +23,10 @@ def default_projects_dir() -> Path:
 
 
 def find_session(projects_dir: Path, prefix: str) -> tuple[Path, list[Path]]:
-    """The main transcript whose uuid starts with `prefix`, and its subagent transcripts. Refuses 0 or 2+ matches."""
+    """The main transcript whose uuid starts with `prefix`, and its subagent transcripts at any depth.
+
+    Direct and workflow-nested agents both count. Refuses 0 or 2+ matches.
+    """
     if not prefix:
         raise SpendError("--session needs a session id or prefix")
     found = sorted(p for p in projects_dir.glob(f"*/{prefix}*.jsonl") if p.is_file())
@@ -32,7 +35,7 @@ def find_session(projects_dir: Path, prefix: str) -> tuple[Path, list[Path]]:
     if len(found) > 1:
         raise SpendError(f"session prefix '{prefix}' is ambiguous: " + ", ".join(p.stem for p in found))
     main = found[0]
-    return main, sorted((main.parent / main.stem / "subagents").glob("agent-*.jsonl"))
+    return main, sorted((main.parent / main.stem / "subagents").rglob("agent-*.jsonl"))
 
 
 def _entries(path: Path):
