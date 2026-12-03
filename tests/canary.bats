@@ -1,0 +1,141 @@
+#!/usr/bin/env bats
+# `borg canary --claude <binary>` (bin/borg-canary): the gate on Claude Code CLI upgrades.
+# Everything is synthetic. The candidate and launcher binaries are stubs that print a version, the changelog is a
+# file:// fixture, the offline suite is a stub command, and live probes are skipped (CI=1). No network, no claude.
+
+setup() {
+    BIN="${BATS_TEST_DIRNAME}/../bin/borg-canary"
+    FX="${BATS_TEST_DIRNAME}/fixtures/canary"
+    export BORG_CANARY_LOG_DIR="${BATS_TEST_TMPDIR}/canary"
+    export BORG_CANARY_TERMS_FILE="${FX}/terms.txt"
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-clean.md"
+    export BORG_CANARY_TEST_CMD="true"
+    export CI=1
+    unset BORG_CANARY_LIVE
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    make_claude "${BATS_TEST_TMPDIR}/bin/cand" "2.1.330"
+    make_claude "${BATS_TEST_TMPDIR}/bin/launcher" "2.1.326"
+    export BORG_CANARY_LAUNCHER="${BATS_TEST_TMPDIR}/bin/launcher"
+}
+
+make_claude() {
+    printf '#!/bin/sh\necho "%s (Claude Code)"\n' "$2" >"$1"
+    chmod +x "$1"
+}
+
+@test "clean changelog in range: exit 0, PASS line for the changelog" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PASS changelog"* ]]
+    [[ "$output" != *"FAIL"* ]]
+}
+
+@test "hit on a canary term in range: exit non-zero, FAIL prints the matching lines" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]]
+    [[ "$output" == *"Removed the \`--bare\` flag"* ]]
+    [[ "$output" == *"Deprecated \`SendMessage\`"* ]]
+}
+
+@test "a hit at or below the current version is out of range" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" != *"CronCreate"* ]]
+}
+
+@test "a canary term on a line with no removal keyword is not flagged" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" != *"Mentioned"* ]]
+}
+
+@test "unreachable changelog: FAIL, exit non-zero" {
+    export BORG_CANARY_CHANGELOG_URL="file://${BATS_TEST_TMPDIR}/nope.md"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]]
+    [[ "$output" == *"unreachable"* ]]
+}
+
+@test "launcher version cannot be read: FAIL, never a silent pass" {
+    export BORG_CANARY_LAUNCHER="${BATS_TEST_TMPDIR}/bin/missing"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]]
+}
+
+@test "failing offline suite: FAIL line, exit non-zero" {
+    export BORG_CANARY_TEST_CMD="false"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL offline-tests"* ]]
+}
+
+@test "passing offline suite: PASS line" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" == *"PASS offline-tests"* ]]
+}
+
+@test "live probes print SKIP in CI and do not fail the run" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"SKIP probe-sessionstart"* ]]
+    [[ "$output" == *"SKIP probe-handback"* ]]
+    [[ "$output" == *"SKIP probe-statusline"* ]]
+}
+
+@test "BORG_CANARY_LIVE=0 skips live probes outside CI too" {
+    unset CI
+    export BORG_CANARY_LIVE=0
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"SKIP probe-sessionstart"* ]]
+}
+
+@test "one line per check, each starting PASS, FAIL or SKIP" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "${#lines[@]}" -eq 5 ]
+    for l in "${lines[@]}"; do
+        [[ "$l" =~ ^(PASS|FAIL|SKIP)\  ]]
+    done
+}
+
+@test "the report is also written to <log dir>/<version>.log" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ -f "${BORG_CANARY_LOG_DIR}/2.1.330.log" ]
+    [ "$(cat "${BORG_CANARY_LOG_DIR}/2.1.330.log")" = "$output" ]
+}
+
+@test "a failing run still writes its log" {
+    export BORG_CANARY_TEST_CMD="false"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    grep -q "FAIL offline-tests" "${BORG_CANARY_LOG_DIR}/2.1.330.log"
+}
+
+@test "missing --claude: usage error, non-zero" {
+    run "$BIN"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"usage"* ]]
+}
+
+@test "candidate that is not executable: non-zero" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/nonexistent"
+    [ "$status" -ne 0 ]
+}
+
+@test "the seeded canary list names every term from the recommendation" {
+    export BORG_CANARY_TERMS_FILE="${BATS_TEST_DIRNAME}/../config/canary-terms.txt"
+    for t in CronCreate SendMessage ListAgents SubagentHandback last_assistant_message PreCompact PreToolUse rate_limits \
+        --bare --max-budget-usd --resume "claude plugin eval" "Workflow tool" /simplify /code-review; do
+        grep -qxF -- "$t" "$BORG_CANARY_TERMS_FILE"
+    done
+}
+
+@test "borg canary routes to the bin, with BORG_CANARY_BIN as the override" {
+    command -v zsh >/dev/null || skip "zsh not installed"
+    export BORG_CANARY_BIN="$BIN"
+    run zsh "${BATS_TEST_DIRNAME}/../borg.zsh" canary --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PASS changelog"* ]]
+}
