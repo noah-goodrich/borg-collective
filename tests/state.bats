@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests for per-repository state.json helpers in lib/borg-hooks.sh (bash) and
 # lib/registry.zsh (zsh). Covers _borg_state_{file,read,write} and
-# borg_registry_with_state / borg_registry_get_with_state.
+# borg_registry_with_state.
 
 load test_helper/setup
 
@@ -96,7 +96,7 @@ EOF
     [ "$flag" = "false" ]
 }
 
-# ─── borg_registry_with_state / borg_registry_get_with_state ─────────────────
+# ─── borg_registry_with_state ───────────────────────────────────────────────
 
 @test "borg_registry_with_state returns registry data when no state.json" {
     result=$(run_zsh_fn registry borg_registry_with_state)
@@ -129,24 +129,4 @@ EOF
     path=$(printf '%s' "$result" | jq -r '.repositories.myrepo.path')
     [ "$src" = "cli" ]
     [ "$path" = "${TEST_PROJ}" ]
-}
-
-@test "borg_registry_get_with_state returns merged repository entry" {
-    mkdir -p "${TEST_PROJ}/.borg"
-    # Fresh last_activity keeps the reaper overlay from downgrading waiting -> idle.
-    local now
-    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    echo "{\"status\":\"waiting\",\"last_activity\":\"${now}\",\"waiting_reason\":\"Needs review\"}" \
-        > "${TEST_PROJ}/.borg/state.json"
-
-    result=$(run_zsh_fn registry borg_registry_get_with_state myrepo)
-    status=$(printf '%s' "$result" | jq -r '.status')
-    reason=$(printf '%s' "$result" | jq -r '.waiting_reason')
-    [ "$status" = "waiting" ]
-    [ "$reason" = "Needs review" ]
-}
-
-@test "borg_registry_get_with_state returns empty for unknown repository" {
-    result=$(run_zsh_fn registry borg_registry_get_with_state nonexistent)
-    [ -z "$result" ]
 }

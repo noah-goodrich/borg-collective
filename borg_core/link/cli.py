@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from typing import NoReturn
 
 from borg_core.compass import shell as compass_shell
-from borg_core.link import arrival, core, grid, headlog, overlay, picture, render, shell, worktree
+from borg_core.link import arrival, core, facts_shell, grid, headlog, overlay, picture, render, shell, worktree
 from borg_core.nextpick import cli as nextpick_cli
 from borg_core.nextpick import core as nextpick_core
 from borg_core.nextpick import shell as nextpick_shell
@@ -98,6 +98,9 @@ def _focus(repository: str, registry: dict, now_epoch: int) -> dict | None:
         # ADDITIVE: what git says this directory is (worktree | checkout | directory), its branch, and the
         # repository it is a worktree of. Read for the one directory this page is about, never the registry.
         "identity": shell.read_git_identity(entry.get("path"), shell.resolved_repository_paths(registry)),
+        # ADDITIVE: every `git status --porcelain` line for this directory at render time, untracked included; null
+        # when it is not a git repo. Repository scope only: the Queen board never runs it.
+        "dirty": facts_shell.dirty(entry.get("path")),
         "plan": shell.read_plan(entry.get("path")),
         "checkpoints": checkpoints,
         "checkpoint_head": shell.read_latest_checkpoint_head(sources),
@@ -133,10 +136,11 @@ def _grid(registry: dict, scope: dict, local: bool, moment: int, tracks_out: lis
     path. shell.sweep is never called on the opted-down path, and neither is shell.start_fetch -- so
     no adapter is discovered, no `since` is resolved, no repositories file is staged and no `gh` is
     spawned. NOT "no subprocess": the paragraph above's `git remote get-url` still forks in
-    repository scope, and the reap overlay's `tmux list-windows` still forks in either scope
-    (shell.registry_with_state gates that one on `apply_reap and not reap_disabled()` -- BORG_NO_REAP
-    removes it, `--local` does not). Measured live from a registered repository: `--local` forks
-    exactly those two, and the same call without it adds `gh api graphql` plus the adapter. An
+    repository scope, so does the dirty count's one `git --no-optional-locks status --porcelain`
+    (facts_shell.dirty), and the pane read's one `tmux list-panes -a` forks in either scope
+    (facts_shell.live_panes; it replaced the reap overlay's `tmux list-windows` on the read path in
+    derive-dont-store S1). test_grid pins the git argv exactly; the same call without `--local` adds
+    `gh api graphql` plus the adapter. An
     opt-down that still paid for one of the two NETWORK paths would be a promise the flag does not
     keep. THE THREE HOT LOOPS THIS USED TO NAME ARE ALL GONE (borg.zsh:266's per-keypress preview, a
     5s `borg watch` redraw, drone.zsh's per-tmux-window loop) -- see `_build_parser`'s `--local`
@@ -363,12 +367,12 @@ def _document(  # pylint: disable=too-many-locals
     in repository scope, plus a sweep that `--local` removes at every hot call site.
 
     FIVE further judgment calls, unchanged from before this function became mode-aware: (i)
-    `shell.now_epoch()` is called EXACTLY ONCE and threaded into registry_with_state, format_iso,
+    `shell.now_epoch()` is called EXACTLY ONCE and threaded into facts_shell.registry, format_iso,
     visible_repositories, public_entry and cortex_pending -- a second clock read would let a countdown
-    and a relative time in one document describe different instants; (ii) registry_with_state() is
-    called exactly ONCE (it forks tmux and globs every repository's state.json; two calls give two
-    snapshots and make the table, the order and the active count disagree -- the bug shell.py's
-    registry_with_state docstring says the port fixed); (iii) `core.active_count` runs on the
+    and a relative time in one document describe different instants; (ii) facts_shell.registry() is
+    called exactly ONCE (it forks tmux and reads every repository's state, reflog and checkpoints; two
+    calls give two snapshots and make the table, the order and the active count disagree -- the bug
+    shell.py's registry_with_state docstring says the port fixed); (iii) `core.active_count` runs on the
     UNFILTERED overlaid registry, matching _borg_active_count (borg.zsh:115), which never applied the
     archived filter; (iv) when the aggregate collectors run, registry.json is read a SECOND time --
     bare, inside `_aggregates`, alongside the state-overlaid `overlaid` here -- on purpose, because
@@ -380,7 +384,7 @@ def _document(  # pylint: disable=too-many-locals
     # collective and for one repository cannot both be answered, and the flag is the more specific ask.
     repository = "" if overview else repository
     moment = shell.now_epoch()
-    overlaid = overlay.with_checkpoint_summaries(shell.registry_with_state(now=moment))
+    overlaid = overlay.with_checkpoint_summaries(facts_shell.registry(now=moment))
     repositories = core.visible_repositories(overlaid, show_all, moment)
     order = core.order_repositories(repositories)
 

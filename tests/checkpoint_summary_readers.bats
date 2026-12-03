@@ -38,7 +38,7 @@ echo "tmux $*" >> "$TRACE"
 case "$1" in
     has-session) [ "${TMUX_MOCK_HAS_SESSION:-0}" = "1" ] && exit 0 || exit 1 ;;
     list-windows) printf '%s\n' $TMUX_MOCK_WINDOWS ;;
-    list-panes) echo "0 %1" ;;
+    list-panes) [[ " $* " == *" -a "* ]] && printf '%s' "${TMUX_MOCK_PANES:-}" || echo "0 %1" ;;
     display-message) echo "${TMUX_MOCK_CURRENT:-mock-window}" ;;
     *) exit 0 ;;
 esac
@@ -56,11 +56,18 @@ _checkpointed_dir() {
 }
 
 # alpha has checkpoints; beta has a stale registry summary and no checkpoint at all.
+# Status and last activity are DERIVED (borg_core/link/facts.py), so the fixture supplies their owners, not their
+# values: a live `claude` pane in alpha's directory (`tmux list-panes -a`) is what keeps alpha's hook word
+# `waiting`, and beta's one commit, dated 2026-10-04, is what gives it a relative time.
 _write_registry() {
     local alpha beta
     alpha=$(_checkpointed_dir alpha)
     beta="${BATS_TEST_TMPDIR}/ws/beta"
     mkdir -p "$beta"
+    git -C "$beta" init -q
+    GIT_AUTHOR_DATE="2026-10-04T10:00:00Z" GIT_COMMITTER_DATE="2026-10-04T10:00:00Z" \
+        git -C "$beta" commit -q --allow-empty -m "beta's one commit"
+    export TMUX_MOCK_PANES=$'claude\t'"$alpha"$'\n'
     cat > "$BORG_REGISTRY" <<JSON
 {"repositories": {
   "alpha": {"path":"$alpha","status":"waiting","source":"cli","tmux_window":"w-alpha",
@@ -98,6 +105,7 @@ _trace_python() {
     _write_registry
     jq '.repositories.alpha.path = .repositories.beta.path' "$BORG_REGISTRY" > "${BORG_REGISTRY}.new"
     mv "${BORG_REGISTRY}.new" "$BORG_REGISTRY"
+    export TMUX_MOCK_PANES=$'claude\t'"${BATS_TEST_TMPDIR}/ws/beta"$'\n'
     run bash -c "zsh \"$BORG\" next 2>/dev/null"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Next up: alpha"* ]] || false
@@ -141,6 +149,7 @@ _trace_python() {
     _write_registry
     jq '.repositories.alpha.path = .repositories.beta.path' "$BORG_REGISTRY" > "${BORG_REGISTRY}.new"
     mv "${BORG_REGISTRY}.new" "$BORG_REGISTRY"
+    export TMUX_MOCK_PANES=$'claude\t'"${BATS_TEST_TMPDIR}/ws/beta"$'\n'
     run bash -c "zsh \"$BORG\" next --switch 2>/dev/null"
     [ "$status" -eq 0 ]
     run grep "tmux display-message alpha |" "$TRACE"
@@ -249,18 +258,24 @@ EOF
     [[ "$output" != *"$STALE"* ]] || false
     [[ "$output" != *"$OLDER"* ]] || false
     # The roster moved to the SessionStart hook; this prompt no longer derives per-repository summaries at all.
+    # The ONE overlay call is the excerpts' ranking, which reads the DERIVED status (derive-dont-store S1).
     [[ "$output" != *"Repository registry:"* ]] || false
-    [ "$(_count_overlay_calls)" = "0" ]
+    [ "$(_count_overlay_calls)" = "1" ]
 }
 
-@test "a failing overlay call blanks the summaries instead of falling back to the stored ones" {
+# REWRITTEN in derive-dont-store S1. Was: `borg_registry_with_state | _borg_checkpoint_summaries` nulls every
+# summary when the `--summaries` call fails. That helper lost its last caller when the readers moved to
+# `_borg_derived_registry`, which fails LOUD instead; the claim kept is that a failed derivation never falls back
+# to the stored sentence.
+@test "a failing overlay call fails next loudly instead of falling back to the stored summaries" {
     _write_registry
     printf '#!/usr/bin/env bash\nexit 1\n' > "$MOCK_BIN/python3"
     chmod +x "$MOCK_BIN/python3"
-    run bash -c "zsh -c \"set -- help; source '$BORG' >/dev/null 2>&1; borg_registry_with_state | _borg_checkpoint_summaries\" 2>/dev/null"
-    [ "$status" -eq 0 ]
+    run bash -c "zsh \"$BORG\" next 2>&1"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"state overlay failed"* ]] || false
     [[ "$output" != *"$STALE"* ]] || false
-    printf '%s' "$output" | jq -e '.repositories.alpha.summary == null and .repositories.beta.summary == null'
+    [[ "$output" != *"All clear"* ]] || false
 }
 
 # ── The 80-character cap on the human-facing one-line summary ─────────────────

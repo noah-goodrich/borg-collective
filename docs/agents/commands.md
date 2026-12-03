@@ -43,9 +43,13 @@ borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                                      CHECKED HERE" — and test_grid's
                                      test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_repository
                                      asserts the exact argv (verified by mutation: delete the fork
-                                     and it goes red). The `tmux list-windows` every invocation pays
-                                     is unaffected by the flag; it is gated by the reap overlay, not
-                                     by the network. No hot loop is left behind it; the one
+                                     and it goes red). Repository scope also
+                                     forks one `git --no-optional-locks
+                                     status --porcelain` for the dirty count,
+                                     pinned in the same test. The
+                                     `tmux list-panes -a` every invocation
+                                     pays (session status) is unaffected by
+                                     the flag. No hot loop is left behind it; the one
                                      automated caller is skills/borg-switch's
                                      `borg link --local --all --overview`
                            --json / --porcelain  the two machine surfaces
