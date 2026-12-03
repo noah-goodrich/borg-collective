@@ -112,7 +112,7 @@ Name 2-3 specific risks you see in the code. Don't ask "what could go wrong?" â€
 
 ## Follow-Up Directives During an Active Plan
 
-Read `references/follow-up-directives.md` (relative to this skill's base directory) only when the developer requests a new directive and a `PROJECT_PLAN.md` already exists in the repository root.
+Read `references/follow-up-directives.md` (relative to this skill's base directory) only when the developer requests a new directive and a plan already exists (`borg checkpoint-prepare --plan-path --cwd <repository root>` prints its path; never open the root file directly).
 
 ## Output
 

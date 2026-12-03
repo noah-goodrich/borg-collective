@@ -88,6 +88,8 @@ fi
 for _lib in "$BORG_HOME/lib"/*.zsh; do
     source "$_lib"
 done
+# The shared plan resolver (sh, shared with the hooks): _borg_plan_resolve, _borg_plan_inflight, _borg_phys_path.
+source "$BORG_HOME/lib/plan-resolve.sh"
 
 # Load optional config (work/life boundaries, limits)
 BORG_CONFIG="$BORG_DIR/config.zsh"
@@ -192,6 +194,17 @@ _borg_read_directives() {
     dir="$ppath/docs/plans/directives"
     [[ -d "$dir" ]] || { echo "0"; return 0; }
     local files=("$dir"/*.md(N))
+    # README.md describes the directory, it is not a directive (`borg plan next` skips it the same way).
+    files=("${(@)files:#$dir/README.md}")
+    # The in-flight directive is the plan, not a pending directive: PROJECT_PLAN.md links to it (#538).
+    # The shared resolver also finds it in a linked worktree that has no link of its own (lib/plan-resolve.sh).
+    local self
+    self=$(_borg_plan_inflight "$ppath")
+    if [[ -n "$self" ]]; then
+        local kept=()
+        for f in "${files[@]}"; do [[ "$(_borg_phys_path "$f")" == "$self" ]] || kept+=("$f"); done
+        files=("${kept[@]}")
+    fi
     (( ${#files[@]} == 0 )) && { echo "0"; return 0; }
     echo "${#files[@]}"
     for f in "${files[@]}"; do
@@ -2909,19 +2922,81 @@ cmd_start() {
     local root
     root=$(git rev-parse --show-toplevel 2>/dev/null) || root="$PWD"
 
-    local plan="$root/PROJECT_PLAN.md"
-    [[ -f "$plan" ]] && die "already in-flight: $plan — assimilate or sever first"
-
     slug="${slug%.md}"
     local rel="docs/plans/directives/$slug.md"
     [[ -f "$root/$rel" ]] || die "no such directive: $root/$rel"
 
-    if git -C "$root" ls-files --error-unmatch "$rel" &>/dev/null; then
-        (cd "$root" && git mv "$rel" PROJECT_PLAN.md)
+    # PROJECT_PLAN.md is never tracked (#538): it is a relative link to the in-flight directive, so editing the plan
+    # edits the directive, and the directive is what gets tracked, merged and later archived.
+    local plan="$root/PROJECT_PLAN.md"
+    local lnflags=""
+    # What the link means is the resolver's call (lib/plan-resolve.sh), so this agrees with every reader: an absolute
+    # or ./ spelling of the same directive is already linked, and any spelling of a link into assimilated/ is finished.
+    if [[ -L "$plan" && ! -e "$plan" ]]; then
+        # A link whose target is gone is no plan (every reader agrees), so replace it rather than refuse.
+        info "replacing dangling PROJECT_PLAN.md -> $(readlink "$plan")"
+        lnflags="-sfn"
+    elif [[ -L "$plan" || -e "$plan" ]]; then
+        if ! _borg_plan_resolve "$root" >/dev/null; then
+            # Assimilate re-points the link at the archived plan; a finished plan is no plan, so chained promotion
+            # may replace it.
+            info "replacing finished plan link -> $(readlink "$plan")"
+            lnflags="-sfn"
+        elif [[ -L "$plan" && "$(_borg_plan_inflight "$root")" == "$(_borg_phys_path "$root/$rel")" ]]; then
+            :
+        else
+            die "already in-flight: $plan — assimilate or sever first"
+        fi
     else
-        mv "$root/$rel" "$plan"
+        lnflags="-s"
     fi
-    info "in-flight: PROJECT_PLAN.md (was $rel)"
+    # A failed ln (unwritable directory, say) must not fall through to the in-flight line: no link, no claim. An
+    # explicit return, not errexit, so the failure holds when a caller suspends `set -e`.
+    if [[ -n "$lnflags" ]] && ! ln "$lnflags" "$rel" "$plan"; then
+        echo -e "${RED}▸ ERROR:${NC} could not create the plan link $plan -> $rel" >&2
+        return 1
+    fi
+
+    # info/exclude lives in the shared git dir, so one line covers every worktree of the clone with no .gitignore edit.
+    local exclude
+    exclude=$(git -C "$root" rev-parse --git-path info/exclude 2>/dev/null) || exclude=""
+    if [[ -n "$exclude" ]]; then
+        [[ "$exclude" == /* ]] || exclude="$root/$exclude"
+        mkdir -p "${exclude:h}"
+        if ! grep -qxF '/PROJECT_PLAN.md' "$exclude" 2>/dev/null; then
+            # A file with no trailing newline would swallow the entry into its last line (`*.swp/PROJECT_PLAN.md`).
+            [[ -s "$exclude" && -n "$(tail -c1 "$exclude")" ]] && print -r -- '' >> "$exclude"
+            print -r -- '/PROJECT_PLAN.md' >> "$exclude"
+        fi
+    fi
+    info "in-flight: PROJECT_PLAN.md -> $rel"
+}
+
+# cmd_plan: the plan-lifecycle helpers a skill needs, as one named command so a skill never sources a lib by a
+# repository-relative path (only borg-collective has lib/) and never needs a command substitution to feed one helper
+# into another. Each verb prints its answer on stdout and keeps the helper's exit status.
+cmd_plan() {
+    local verb="${1:-}"
+    source "$BORG_HOME/lib/promote-next.sh"
+    case "$verb" in
+        slug)
+            [[ -n "${2:-}" ]] || die "usage: borg plan slug <plan-file>"
+            _borg_plan_declared_slug "$2" ;;
+        children)
+            [[ -n "${2:-}" ]] || die "usage: borg plan children <directives-dir> <slug>"
+            _borg_child_directives "$2" "${3:-}" ;;
+        directive)
+            [[ -n "${2:-}" ]] || die "usage: borg plan directive <repository-root>"
+            _borg_plan_inflight "$2" ;;
+        next)
+            [[ -n "${2:-}" ]] || die "usage: borg plan next <directives-dir> [<shipped-plan-file> [<root>]]"
+            _borg_promote_next_decide "$2" "${3:-}" "${4:-}" ;;
+        unlink-shipped)
+            [[ -n "${2:-}" && -n "${3:-}" ]] || die "usage: borg plan unlink-shipped <repository-root> <slug>"
+            _borg_plan_unlink_shipped "$2" "$3" ;;
+        *)
+            die "usage: borg plan slug|children|directive|next|unlink-shipped ..." ;;
+    esac
 }
 
 # cmd_store_secret: store a secret in macOS Keychain and wire it to secrets.zsh.
@@ -3912,7 +3987,13 @@ cmd_help() {
     window <p> [short]  Show (or set) a repository's short tmux window name
     down                Tear down everything: containers, windows, session
     regenerate          Archive stale repositories (idle >48h)
-    start <slug>        Promote a directive to PROJECT_PLAN.md (one in-flight per repository)
+    start <slug>        Link PROJECT_PLAN.md to a directive (one in-flight per repository)
+    plan <verb>         Plan helpers for skills, one verb each:
+                          slug <file>                    Declared Plan-slug of a plan
+                          children <dir> <slug>          Directives still parented to a plan
+                          directive <root>               The in-flight directive of a repository
+                          next <dir> [shipped] [root]    Step 4c outcome: AUTO, ASK or NOOP
+                          unlink-shipped <root> <slug>   Remove a shipped plan's link
     setup               Register Claude Code hooks, skills, and config
     checkpoint-name     Print the collision-proof filename stem for a new checkpoint
     checkpoint-prepare  Print every input /borg-link-up needs in one call (read-only, always exit 0)
@@ -4585,6 +4666,7 @@ case "${1:-help}" in
     setup)    _borg_setup_route "${@:2}" ;;
     store-secret) cmd_store_secret "${@:2}" ;;
     start)    cmd_start "${@:2}" ;;
+    plan)     cmd_plan "${@:2}" ;;
     focus)    cmd_focus "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;

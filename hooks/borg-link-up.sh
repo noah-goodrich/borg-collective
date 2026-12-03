@@ -43,6 +43,21 @@ _borg_lib="$_borg_lib_dir/../lib/borg-hooks.sh"
 # Fail open: every write below goes through the lib's state helpers, so without it there is nothing to do.
 declare -F _borg_session_mode >/dev/null || exit 0
 
+# >>> plan-resolve.sh: the shared plan resolver; build-plugin.sh inlines the lib here
+_borg_plan_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_borg_plan_dir" == "${BASH_SOURCE[0]}" ]] && _borg_plan_dir=.
+_borg_plan_lib="$_borg_plan_dir/../lib/plan-resolve.sh"
+[[ -f "$_borg_plan_lib" ]] || _borg_plan_lib="${HOME}/.claude/lib/plan-resolve.sh"
+# shellcheck source=../lib/plan-resolve.sh
+if [[ -f "$_borg_plan_lib" ]]; then source "$_borg_plan_lib" 2>/dev/null || true; fi
+# <<< plan-resolve.sh
+# A missing resolver (a stale install; the plugin build always inlines it) skips only the plan checks: the rest of the
+# hook (registry write, memory gate) must still run, so the plan helpers become no-ops.
+if ! declare -F _borg_plan_inflight >/dev/null; then
+    _borg_plan_inflight() { return 0; }
+    _borg_phys_path() { printf '%s' "$1"; }
+fi
+
 # Orchestrator-mode sessions touch no per-repository state: no registry writes,
 # uncommitted-changes scans, or checkpoint nudges. Checkpoints written via
 # /borg-link-up during the session already live at $CWD/.borg/checkpoints/<ts>.md —
@@ -181,7 +196,12 @@ if [[ -d "$DIRECTIVES_DIR" ]] && command -v git >/dev/null 2>&1; then
         _changed_files=$(git -C "$CWD" diff --name-only HEAD~1 HEAD 2>/dev/null || true)
         if [[ -n "$_changed_files" ]]; then
             _matched_directives=""
+            # The in-flight directive (PROJECT_PLAN.md link target, #538) is the plan, not an open directive.
+            # Compared by physical path so absolute, ./docs and /var vs /private/var spellings all match. In a
+            # linked worktree with no link of its own the resolver names the branch's copy of the directive.
+            _inflight=$(_borg_plan_inflight "$CWD")
             while IFS= read -r -d '' _dfile; do
+                [[ -n "$_inflight" && "$(_borg_phys_path "$_dfile")" == "$_inflight" ]] && continue
                 _dname="${_dfile##*/}"
                 # Extract only the ## Key Files section lines
                 _key_files=$(awk '

@@ -397,6 +397,10 @@ EOF
     # one-PR-thread handoff (#504). It is the one place a handoff's PR count and stop condition can be checked
     # when the file is made. The floor reading still holds.
     #
+    # 32 SINCE 2026-11-30: `plan` (slug, children, directive, next, unlink-shipped) is a deliberate addition, a thin
+    # delegate to lib/promote-next.sh so a skill calls the plan helpers by name instead of sourcing a
+    # repository-relative lib/ that only borg-collective has (#551). The floor reading still holds.
+    #
     # THE CRITERION IS STILL MET, and that is why the constant moves rather than the assertion.
     # AC1 asked for "net one command shorter than at plan start" — 27 at plan start, so anything
     # at or below 26 satisfies it, and the comment above already records that this is a FLOOR on
@@ -406,7 +410,7 @@ EOF
     # answer is on the line above. Keep it exact.
     run bash -c "zsh '$BORG' help | awk '/^  COMMANDS\$/{f=1;next} f && /^  [A-Z]/{f=0} f && /^    [a-z]/{n++} END{print n+0}'"
     [ "$status" -eq 0 ]
-    [ "$output" = "31" ]
+    [ "$output" = "32" ]
 }
 
 # The count alone reaches 26 if someone deletes `doctor` instead of `recon` — and four dispatch
@@ -1911,19 +1915,11 @@ EOF
     [[ "$output" == *"interactive terminal"* ]] || false
 }
 
-# cmd_start promotes docs/plans/directives/<slug>.md to PROJECT_PLAN.md via `git mv` when the
-# directive is git-tracked (falling back to a plain `mv` for untracked files). Tested against a
-# fresh, throwaway git-initialized temp repo under BATS_TEST_TMPDIR — never the real borg-collective
-# repo, and never with a bare `cd` in the test's own shell (which would leak across tests) — the cd
-# happens inside a disposable `bash -c` subprocess instead.
-#
-# HONEST GAP (from the drafting group, preserved): only the git-tracked promotion path (`git mv`) is
-# tested, not the untracked-file `mv` fallback branch. Per this repo's own docs/plans conventions,
-# directives are checked into git before `borg start` promotes them, so the tracked path is the
-# realistic case; a second full git-repo fixture purely to hit an `mv` one-liner was judged scope
-# padding rather than a meaningful gap.
+# cmd_start links PROJECT_PLAN.md to docs/plans/directives/<slug>.md (#538): the plan is never tracked, so the
+# directive stays where it is and an untracked relative symlink points at it. Tested against a fresh,
+# throwaway git-initialized temp repo under BATS_TEST_TMPDIR, with the cd inside a disposable `bash -c`.
 
-@test "contract: start promotes a tracked directive to PROJECT_PLAN.md via git mv" {
+@test "contract: start links PROJECT_PLAN.md to the directive and excludes it" {
     local repo="${BATS_TEST_TMPDIR}/start_repo"
     mkdir -p "$repo/docs/plans/directives"
     git -C "$repo" init -q
@@ -1935,8 +1931,187 @@ EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"in-flight: PROJECT_PLAN.md"* ]] || false
-    [ -f "$repo/PROJECT_PLAN.md" ]
-    [ ! -f "$repo/docs/plans/directives/my-directive.md" ]
+    [ -L "$repo/PROJECT_PLAN.md" ]
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/my-directive.md" ]
+    [ -f "$repo/docs/plans/directives/my-directive.md" ]
+    [ -z "$(git -C "$repo" status --porcelain)" ]
+    git -C "$repo" check-ignore -q PROJECT_PLAN.md
+
+    run bash -c "cd '$repo' && zsh '$BORG' start my-directive"
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+}
+
+@test "contract: start refuses when a different plan is already in flight" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_busy"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    printf '# B\n' > "$repo/docs/plans/directives/b.md"
+    ln -s docs/plans/directives/a.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start b"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/a.md" ]
+}
+
+@test "contract: start replaces a dangling PROJECT_PLAN.md link and says so (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_dangling"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# B\n' > "$repo/docs/plans/directives/b.md"
+    ln -s docs/plans/directives/gone.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start b"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing dangling PROJECT_PLAN.md -> docs/plans/directives/gone.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/b.md" ]
+    [ -e "$repo/PROJECT_PLAN.md" ]
+}
+
+@test "contract: start replaces a link into docs/plans/assimilated as a finished plan (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_assimilated"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    ln -s docs/plans/assimilated/done.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link -> docs/plans/assimilated/done.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+# `borg start` asks the resolver (lib/plan-resolve.sh) what an existing link means, so it agrees with every reader
+# whatever the spelling: absolute and ./ links into assimilated/ are finished, and ./ or absolute links to the same
+# directive are already linked.
+_start_repo_with_link() {
+    local name="$1" link_target="$2"
+    local repo="${BATS_TEST_TMPDIR}/${name}"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    printf '# Other\n' > "$repo/docs/plans/directives/other.md"
+    ln -s "${link_target//@REPO@/$repo}" "$repo/PROJECT_PLAN.md"
+    printf '%s' "$repo"
+}
+
+@test "contract: start replaces an ABSOLUTE link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_done "@REPO@/docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start replaces a ./ link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_done "./docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when a ./ link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_same "./docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "./docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when an absolute link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_same "@REPO@/docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/next.md" ]
+}
+
+@test "contract: start still refuses an absolute link to a different in-flight directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_other "@REPO@/docs/plans/directives/other.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/other.md" ]
+}
+
+@test "contract: _borg_read_directives leaves the in-flight directive out of the pending list (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/read_dirs_repo"
+    mkdir -p "$repo/docs/plans/directives"
+    printf '# Flying\n' > "$repo/docs/plans/directives/flying.md"
+    printf '# Waiting\n' > "$repo/docs/plans/directives/waiting.md"
+
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "2" ]
+
+    ln -s docs/plans/directives/flying.md "$repo/PROJECT_PLAN.md"
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "1" ]
+    [[ "$output" == *"waiting"* ]] || false
+    [[ "$output" != *"flying"* ]] || false
+}
+
+@test "contract: start keeps a user's last exclude line intact when the file has no trailing newline (#551)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_nonl"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    mkdir -p "$repo/.git/info"
+    printf '*.swp' > "$repo/.git/info/exclude"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF '*.swp' "$repo/.git/info/exclude")" -eq 1 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+    git -C "$repo" check-ignore -q PROJECT_PLAN.md
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+}
+
+@test "contract: start fails and prints no in-flight line when the link cannot be made (#551)" {
+    [ "$(id -u)" -ne 0 ] || skip "root ignores directory permissions"
+    local repo="${BATS_TEST_TMPDIR}/start_repo_ro"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    chmod a-w "$repo"
+
+    # Called under `||`, where errexit is suspended: the failure must come from cmd_start's own status check,
+    # not from the top-level `set -e` that happens to kill the CLI process.
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; cd '$repo' && { cmd_start a && echo RC=0 || echo RC=\$?; }"
+    chmod u+w "$repo"
+
+    [[ "$output" == *"RC=1"* ]] || false
+    [[ "$output" == *"$repo/PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"in-flight: PROJECT_PLAN.md"* ]] || false
+    [ ! -e "$repo/PROJECT_PLAN.md" ]
 }
 
 @test "contract: start errors cleanly on a directive slug that does not exist" {

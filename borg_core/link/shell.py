@@ -71,7 +71,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from borg_core import paths, proc
+from borg_core import paths, plan_resolve, proc
 from borg_core.link import core, grid, worktree
 from borg_core.manifest import shell as manifest_shell
 from borg_core.recon import shell as recon_shell
@@ -318,13 +318,16 @@ def read_directives(repository_path: str | None) -> list[dict]:
 
     The shell emits a leading COUNT line on every path, including the failures ("0"); that is a TSV
     transport artifact, not a contract. Here the count is len().
+    The in-flight directive (PROJECT_PLAN.md's link target, #538) is the plan, not pending: left out, as is README.md.
     """
     directory = _usable_path(repository_path)
     if directory is None:
         return []
+    in_flight = plan_resolve.inflight_directive(directory)
     return [
         {"slug": core.slug_from_filename(f.name), "title": core.heading_title(_read_text(f))}
         for f in _markdown_files(directory / "docs" / "plans" / "directives")
+        if f.name != "README.md" and plan_resolve.physical_path(f) != in_flight
     ]
 
 
@@ -607,8 +610,8 @@ def read_plan(repository_path: str | None) -> dict | None:
     directory = _usable_path(repository_path)
     if directory is None:
         return None
-    plan = directory / "PROJECT_PLAN.md"
-    if not plan.is_file():
+    plan = plan_resolve.resolve_plan(directory)
+    if plan is None or not plan.is_file():
         return None
     text = _read_text(plan)
     met, total = core.plan_progress(text)

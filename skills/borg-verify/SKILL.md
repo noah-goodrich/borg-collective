@@ -30,10 +30,12 @@ If skipping, say so in one line and proceed to merge.
 Before spawning the reviewer, collect:
 
 1. **Diff** — `gh pr diff <PR-number>` or `git -C <repo> diff main...<branch>`. Full patch text.
-2. **Acceptance criteria (ACs)** — from `<repo>/PROJECT_PLAN.md` (the "Acceptance criteria"
-   section) or passed inline by the orchestrator. If neither exists, note "no ACs — scope+tests
-   only".
-3. **Verification command** — from `PROJECT_PLAN.md` ("verification" line) or from `CLAUDE.md`
+2. **Acceptance criteria (ACs)** — from the repository's plan (the "Acceptance criteria"
+   section) or passed inline by the orchestrator. Resolve the plan with
+   `borg checkpoint-prepare --plan-path --cwd <repo>`, which prints its path or nothing: a verify
+   worktree has no `PROJECT_PLAN.md` link of its own, so never open `<repo>/PROJECT_PLAN.md`
+   directly. If there is no plan and no inline ACs, note "no ACs — scope+tests only".
+3. **Verification command** — from the plan ("verification" line) or from `CLAUDE.md`
    (devcontainer pattern: `drone exec <repository> -- <cmd>`). If absent, note "unverifiable".
 4. **Repository name** — registry name for `drone exec` calls.
 

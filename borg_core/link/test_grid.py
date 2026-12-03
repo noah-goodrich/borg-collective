@@ -33,7 +33,9 @@ from pathlib import Path
 import pytest
 
 from borg_core import proc
+from borg_core.conftest import add_worktree
 from borg_core.link import cli, core
+from borg_core.link import shell as link_shell
 from borg_core.link import grid as link_grid
 
 # ── fixtures ──────────────────────────────────────────────────────────────────────────────────────
@@ -421,6 +423,28 @@ def test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_reposito
     assert [m["id"] for m in document["grid"]["manifests"]] == ["cross-repository"], (
         "the slug is what selects; a leg that selected nothing would pass the fork assertion for the wrong reason"
     )
+
+
+def test_local_in_a_linked_worktree_without_a_plan_link_forks_only_the_slug(
+    isolated, monkeypatch, record_forks, plan_repo
+):
+    """#538: a linked worktree has no `PROJECT_PLAN.md` of its own, so the plan resolver looks for the main checkout's
+    link. It reads `.git` and `commondir` for that and never forks git: `--local`'s fork count stays the one slug."""
+    subprocess.run(
+        ["git", "-C", str(plan_repo), "remote", "add", "origin", "https://github.com/testorg/main.git"],
+        check=True,
+        capture_output=True,
+    )
+    worktree = add_worktree(plan_repo, "with", "main")
+    assert not (worktree / "PROJECT_PLAN.md").exists()
+    _write_registry(isolated, {"with": {"path": str(worktree), "status": "idle"}})
+    monkeypatch.setenv("BORG_ORCHESTRATOR_ROOT", str(isolated / "ws"))
+    monkeypatch.chdir(worktree)
+
+    cli._document("", False, "json", local=True)
+
+    assert record_forks == [["git", "-C", str(worktree), "remote", "get-url", "origin"]]
+    assert link_shell.read_plan(str(worktree)) is not None, "the fallback found the plan, so the resolver did run"
 
 
 # ── the resolve ladder ────────────────────────────────────────────────────────────────────────────

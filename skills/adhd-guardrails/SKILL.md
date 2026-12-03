@@ -16,8 +16,9 @@ gradual burnout that comes from sustained multi-session AI-assisted development:
 - Prefer shipping something small over planning something large
 
 ## Plan Cross-Reference
-When PROJECT_PLAN.md exists in the repository root, compare incoming requests against its acceptance
-criteria. If a request doesn't map to any criterion:
+Find the plan with `borg checkpoint-prepare --plan-path --cwd <repository root>`, which prints its path or nothing
+(a worktree has no `PROJECT_PLAN.md` link of its own, so never open the root file directly). When it prints a path,
+compare incoming requests against that plan's acceptance criteria. If a request doesn't map to any criterion:
 - Name it: "This isn't in the current plan."
 - Offer the choice: "Add it (adjusts timeline) or note it for later?"
 - If they add it: "That changes scope. Update PROJECT_PLAN.md with the new criterion."

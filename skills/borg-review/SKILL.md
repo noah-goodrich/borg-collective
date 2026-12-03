@@ -30,12 +30,12 @@ When a non-trivial change is about to start, or the user says "apply the gates" 
 
 ## Step 1: Load Context (silently)
 
-1. Read `PROJECT_PLAN.md` if it exists
+1. Find the plan with `borg checkpoint-prepare --plan-path --cwd <repository root>` (it prints the plan's path or nothing, and a worktree has no `PROJECT_PLAN.md` link of its own) and read that file if it printed one; never open `<repository root>/PROJECT_PLAN.md` directly
 2. Run `git diff --stat` and `git log --oneline -5`
 3. Check uncommitted changes
 4. Review what files were touched in this conversation
 
-If there's no PROJECT_PLAN.md: lead with that and ask if they want to run `/borg-plan` first.
+If there is no plan (the command printed nothing): lead with that and ask if they want to run `/borg-plan` first.
 
 ## Step 2: Present the Diagnostic
 

@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from borg_core import plan_resolve
 from borg_core.planstate import core, derive as derive_mod
 
 _VERDICT_MARK = {core.PASS: "PASS", core.FAIL: "FAIL", core.UNKNOWN: "????"}
@@ -72,9 +73,18 @@ def _human(report: dict, applied: int | None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _plan_file(given: Path) -> Path:
+    """The file `--apply` reads and writes. A `PROJECT_PLAN.md` that is missing (a linked worktree `borg start` never
+    linked) is the plan the shared resolver finds for its directory, so the directive is the file written; anything
+    that exists, a dangling link included, is used exactly as given."""
+    if given.name == plan_resolve.PLAN_NAME and not os.path.lexists(given):
+        return plan_resolve.resolve_plan(given.parent) or given
+    return given
+
+
 def _run(args: argparse.Namespace) -> int:
     """Derive, optionally apply, and print. The one place both modes meet."""
-    path = Path(args.plan)
+    path = _plan_file(Path(args.plan))
     root = Path(args.root) if args.root else None
     report = derive_mod.derive(path, root)
     applied = None

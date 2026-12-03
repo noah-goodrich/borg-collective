@@ -59,7 +59,8 @@ The engine already flags obvious contradictions (a checkpoint still lists a ref 
 source shows it resolved/merged/closed). Go one level deeper per repository:
 
 - Read the repository's newest checkpoint (`<workspace>/.borg/checkpoints/*.md`, newest by name) and its
-  `PROJECT_PLAN.md` if present. Compare "## 4. Blockers" and any in-flight claims against live Items.
+  its plan if present (`borg checkpoint-prepare --plan-path --cwd <workspace>` prints the path or nothing; do not open
+  `<workspace>/PROJECT_PLAN.md` directly). Compare "## 4. Blockers" and any in-flight claims against live Items.
 - Collapse duplicates: the same work seen from two sources is ONE line, not two.
 - For each contradiction, state it plainly: "Checkpoint says X is blocked; GitHub says X merged
   2 days ago — the checkpoint is stale, update it." Do not silently trust either side; name the
