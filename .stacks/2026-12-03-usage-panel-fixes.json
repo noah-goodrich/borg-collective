@@ -1,0 +1,12 @@
+{
+  "desc": "Enforce one PR thread per session: fix the spend meter, block stale or long sessions, cap redundant agent runs, measure plugin context, default the main model to Opus",
+  "program": "2026-12-03-usage-panel-fixes",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#582",
+      "why": "AC1: borg spend counts nested agents and reports active hours"
+    }
+  ]
+}
