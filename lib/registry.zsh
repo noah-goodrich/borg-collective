@@ -5,8 +5,10 @@
 # pinned, archived. Volatile session state (status, last_activity,
 # claude_session_id, has_uncommitted_changes, waiting_reason, notify_origin)
 # lives in per-repository .borg/state.json files.
-# Use borg_registry_with_state / borg_registry_get_with_state for reads that
-# need volatile fields (borg link, borg next, etc.).
+# Display reads (borg link, borg next, switch, status, tidy) take status and
+# last_activity DERIVED from tmux and git via `_borg_derived_registry` in
+# borg.zsh. borg_registry_with_state merges the STORED copies and serves only
+# `borg reap`'s write, which the derive-dont-store directive's S2 removes.
 
 # Source shared reaper predicate (single home; also sourced by lib/borg-hooks.sh).
 source "${${(%):-%x}:A:h}/reaper.sh"
@@ -233,12 +235,6 @@ borg_registry_with_state() {
         result=$(printf '%s' "$result" | borg_reap_overlay)
     fi
     printf '%s\n' "$result"
-}
-
-# Like borg_registry_get but overlays state.json for the named repository.
-borg_registry_get_with_state() {
-    local repository="$1"
-    borg_registry_with_state | jq -c --arg p "$repository" '.repositories[$p] // empty'
 }
 
 # ─── Reaper: downgrade stale active/waiting sessions to idle ──────────────────

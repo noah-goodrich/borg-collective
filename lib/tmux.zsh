@@ -21,13 +21,14 @@ borg_tmux_bottom_pane() {
 
 # The pane to focus after a window switch: the one running claude, else cortex, else the bottom pane. Panes
 # sitting side by side share a pane_top, so the fallback breaks ties on the LOWEST pane_index, never on the
-# pane id string.
+# pane id string. Claude also shows as its semver process name (`2.1.205`): the same agent-pane predicate as
+# borg_core/link/facts.py's AGENT_COMMAND.
 borg_tmux_agent_pane() {
     local session="${1:-$BORG_TMUX_SESSION}" wname="$2"
     tmux list-panes -t "$session:$wname" \
         -F '#{pane_top} #{pane_index} #{pane_id} #{pane_current_command}' 2>/dev/null \
         | awk '
-            $4 == "claude" && !c { c = $3 }
+            ($4 == "claude" || $4 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) && !c { c = $3 }
             $4 == "cortex" && !x { x = $3 }
             !b || $1 > bt || ($1 == bt && $2 < bi) { b = $3; bt = $1; bi = $2 }
             END { print (c ? c : (x ? x : b)) }'

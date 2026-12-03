@@ -59,14 +59,24 @@ setup() {
     mkdir -p "$MOCK_BIN"
     export BORG_PATH_PREFIX="$MOCK_BIN"
 
-    # Seed registry: one waiting repository (recent) + one inactive
-    local recent
+    # Seed registry: one waiting repository (recent) + one inactive. Status and last activity are DERIVED
+    # (borg_core/link/facts.py), so the fixture supplies their owners: a live `claude` pane in the active
+    # repository's directory (a fake `tmux list-panes -a`) keeps its hook word `waiting`, and the old
+    # repository's one commit, dated 2020-01-01, is what makes it dormant.
+    local recent active_dir="${BATS_TEST_TMPDIR}/ws/my-active-repository" old_dir="${BATS_TEST_TMPDIR}/ws/old-repository"
     recent=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+    mkdir -p "$active_dir" "$old_dir"
+    git -C "$old_dir" init -q
+    GIT_AUTHOR_DATE="2020-01-01T00:00:00Z" GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" \
+        git -C "$old_dir" commit -q --allow-empty -m "the last commit"
+    printf '#!/usr/bin/env bash\n[ "$1" = list-panes ] && printf "claude\\t%%s\\n" "%s"\nexit 0\n' "$active_dir" \
+        > "$MOCK_BIN/tmux"
+    chmod +x "$MOCK_BIN/tmux"
     cat > "$BORG_REGISTRY" <<EOF
 {
   "repositories": {
     "my-active-repository": {
-      "path": "/tmp/my-active-repository",
+      "path": "$active_dir",
       "status": "waiting",
       "source": "cli",
       "last_activity": "$recent",
@@ -74,7 +84,7 @@ setup() {
       "waiting_reason": "Blocked on design review"
     },
     "old-repository": {
-      "path": "/tmp/old-repository",
+      "path": "$old_dir",
       "status": "idle",
       "source": "cli",
       "last_activity": "2020-01-01T00:00:00Z",

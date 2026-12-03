@@ -85,3 +85,16 @@ History moved verbatim out of the Architecture Rules bullets. The rules stay in 
   removed on purpose. "Migrating" it would have meant rewriting data BACKWARD to satisfy a dying
   rule, and five oracles pin that literal string. Direction matters: expand→migrate→contract governs
   data the new rules reject, not data the old ones did.
+
+## Moved from borg_core/link/CLAUDE.md 2026-12-03
+
+Moved verbatim to keep that file under its 12288-byte budget when derive-dont-store S1 added its rule. The short rule stays there.
+
+- **The `borg link` parity harness's `render` leg was retired 2026-08-27 (AC2/S4)**:
+  `bin/link-parity-harness render` byte-compared the current tree against the last zsh renderer at
+  `ad99612`. After AC2 that oracle renders a *different document*, so the comparison is
+  unreproducible by construction and would print the redesign back as one intended diff. `render`
+  survives as a recognized argparse token that exits 2 with the reason and points at the goldens
+  that replaced it — same "the artifact that implements the command owns the invariant" altitude as
+  the `borg recon` gate below. The `primitives` leg is untouched and still live: its shell originals
+  exist verbatim in the file, so it remains a real differential.

@@ -1,7 +1,8 @@
 [1m▸ IN FOCUS[0m  [2mplatform — main checkout[0m
   [2mBranch:[0m       trunk
   [2mStatus:[0m       active
-  [2mLast active:[0m  <TS>
+  [2mLast active:[0m  <TS> (checkpoint)
+  [2mUncommitted:[0m  3 files
   Compass: no map at <TMP>/map
 
   [2mLast time:[0m Scoped keypair auth rollout.

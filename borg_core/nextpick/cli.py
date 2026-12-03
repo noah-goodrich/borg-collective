@@ -153,9 +153,7 @@ def item_rows_with_next(
     swept: tuple[dict[str, list[dict[str, Any]]], str | None] | None = None,
     compass: dict[str, Any] | None = None,
     queen: bool = False,
-) -> tuple[
-    list[dict[str, Any]], str | None, dict[str, int], dict[str, str] | None, list[dict[str, str]]
-]:
+) -> tuple[list[dict[str, Any]], str | None, dict[str, int], dict[str, str] | None, list[dict[str, str]]]:
     """`(rows, degraded, hidden, first, upcoming)`: `item_rows`' capped rows plus what the cap left out, read BEFORE it.
 
     `first` is `core.first_next` over the same uncapped work the rows were cut from, so a page that shows only the
@@ -250,9 +248,9 @@ def _top(index: int) -> int:
     The one place the non-interactive `borg next` (`--switch`, `--pick`, the plain "Next up" screen) asks for its
     choice, so those paths order exactly as the chooser does. Unlike the log mode this EXITS NON-ZERO on a failure:
     the caller falls back to its own pipeline on a crash, and silence would read as "all clear". EVERY exception
-    counts, not a short list of expected ones: a registry entry whose `last_activity` is a number next to ISO strings
-    raises a TypeError inside the ranking, and `main`'s blanket handler would have turned that into exit 0 and no
-    output, which `borg next` prints as "All clear". The reason goes to stderr as ONE line.
+    counts, not a short list of expected ones: a registry entry that is not an object raises an AttributeError inside
+    the ranking, and `main`'s blanket handler would have turned that into exit 0 and no output, which `borg next`
+    prints as "All clear". The reason goes to stderr as ONE line.
     """
     try:
         repositories = json.load(sys.stdin).get("repositories") or {}

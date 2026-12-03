@@ -5,7 +5,7 @@
 # checkpoint excerpts, and those must come from the repositories touched most recently, not from registry order.
 #
 # Every repository name here is a placeholder. The fixtures never state which repositories should win: each one
-# carries a last_activity, and the code under test has to derive the order.
+# carries a dated checkpoint, and the code under test has to derive the order.
 
 load test_helper/setup
 
@@ -18,6 +18,10 @@ setup() {
     export BORG_PATH_PREFIX="$MOCK_BIN"
     unset BORG_QUEEN_IDLE_DAYS
     mkdir -p "$BORG_DIR" "$HOME/dev"
+    # The status deriver's one tmux read; every other tmux call is a quiet success.
+    printf '#!/usr/bin/env bash\n[ "$1 $2" = "list-panes -a" ] && printf "%%s" "${TMUX_MOCK_PANES:-}"\nexit 0\n' \
+        > "$MOCK_BIN/tmux"
+    chmod +x "$MOCK_BIN/tmux"
 }
 
 # An ISO timestamp N days in the past; BSD date first, GNU date second.
@@ -25,35 +29,46 @@ _iso_days_ago() {
     date -u -v-"$1"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# A repository directory carrying one checkpoint whose body names the repository.
+# A checkpoint file name (local time, the way a real one is named) N days in the past.
+_stamp_days_ago() {
+    date -v-"$1"d +%Y-%m-%d-%H%M%S 2>/dev/null || date -d "$1 days ago" +%Y-%m-%d-%H%M%S
+}
+
+# A repository directory carrying one checkpoint whose body names the repository. Since derive-dont-store S1 the
+# checkpoint OWNS the repository's last activity (borg_core/link/facts.py), so it is named `$2` days ago; with
+# `never` it is an automatic checkpoint (the PreCompact marker), which states its excerpt and no time.
 _repo_with_checkpoint() {
-    local dir="${BATS_TEST_TMPDIR}/ws/$1"
+    local dir="${BATS_TEST_TMPDIR}/ws/$1" name="2026-01-01-0900" marker=""
+    if [ "$2" = "never" ]; then
+        marker=$'\n<!-- borg:auto-checkpoint -->\n'
+    else
+        name=$(_stamp_days_ago "$2")
+    fi
     mkdir -p "$dir/.borg/checkpoints"
-    printf '**tl;dr** -- MARK_%s\n\n## Next session\n\nNext step for %s.\n' "$1" "$1" \
-        > "$dir/.borg/checkpoints/2026-01-01-0900.md"
+    printf '**tl;dr** -- MARK_%s\n\n## Next session\n\nNext step for %s.\n%s' "$1" "$1" "$marker" \
+        > "$dir/.borg/checkpoints/${name}.md"
     printf '%s' "$dir"
 }
 
 # _registry_entry <name> <status> <days-ago|never>: one entry for the registry JSON, with a checkpoint on disk.
 _registry_entry() {
     local dir
-    dir=$(_repo_with_checkpoint "$1")
-    if [ "$3" = "never" ]; then
-        printf '"%s":{"path":"%s","status":"%s","source":"cli"}' "$1" "$dir" "$2"
-    else
-        printf '"%s":{"path":"%s","status":"%s","source":"cli","last_activity":"%s"}' \
-            "$1" "$dir" "$2" "$(_iso_days_ago "$3")"
-    fi
+    dir=$(_repo_with_checkpoint "$1" "$3")
+    printf '"%s":{"path":"%s","status":"%s","source":"cli"}' "$1" "$dir" "$2"
 }
 
-# _write_registry <name:status:days>...  (registry order is the argument order)
+# _write_registry <name:status:days>...  (registry order is the argument order). A `waiting` or `active` row gets a
+# live `claude` pane in its directory, which is what lets its hook word stand.
 _write_registry() {
     local spec out="" sep=""
+    TMUX_MOCK_PANES=""
     for spec in "$@"; do
         IFS=: read -r n s d <<< "$spec"
         out+="${sep}$(_registry_entry "$n" "$s" "$d")"
         sep=","
+        case "$s" in waiting|active) TMUX_MOCK_PANES+=$'claude\t'"${BATS_TEST_TMPDIR}/ws/$n"$'\n' ;; esac
     done
+    export TMUX_MOCK_PANES
     printf '{"repositories":{%s}}' "$out" > "$BORG_REGISTRY"
 }
 
@@ -98,7 +113,6 @@ _hook_context() {
 
 @test "excerpts: status still outranks recency (a waiting repository comes first)" {
     _write_registry stale-waiting:waiting:120 x:idle:1 y:idle:2 z:idle:3
-    export BORG_NO_REAP=1  # the reaper would downgrade a 120-day-old waiting row to idle
     _orchestrator_context
     [[ "$output" == *"MARK_stale-waiting"* ]] || false
     [[ "$output" == *"MARK_x"* ]] || false
