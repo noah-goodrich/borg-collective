@@ -1,0 +1,4 @@
+# fixture canary terms
+CronCreate
+SendMessage
+--bare
