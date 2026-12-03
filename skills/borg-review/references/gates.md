@@ -60,6 +60,7 @@ the plan is not ready.
   guard bypass, a migration that isn't reversible) — not a strawman you set up to knock down.
 - **Escalate to a blind reviewer for real stakes:** for a merge-guarding decision, spawn `borg-reviewer`
   (Sonnet/high) COLD — problem + plan, never your reasoning — so the objection comes from outside your own head.
+  This is for a plan or option set. A code diff or PR goes to `/code-review` instead (see docs/agent-routing.md, Diff review).
 - **Prevents:** plausible-but-wrong changes that self-review waves through.
 - **Ledger:** `G3 adversary: strongest objection = <X>; answer = <Y>` (or `→ revised plan`).
 
