@@ -1306,6 +1306,14 @@ cmd_resume() {
     "$bin" "$verb" "$@"
 }
 
+# borg canary --claude <binary>: gate a Claude Code CLI upgrade (changelog grep, offline suite, live probes).
+# Thin delegate to bin/borg-canary. BORG_CANARY_BIN overrides the binary (tests).
+cmd_canary() {
+    local bin="${BORG_CANARY_BIN:-$BORG_HOME/bin/borg-canary}"
+    [[ -x "$bin" ]] || die "borg-canary not found at $bin"
+    BORG_HOME="$BORG_HOME" "$bin" "$@"
+}
+
 cmd_down() {
     info "Severing link to the Collective..."
 
@@ -3947,6 +3955,7 @@ cmd_help() {
     version             Print the installed borg version (alias: --version, -V)
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
+    canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4616,6 +4625,7 @@ case "${1:-help}" in
     focus)    cmd_focus "${@:2}" ;;
     cortex-resume) cmd_cortex_resume "${@:2}" ;;
     resume)         cmd_resume "${@:2}" ;;
+    canary)         cmd_canary "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
     spend)          cmd_spend "${@:2}" ;;
