@@ -27,6 +27,7 @@ CHECKLIST = (
 
 
 def ledger_path() -> Path:
+    """The append-only ledger of `borg chores run` calls, under the state root."""
     return paths.state_root() / LEDGER_NAME
 
 
@@ -45,7 +46,7 @@ def append_ledger(repository: str, branch: str, head: str) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         retention.rotate_log(path)
-        with path.open("a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
         return True
     except OSError:
@@ -88,7 +89,8 @@ def run(base: str | None, cwd: str) -> list[str]:
             branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD") or ""
             head = _git(root, "rev-parse", "HEAD") or ""
             out.extend(_scan_lines(root, base, branch))
-    except Exception as exc:  # noqa: BLE001 - always exit 0: say what failed and move on
+    # JUSTIFICATION: always exit 0; say what failed and move on
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         out.append(f"chores: the stale-mention scan failed ({type(exc).__name__}: {exc}); continuing")
     out.append("tidy checklist:")
     out.extend(f"  {i}. {item}" for i, item in enumerate(CHECKLIST, 1))
@@ -120,7 +122,8 @@ def main(argv: list[str] | None = None) -> None:
         base = args[i + 1] if i + 1 < len(args) else None
     try:
         lines = run(base, str(Path.cwd()))
-    except Exception as exc:  # noqa: BLE001 - last resort; nothing here may fail a caller
+    # JUSTIFICATION: last resort; nothing here may fail a caller
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         lines = [f"chores: failed ({type(exc).__name__}: {exc}); continuing"]
     print("\n".join(lines))
 

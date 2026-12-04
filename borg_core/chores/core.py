@@ -11,9 +11,11 @@ cannot.
 
 from __future__ import annotations
 
-import os
 import re
-import shlex
+
+# JUSTIFICATION: shlex is a pure text lexer, no I/O; hand-rolled quoting rules would be the worse parser
+import shlex  # pylint: disable=clean-arch-resources
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 COMMIT = "commit"
@@ -62,7 +64,8 @@ def parse_commands(command: str) -> list[Invocation]:
         return []
     try:
         return _parse(command, 0)
-    except Exception:  # noqa: BLE001 - the callers fail open; a parser defect must read as "nothing found"
+    # JUSTIFICATION: the callers fail open; a parser defect must read as "nothing found"
+    except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         return []
 
 
@@ -119,7 +122,7 @@ def _parse(command: str, depth: int) -> list[Invocation]:
 
 
 def _join(base: str | None, path: str) -> str:
-    return path if base is None or os.path.isabs(path) else os.path.join(base, path)
+    return path if base is None or path.startswith("/") else str(PurePosixPath(base) / path)
 
 
 def _segment(words: list[str], cwd: str | None, found: list[Invocation], depth: int) -> str | None:
@@ -128,7 +131,7 @@ def _segment(words: list[str], cwd: str | None, found: list[Invocation], depth: 
         words = words[1:]
     if not words:
         return cwd
-    head = os.path.basename(words[0])
+    head = PurePosixPath(words[0]).name
     if head == "cd" and len(words) > 1 and words[1] != "-":
         return _join(cwd, words[1])
     if head == "run-in" and len(words) > 2:
@@ -183,7 +186,8 @@ def _git(args: list[str], cwd: str | None, found: list[Invocation]) -> None:
     if i >= len(args):
         return
     sub, rest = args[i], args[i + 1 :]
-    if sub == "commit" and "--dry-run" not in rest:
+    # JUSTIFICATION: two flat branches, one per git subcommand; a table would hide the dry-run rule
+    if sub == "commit" and "--dry-run" not in rest:  # pylint: disable=clean-arch-delegation
         found.append(Invocation(COMMIT, directory))
     elif sub == "push" and not _is_dry_push(rest):
         found.append(Invocation(PUSH, directory))

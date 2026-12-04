@@ -49,6 +49,8 @@ class Candidate(NamedTuple):
 
 
 class Mention(NamedTuple):
+    """One documentation or comment line that still names a removed `pattern`."""
+
     path: str
     line: int
     pattern: str
@@ -56,13 +58,15 @@ class Mention(NamedTuple):
 
 
 class Diff(NamedTuple):
+    """A unified diff split into removed lines (file, text), all added text, and deleted or renamed paths."""
+
     removed: list[tuple[str, str]]
     added: str
     gone_paths: list[str]
 
 
 def parse_diff(text: str) -> Diff:
-    """Split a unified diff into removed lines (with the file they left), all added text, and deleted or renamed paths."""
+    """Split a unified diff into removed lines, all added text, and deleted or renamed paths."""
     removed: list[tuple[str, str]] = []
     added: list[str] = []
     gone: list[str] = []
@@ -70,14 +74,15 @@ def parse_diff(text: str) -> Diff:
     for raw in text.splitlines():
         if raw.startswith("diff --git "):
             m = re.match(r"diff --git a/(.+) b/(.+)$", raw)
-            old = m.group(1) if m else ""
+            old = m[1] if m else ""
         elif raw.startswith("rename from "):
             gone.append(raw[len("rename from ") :])
         elif raw.startswith("deleted file mode"):
             gone.append(old)
         elif raw.startswith("---") or raw.startswith("+++"):
             continue
-        elif raw.startswith("-"):
+        # JUSTIFICATION: flat ladder over the diff line markers; a table would hide the order that matters
+        elif raw.startswith("-"):  # pylint: disable=clean-arch-delegation
             removed.append((old, raw[1:]))
         elif raw.startswith("+"):
             added.append(raw[1:])
@@ -137,22 +142,26 @@ def _is_comment(path: str, line: str) -> bool:
     return any(stripped.startswith(m) or f" {m} " in line for m in markers)
 
 
-def mentions(root: str, cands: list[Candidate], cap_timeout: float = 20.0) -> list[Mention]:
-    """Find documentation and comment lines that still name a candidate. Live code that names it clears the candidate."""
-    if not cands:
-        return []
+def _grep_lines(root: str, cands: list[Candidate], timeout: float) -> list[str]:
+    """`path:line:text` for every tracked line naming any candidate (substring match; `mentions` tightens it)."""
     argv = ["git", "-C", root, "grep", "-I", "-n", "-F"]
     for c in cands:
         argv += ["-e", c.pattern]
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=cap_timeout, check=False)
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(
-            proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else f"git grep rc={proc.returncode}"
-        )
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+    if done.returncode not in (0, 1):
+        tail = done.stderr.strip().split("\n")[-1]
+        raise RuntimeError(tail or f"git grep rc={done.returncode}")
+    return done.stdout.split("\n")
+
+
+def mentions(root: str, cands: list[Candidate], cap_timeout: float = 20.0) -> list[Mention]:
+    """Find documentation and comment lines that still name a candidate; live code naming it clears the candidate."""
+    if not cands:
+        return []
     compiled = [(c, re.compile(_boundary(c.pattern))) for c in cands]
     live: set[str] = set()
     found: list[Mention] = []
-    for raw in proc.stdout.splitlines():
+    for raw in _grep_lines(root, cands, cap_timeout):
         path, _, rest = raw.partition(":")
         num, _, line = rest.partition(":")
         if not num.isdigit():
@@ -160,7 +169,8 @@ def mentions(root: str, cands: list[Candidate], cap_timeout: float = 20.0) -> li
         for c, rx in compiled:
             if rx.search(line) is None:
                 continue
-            if in_scope(path) or _is_comment(path, line):
+            # JUSTIFICATION: one decision per hit, doc or comment counts, live code clears; flat reads best
+            if in_scope(path) or _is_comment(path, line):  # pylint: disable=clean-arch-delegation
                 found.append(Mention(path, int(num), c.pattern, c.kind))
             elif c.kind != "path":
                 live.add(c.pattern)
