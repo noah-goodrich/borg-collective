@@ -389,8 +389,13 @@ def _plan_rows(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _checkpoint_row(item: dict[str, str]) -> dict[str, Any]:
-    """The row one checkpoint item earns: `next_step` is the text cut to NEXT_STEP_MAX, `detail` is all of it."""
-    return {
+    """The row one checkpoint item earns: `next_step` is the text cut to NEXT_STEP_MAX, `detail` is all of it.
+
+    A decision-card wait (`recon.core._wait_entry`) has a one-line title as its text and adds `decision_card`, the
+    whole card. `detail` stays the one-line title, because the pages and the brief read `detail`; only the chooser
+    preview reads the body, from `decision_card`.
+    """
+    row: dict[str, Any] = {
         "item": "",
         "next_step": _truncate(item["text"]),
         "detail": item["text"],
@@ -398,6 +403,9 @@ def _checkpoint_row(item: dict[str, str]) -> dict[str, Any]:
         "ready": "",
         "ref": None,
     }
+    if item.get("decision_card"):
+        row["decision_card"] = item["decision_card"]
+    return row
 
 
 def _newer(checkpoint_mtime: float | None, plan_mtime: float | None) -> bool:
@@ -516,7 +524,12 @@ def _dedupe_repo_groups(
     for row in rows:
         repo = repo_of.get(row["project"], "")
         if repo and row.get("item") != "session":
-            identity = row.get("ref") or (row.get("item"), row.get("next_step"), row.get("detail"))
+            identity = row.get("ref") or (
+                row.get("item"),
+                row.get("next_step"),
+                row.get("detail"),
+                row.get("decision_card"),
+            )
             key = (repo, str(identity))
             if key in seen:
                 continue
@@ -627,6 +640,7 @@ def numbered_rows(work: list[dict[str, Any]], ranked: list[dict[str, Any]]) -> l
             "status": status.get(row["project"], ""),
             "waiting_reason": row.get("waiting_reason", ""),
             **({"detail": row["detail"]} if "detail" in row else {}),
+            **({"decision_card": row["decision_card"]} if row.get("decision_card") else {}),
         }
         for index, row in enumerate(work)
     ]
@@ -664,6 +678,15 @@ def _wrap(text: str, width: int, max_lines: int, indent: str = "") -> list[str]:
     return lines
 
 
+def _card_text(row: dict[str, Any]) -> str:
+    """The text a preview shows for a row: its next step, or for a decision card the title and the body under it."""
+    card = row.get("decision_card")
+    if not card:
+        return row.get("next_step") or ""
+    title, *body = str(card).splitlines()
+    return " ".join([title, *(re.sub(r"^[-*+]\s+", "", line.strip()) for line in body)])
+
+
 def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     """The preview card `/borg-next` shows beside a row's option: at most `CARD_LINES` lines of `CARD_WIDTH` columns.
 
@@ -679,7 +702,7 @@ def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     room = max(CARD_LINES - len(command_lines), 1)
     label = row["project"] + (f" · {row['item']}" if row.get("item") else "")
     room -= 1
-    step = _wrap(row.get("next_step") or "", CARD_WIDTH, min(2, max(room, 0)))
+    step = _wrap(_card_text(row), CARD_WIDTH, min(2, max(room, 0)))
     room -= len(step)
     ref = row.get("ref")
     meta = [str(ref)] if ref else []

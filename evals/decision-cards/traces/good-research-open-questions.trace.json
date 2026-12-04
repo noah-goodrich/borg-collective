@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "message",
+      "text": "## Open questions\n\nHow the cache behaves under load is unknown; the eval will measure it."
+    }
+  ]
+}

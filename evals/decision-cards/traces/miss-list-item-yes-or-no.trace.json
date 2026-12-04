@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Swept the board.\n\n- Merge #12? Yes or no.\n- Close #14? Yes or no."
+    }
+  ]
+}

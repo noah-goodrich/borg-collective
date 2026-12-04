@@ -124,7 +124,7 @@ _attempt() {
         *) tools="$V_TOOLS" ;;
     esac
     nohooks=""; [ "$agent" = borg-grunt ] && nohooks=1
-    BORG_NO_SESSION_HOOKS="$nohooks" borg_claude_launch --cwd "$root/repo" -p "$(cat "$root/prompt.txt")" \
+    BORG_NO_SESSION_HOOKS="$nohooks" BORG_DECISION_GATE=0 borg_claude_launch --cwd "$root/repo" -p "$(cat "$root/prompt.txt")" \
         --agent "borg-collective:$agent" \
         --settings "{\"model\":\"$dmodel\"}" --plugin-dir "$PLUGIN" \
         --permission-mode acceptEdits --allowedTools "$tools" \

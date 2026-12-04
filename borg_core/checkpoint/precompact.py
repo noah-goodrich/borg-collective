@@ -43,6 +43,76 @@ DEFAULT_TLDR = (
 )
 
 
+_PLUMBING = ("<command-", "<local-command", "Caveat:")
+_OUTPUT_ONLY = ("<local-command", "Caveat:")
+
+
+_INJECTED_TAGS = ("<task-notification", "<system-reminder")
+
+
+def _content_text(content: object) -> object:
+    """A message's `content` as one string when it is a list of blocks (the text blocks joined by newlines); anything
+    else comes back unchanged."""
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return content
+
+
+def is_injected(entry: dict) -> bool:
+    """True when a `user` entry was put there by the harness, not typed: its `origin.kind` names another producer
+    (`task-notification`, `peer`, ...; a typed prompt is `human` or carries no origin), or its text opens with a
+    `<task-notification>` / `<system-reminder>` tag."""
+    origin = entry.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") not in (None, "human"):
+        return True
+    message = entry.get("message")
+    content = _content_text(message.get("content") if isinstance(message, dict) else None)
+    return isinstance(content, str) and content.lstrip().startswith(_INJECTED_TAGS)
+
+
+def user_prompt_text(entry: dict, commands: bool = False, strict: bool = False) -> str:
+    """The typed text of one Claude Code transcript entry, or "" when it is not a real user prompt.
+
+    Not a prompt: anything but a `user` entry, meta entries, sidechains, compaction summaries, tool results (no text
+    block) and slash-command plumbing (`<command-...>`, `<local-command-...>`, `Caveat:`). With `commands` true a
+    `<command-...>` entry (the slash command the person typed) IS a prompt; only command output and caveats are not.
+    With `strict` true a harness-injected entry (`is_injected`) is not a prompt either. PreCompact reads non-strict: a
+    coordinator or peer instruction is the work it must summarise. The decision gate reads strict: those open no
+    turn."""
+    if entry.get("type") != "user":
+        return ""
+    if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
+        return ""
+    if strict and is_injected(entry):
+        return ""
+    message = entry.get("message")
+    content = _content_text(message.get("content") if isinstance(message, dict) else None)
+    if not isinstance(content, str):
+        return ""
+    text = content.strip()
+    return "" if text.startswith(_OUTPUT_ONLY if commands else _PLUMBING) else text
+
+
+def user_prompt_text_cortex(entry: dict, commands: bool = False) -> str:
+    """The typed text of one Cortex `<id>.history.jsonl` entry, or "" when it is not a real user prompt.
+
+    A real prompt is a `role: user` entry with a text block flagged `is_user_prompt`; injected context (`internalOnly`,
+    no `is_user_prompt`) and slash-command plumbing are not."""
+    if entry.get("role") != "user" or not isinstance(entry.get("content"), list):
+        return ""
+    parts = [
+        block.get("text", "")
+        for block in entry["content"]
+        if isinstance(block, dict)
+        and block.get("type") == "text"
+        and block.get("is_user_prompt") is True
+        and not block.get("internalOnly")
+        and isinstance(block.get("text"), str)
+    ]
+    text = "\n".join(parts).strip()
+    return "" if text.startswith(_OUTPUT_ONLY if commands else _PLUMBING) else text
+
+
 def last_user_text(transcript_lines: list[str]) -> str:
     """The text of the newest real user message in transcript JSONL lines, or "".
 
@@ -55,20 +125,8 @@ def last_user_text(transcript_lines: list[str]) -> str:
             entry = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "user":
-            continue
-        if entry.get("isMeta") or entry.get("isSidechain") or entry.get("isCompactSummary"):
-            continue
-        message = entry.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if isinstance(content, list):
-            content = "\n".join(
-                block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"
-            )
-        if not isinstance(content, str):
-            continue
-        text = content.strip()
-        if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+        text = user_prompt_text(entry) if isinstance(entry, dict) else ""
+        if text:
             return text
     return ""
 
@@ -77,27 +135,15 @@ def last_user_text_cortex(history_lines: list[str]) -> str:
     """The text of the newest real user prompt in a Cortex `<id>.history.jsonl`, or "".
 
     Cortex's `transcript_path` is `<id>.json`, a metadata document with no messages; the messages are the JSONL beside
-    it. A real prompt is a `role: user` entry with a text block flagged `is_user_prompt`. Tool results and injected
-    context (`internalOnly`, no `is_user_prompt`) are skipped, and so is slash-command plumbing. Newest first.
+    it. Tool results and injected context are skipped, and so is slash-command plumbing. Newest first.
     """
     for raw in reversed(history_lines):
         try:
             entry = json.loads(raw)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("role") != "user" or not isinstance(entry.get("content"), list):
-            continue
-        parts = [
-            block.get("text", "")
-            for block in entry["content"]
-            if isinstance(block, dict)
-            and block.get("type") == "text"
-            and block.get("is_user_prompt") is True
-            and not block.get("internalOnly")
-            and isinstance(block.get("text"), str)
-        ]
-        text = "\n".join(parts).strip()
-        if text and not text.startswith(("<command-", "<local-command", "Caveat:")):
+        text = user_prompt_text_cortex(entry) if isinstance(entry, dict) else ""
+        if text:
             return text
     return ""
 
