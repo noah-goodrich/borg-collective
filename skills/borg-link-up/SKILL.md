@@ -55,9 +55,9 @@ The verb computes `CHECKPOINT_PATH` with the same code as `borg checkpoint-name`
 
 **Sweep marker.** Arguments: `$ARGUMENTS`. If exactly `auto` (the usage-watch sweep), the line after the tl;dr is `<!-- borg:auto-checkpoint session=sweep -->`; otherwise no marker.
 
-**Before section 1, the checkpoint MUST open with a tl;dr**: two lines, plain words — what the session was about and what happens next — because checkpoints are re-read at every SessionStart and shown head-first in `borg link`; the first lines a reader sees must be the point, not a section header. Use FULL `owner/repo#num` refs everywhere (self-addressing; the gp keymap opens them).
+**Before section 1, the checkpoint MUST open with a tl;dr**: two lines, plain words — what the session was about and what happens next — because checkpoints are re-read at every SessionStart and shown head-first in `borg link`; the first lines a reader sees must be the point, not a section header. Use FULL `owner/repo#num` refs everywhere (self-addressing).
 
-Then use these five numbered sections, always, in this order. The five numbered sections are invariant: every checkpoint has all five, whatever happened in the session. After §5 come two unnumbered appendices (machine output, not session prose, so no section's number ever moves): ONE `## Criteria Reconciled` section when and only when the reconciliation actually ran and returned at least one criterion (otherwise it is ABSENT, never present-and-empty), then, always, the `## Manifest Row` section.
+Then use these five numbered sections, always, in this order. The five numbered sections are invariant. After §5 come two unnumbered appendices: ONE `## Criteria Reconciled` section when and only when the reconciliation actually ran and returned at least one criterion (otherwise it is ABSENT, never present-and-empty), then, always, the `## Manifest Row` section.
 
 ## 1. Goal
 What was the original objective of this session? One sentence.
@@ -77,7 +77,13 @@ After the blockers, write the line `Waits on you:` ON ITS OWN LINE, then one ite
 
 ```markdown
 Waits on you:
-- Close o/r#97? https://github.com/o/r/issues/97 (a card)
+- Close o/r#97? https://github.com/o/r/issues/97
+  - Context: #101 shipped what #97 asks.
+  - Why open: it blocks a release.
+  - Options:
+    - Close. Pro: clean. Con: lost. Runs: gh issue close 97.
+    - Restate. Pro: kept. Con: open.
+  - Recommend: close it.
 - Rotate the demo token in the vault.
 ```
 
@@ -91,7 +97,7 @@ Checkpoints get re-injected into future sessions as context, so text that origin
 
 ## Manifest Row
 
-Unconditional — the developer does not opt in. Every step no-ops silently rather than guessing; a no-op writes ONE proposal line in the checkpoint and nothing else. **Creation belongs to `/borg-plan`.** Never scaffold from link-up. The ref comes from `PR_REF`, which `gh` reported: it is never recalled from this session's own narrative. Never write a stub row for a branch with no PR. For the full rules, Read `references/manifest.md` ONLY if add-row is refused or prints `MANIFEST_FAILED`, or before you pass `--lane`.
+Unconditional. Every step no-ops silently rather than guessing; a no-op writes ONE proposal line in the checkpoint and nothing else. **Creation belongs to `/borg-plan`.** Never scaffold from link-up. The ref comes from `PR_REF`, which `gh` reported: it is never recalled from this session's own narrative. Never write a stub row for a branch with no PR. For the full rules, Read `references/manifest.md` ONLY if add-row is refused or prints `MANIFEST_FAILED`, or before you pass `--lane`.
 
 Report it in the checkpoint, beside `## Criteria Reconciled`, in the same voice:
 
