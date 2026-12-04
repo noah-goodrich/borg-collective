@@ -26,8 +26,8 @@ Read `references/personas.md` (relative to this skill's base directory) before S
 ## How to Run the Review
 
 ### Step 1 — Read the context
-Read whatever is relevant: codebase, PROJECT_PLAN.md, git diff, test results, the proposed plan,
-the shipping checklist. Personas need specific context to give specific feedback.
+Read whatever is relevant: codebase, the plan (found with `borg checkpoint-prepare --plan-path --cwd <repository root>`,
+which prints its path or nothing), git diff, test results, the proposed plan, the shipping checklist. Personas need specific context to give specific feedback.
 
 ### Step 2 — Decide who speaks
 1. Core cast always speaks (6 voices).

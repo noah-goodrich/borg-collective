@@ -1,11 +1,13 @@
-"""`python3 -m borg_core.link.overlay`: the registry with state.json and the reap overlay applied, as JSON.
+"""`python3 -m borg_core.link.overlay`: the registry with hook state overlaid and the owned facts derived, as JSON.
 
-THE ONE STATE OVERLAY. `borg link` builds its view with `shell.registry_with_state`; `borg next` used to build
-its own with the zsh `borg_registry_with_state` and hand that to nextpick, so the two commands read the same
-registry through two readers. This is the seam that ends it: `borg next` pipes THIS output into nextpick, so a
-session that `borg link` shows as waiting is a session `borg next` sees as waiting, by construction rather than
-by two implementations staying in step. Fail loud: a traceback on stderr and a non-zero exit, never a plausible
-empty registry (the zsh caller turns that into a visible `die`).
+THE ONE STATE OVERLAY. `borg link` builds its view with `facts_shell.registry` (status from the live panes and
+the hook, last touched from git and checkpoints: docs/plans/directives/2026-12-02-derive-dont-store.md); `borg
+next` used to build its own with the zsh `borg_registry_with_state` and hand that to nextpick, so the two commands
+read the same registry through two readers. This is the seam that ends it: every zsh display reader
+(`_borg_derived_registry` in borg.zsh) reads THIS output, so a session that `borg link` shows as waiting is a
+session `borg next`, the switch picker and `borg status` see as waiting, by construction rather than by
+implementations staying in step. Fail loud: a traceback on stderr and a non-zero exit, never a plausible empty
+registry (the zsh caller turns that into a visible failure).
 
 THE ONE SUMMARY READ TOO. The registry's stored `summary` is a transcript heuristic written once at session end,
 stale once a newer checkpoint lands, so no reader prints it. `with_checkpoint_summaries` replaces every
@@ -13,12 +15,9 @@ repository's `summary` with its newest checkpoint's tl;dr (else its first Accomp
 the directory's OWN checkpoints, and `borg link`'s document, this overlay and the two modes below all call it.
 No checkpoint, or one stating nothing, gives null and NEVER the stored value, so a reader degrades to
 `waiting_reason` or the relative activity. Expand step only: summarize.py and the registry writer are untouched.
-Each mode is ONE Python call however many repositories there are:
-
-- no argument: the overlaid registry with derived summaries (`borg next`, nextpick).
-- `--summaries`: read a registry document on stdin, print it with every `summary` derived. For the readers that
-  already hold a registry (the switch picker, the Queen's orchestrator context).
-- `--summary NAME`: print that one repository's derived summary (nothing when it has none). For the switch brief.
+ONE Python call however many repositories there are, and it takes no argument. The `--summaries` and `--summary
+NAME` modes are gone: their readers (the switch picker and brief, `borg status`) now read this output, so each
+holds status, activity and summary from the same call.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ from __future__ import annotations
 import json
 import sys
 
-from borg_core.link import shell, worktree
+from borg_core.link import facts_shell, shell, worktree
 
 
 def own_checkpoint_summary(name: str, repositories: dict) -> str | None:
@@ -50,20 +49,12 @@ def with_checkpoint_summaries(registry: dict) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the overlaid registry (or, per the mode, one derived summary) on stdout."""
+    """Print the overlaid registry on stdout."""
     args = sys.argv[1:] if argv is None else argv
-    if args[:1] == ["--summaries"]:
-        print(json.dumps(with_checkpoint_summaries(json.load(sys.stdin))))
-        return 0
-    if args[:1] == ["--summary"] and len(args) == 2:
-        repositories = shell.read_registry().get("repositories") or {}
-        entry = repositories.get(args[1])
-        print((own_checkpoint_summary(args[1], repositories) if isinstance(entry, dict) else None) or "")
-        return 0
     if args:
-        print(f"usage: overlay [--summaries | --summary NAME]; got {' '.join(args)}", file=sys.stderr)
+        print(f"usage: overlay (no arguments); got {' '.join(args)}", file=sys.stderr)
         return 2
-    print(json.dumps(with_checkpoint_summaries(shell.registry_with_state())))
+    print(json.dumps(with_checkpoint_summaries(facts_shell.registry())))
     return 0
 
 

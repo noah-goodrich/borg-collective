@@ -288,19 +288,33 @@ _build_self_contained_hook() {
     } >> "$tmp"
 
     # ── Rest of the original hook (skip shebang; replace source line with lib) ──
-    local in_comment_block=1 skipping_lib_block=0
+    local in_comment_block=1 skipping_until=""
     while IFS= read -r line; do
         # A hook that sources the lib carries a marked resolution block (script-relative first, installed
         # copy second, guarded). The inlined helpers replace the WHOLE block, so the plugin copy keeps no
         # path resolution and no reference to ~/.claude/lib. Whatever follows the closing marker (the
-        # fail-open `declare -F` checks) stays, and is satisfied by the inlined functions.
-        if [[ "$skipping_lib_block" -eq 1 ]]; then
-            [[ "$line" == "# <<< borg-hooks.sh"* ]] && skipping_lib_block=0
+        # fail-open `declare -F` checks) stays, and is satisfied by the inlined functions. A second marked
+        # block, '# >>> promote-next.sh', inlines lib/promote-next.sh the same way (the plan-slug reader), and
+        # '# >>> plan-resolve.sh' inlines lib/plan-resolve.sh (the plan resolver).
+        if [[ -n "$skipping_until" ]]; then
+            [[ "$line" == "$skipping_until"* ]] && skipping_until=""
             continue
         fi
         if [[ "$needs_lib" -eq 1 && "$line" == "# >>> borg-hooks.sh"* ]]; then
             _embedded_lib >> "$tmp"
-            skipping_lib_block=1
+            skipping_until="# <<< borg-hooks.sh"
+            continue
+        fi
+        if [[ "$needs_lib" -eq 1 && "$line" == "# >>> promote-next.sh"* ]]; then
+            sed '1{/^#!/d;}' "$LIB_SRC/promote-next.sh" >> "$tmp"
+            skipping_until="# <<< promote-next.sh"
+            continue
+        fi
+        # '# >>> plan-resolve.sh' inlines lib/plan-resolve.sh (the shared plan resolver). Not gated on needs_lib:
+        # pre-commit-remind.sh inlines no other lib and still reads the plan.
+        if [[ "$line" == "# >>> plan-resolve.sh"* ]]; then
+            sed '1{/^#!/d;}' "$LIB_SRC/plan-resolve.sh" >> "$tmp"
+            skipping_until="# <<< plan-resolve.sh"
             continue
         fi
 
@@ -330,9 +344,9 @@ _build_self_contained_hook() {
     done < <(tail -n +2 "$src")
 
     # An opening marker with no closing one would silently drop the rest of the hook: refuse to build.
-    if [[ "$skipping_lib_block" -eq 1 ]]; then
+    if [[ -n "$skipping_until" ]]; then
         rm -f "$tmp"
-        _warn "$label: '# >>> borg-hooks.sh' has no '# <<< borg-hooks.sh' — refusing to build a truncated hook"
+        _warn "$label: an opening marker has no '$skipping_until' — refusing to build a truncated hook"
         exit 1
     fi
 

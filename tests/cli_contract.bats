@@ -397,6 +397,13 @@ EOF
     # one-PR-thread handoff (#504). It is the one place a handoff's PR count and stop condition can be checked
     # when the file is made. The floor reading still holds.
     #
+    # 32 SINCE 2026-11-30: `plan` (slug, children, directive, next, unlink-shipped) is a deliberate addition, a thin
+    # delegate to lib/promote-next.sh so a skill calls the plan helpers by name instead of sourcing a
+    # repository-relative lib/ that only borg-collective has (#551). The floor reading still holds.
+    #
+    # 33 SINCE 2026-12-03: `canary` is a deliberate addition, a thin delegate to bin/borg-canary (research #586).
+    # The floor reading still holds.
+    #
     # THE CRITERION IS STILL MET, and that is why the constant moves rather than the assertion.
     # AC1 asked for "net one command shorter than at plan start" — 27 at plan start, so anything
     # at or below 26 satisfies it, and the comment above already records that this is a FLOOR on
@@ -406,7 +413,7 @@ EOF
     # answer is on the line above. Keep it exact.
     run bash -c "zsh '$BORG' help | awk '/^  COMMANDS\$/{f=1;next} f && /^  [A-Z]/{f=0} f && /^    [a-z]/{n++} END{print n+0}'"
     [ "$status" -eq 0 ]
-    [ "$output" = "31" ]
+    [ "$output" = "33" ]
 }
 
 # The count alone reaches 26 if someone deletes `doctor` instead of `recon` — and four dispatch
@@ -529,6 +536,7 @@ EOF
 # — reusing it there would mean immediately overwriting most of its behavior anyway.
 #   TMUX_MOCK_HAS_SESSION=1   -> has-session succeeds (session already alive)
 #   TMUX_MOCK_WINDOWS="a b"   -> list-windows prints these (one per line)
+#   TMUX_MOCK_PANES="cmd\tdir" -> `list-panes -a` (the status deriver's read) prints these lines
 _mock_tmux() {
     cat > "$MOCK_BIN/tmux" <<'EOF'
 #!/usr/bin/env bash
@@ -539,6 +547,7 @@ case "$1" in
     list-windows)
         printf '%s\n' "${TMUX_MOCK_WINDOWS:-}" ;;
     list-panes)
+        [[ " $* " == *" -a "* ]] && { printf '%s\n' "${TMUX_MOCK_PANES:-}"; exit 0; }
         echo "0 %1" ;;
     display-message)
         echo "mock-window" ;;
@@ -1084,48 +1093,29 @@ EOF
     [[ "$output" != *"unknown command"* ]] || false
 }
 
-# cmd_reap wrapper had no prior coverage — tests/reap.bats only covers the lower-level
-# _borg_should_reap / borg_reap_overlay predicates directly. tmux is mocked because
-# borg_reap_persist -> borg_reap_overlay -> _borg_live_windows shells to the real `tmux` binary
-# unconditionally, even against an empty registry.
+# cmd_reap no longer reaps session status (derive-dont-store S2): every reader derives it from the live panes, so
+# a stale state file stays as written and only the missing-directory list remains.
 
 @test "contract: reap reports nothing to reap against an empty registry" {
-    setup_mock_bin
-    export BORG_PATH_PREFIX="$MOCK_BIN"
-    cat > "$MOCK_BIN/tmux" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-    chmod +x "$MOCK_BIN/tmux"
-
     run_zsh_borg reap
     [ "$status" -eq 0 ]
     [[ "$output" == *"Nothing to reap"* ]] || false
 }
 
-@test "contract: reap persists a stale active repository to idle via state.json" {
-    setup_mock_bin
-    export BORG_PATH_PREFIX="$MOCK_BIN"
-    cat > "$MOCK_BIN/tmux" <<'EOF'
-#!/usr/bin/env bash
-exit 1
-EOF
-    chmod +x "$MOCK_BIN/tmux"
-
+@test "contract: reap writes no state.json for a stale active repository" {
     local proj_dir="${BATS_TEST_TMPDIR}/proj-stale"
-    mkdir -p "$proj_dir/.borg"
-    printf '{"status":"active","last_activity":"2020-01-01T00:00:00Z"}' > "$proj_dir/.borg/state.json"
+    mkdir -p "$proj_dir"
+    local sf
+    sf=$(state_path_of "$proj_dir" "")
+    mkdir -p "${sf%/*}"
+    printf '{"status":"active","last_activity":"2020-01-01T00:00:00Z"}' > "$sf"
     printf '{"repositories":{"proj-stale":{"path":"%s","source":"cli"}}}' "$proj_dir" > "$BORG_REGISTRY"
 
     run_zsh_borg reap
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Reaped"* ]] || false
-    [[ "$output" == *"proj-stale"* ]] || false
-    [[ "$output" == *"1 stale session(s) downgraded to idle"* ]] || false
-
-    local new_status
-    new_status=$(jq -r '.status' "$(state_path_of "$proj_dir" "")")
-    [ "$new_status" = "idle" ]
+    [[ "$output" == *"Nothing to reap"* ]] || false
+    [[ "$output" != *"Reaped"* ]] || false
+    [ "$(jq -r '.status' "$sf")" = "active" ]
 }
 
 # cmd_reap_worktrees had no prior CLI-level coverage — tests/reap_worktrees.bats only exercises
@@ -1911,19 +1901,11 @@ EOF
     [[ "$output" == *"interactive terminal"* ]] || false
 }
 
-# cmd_start promotes docs/plans/directives/<slug>.md to PROJECT_PLAN.md via `git mv` when the
-# directive is git-tracked (falling back to a plain `mv` for untracked files). Tested against a
-# fresh, throwaway git-initialized temp repo under BATS_TEST_TMPDIR — never the real borg-collective
-# repo, and never with a bare `cd` in the test's own shell (which would leak across tests) — the cd
-# happens inside a disposable `bash -c` subprocess instead.
-#
-# HONEST GAP (from the drafting group, preserved): only the git-tracked promotion path (`git mv`) is
-# tested, not the untracked-file `mv` fallback branch. Per this repo's own docs/plans conventions,
-# directives are checked into git before `borg start` promotes them, so the tracked path is the
-# realistic case; a second full git-repo fixture purely to hit an `mv` one-liner was judged scope
-# padding rather than a meaningful gap.
+# cmd_start links PROJECT_PLAN.md to docs/plans/directives/<slug>.md (#538): the plan is never tracked, so the
+# directive stays where it is and an untracked relative symlink points at it. Tested against a fresh,
+# throwaway git-initialized temp repo under BATS_TEST_TMPDIR, with the cd inside a disposable `bash -c`.
 
-@test "contract: start promotes a tracked directive to PROJECT_PLAN.md via git mv" {
+@test "contract: start links PROJECT_PLAN.md to the directive and excludes it" {
     local repo="${BATS_TEST_TMPDIR}/start_repo"
     mkdir -p "$repo/docs/plans/directives"
     git -C "$repo" init -q
@@ -1935,8 +1917,187 @@ EOF
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"in-flight: PROJECT_PLAN.md"* ]] || false
-    [ -f "$repo/PROJECT_PLAN.md" ]
-    [ ! -f "$repo/docs/plans/directives/my-directive.md" ]
+    [ -L "$repo/PROJECT_PLAN.md" ]
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/my-directive.md" ]
+    [ -f "$repo/docs/plans/directives/my-directive.md" ]
+    [ -z "$(git -C "$repo" status --porcelain)" ]
+    git -C "$repo" check-ignore -q PROJECT_PLAN.md
+
+    run bash -c "cd '$repo' && zsh '$BORG' start my-directive"
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+}
+
+@test "contract: start refuses when a different plan is already in flight" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_busy"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    printf '# B\n' > "$repo/docs/plans/directives/b.md"
+    ln -s docs/plans/directives/a.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start b"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/a.md" ]
+}
+
+@test "contract: start replaces a dangling PROJECT_PLAN.md link and says so (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_dangling"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# B\n' > "$repo/docs/plans/directives/b.md"
+    ln -s docs/plans/directives/gone.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start b"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing dangling PROJECT_PLAN.md -> docs/plans/directives/gone.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/b.md" ]
+    [ -e "$repo/PROJECT_PLAN.md" ]
+}
+
+@test "contract: start replaces a link into docs/plans/assimilated as a finished plan (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_assimilated"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    ln -s docs/plans/assimilated/done.md "$repo/PROJECT_PLAN.md"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link -> docs/plans/assimilated/done.md"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+# `borg start` asks the resolver (lib/plan-resolve.sh) what an existing link means, so it agrees with every reader
+# whatever the spelling: absolute and ./ links into assimilated/ are finished, and ./ or absolute links to the same
+# directive are already linked.
+_start_repo_with_link() {
+    local name="$1" link_target="$2"
+    local repo="${BATS_TEST_TMPDIR}/${name}"
+    mkdir -p "$repo/docs/plans/directives" "$repo/docs/plans/assimilated"
+    git -C "$repo" init -q
+    printf '# Done\n' > "$repo/docs/plans/assimilated/done.md"
+    printf '# Next\n' > "$repo/docs/plans/directives/next.md"
+    printf '# Other\n' > "$repo/docs/plans/directives/other.md"
+    ln -s "${link_target//@REPO@/$repo}" "$repo/PROJECT_PLAN.md"
+    printf '%s' "$repo"
+}
+
+@test "contract: start replaces an ABSOLUTE link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_done "@REPO@/docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start replaces a ./ link into docs/plans/assimilated as finished (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_done "./docs/plans/assimilated/done.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replacing finished plan link"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when a ./ link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_dot_same "./docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "./docs/plans/directives/next.md" ]
+}
+
+@test "contract: start is a no-op when an absolute link already points at the directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_same "@REPO@/docs/plans/directives/next.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/next.md" ]
+}
+
+@test "contract: start still refuses an absolute link to a different in-flight directive (#551)" {
+    local repo
+    repo=$(_start_repo_with_link start_abs_other "@REPO@/docs/plans/directives/other.md")
+
+    run bash -c "cd '$repo' && zsh '$BORG' start next"
+
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"already in-flight"* ]] || false
+    [ "$(readlink "$repo/PROJECT_PLAN.md")" = "${repo}/docs/plans/directives/other.md" ]
+}
+
+@test "contract: _borg_read_directives leaves the in-flight directive out of the pending list (#538)" {
+    local repo="${BATS_TEST_TMPDIR}/read_dirs_repo"
+    mkdir -p "$repo/docs/plans/directives"
+    printf '# Flying\n' > "$repo/docs/plans/directives/flying.md"
+    printf '# Waiting\n' > "$repo/docs/plans/directives/waiting.md"
+
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "2" ]
+
+    ln -s docs/plans/directives/flying.md "$repo/PROJECT_PLAN.md"
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; _borg_read_directives '$repo'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "1" ]
+    [[ "$output" == *"waiting"* ]] || false
+    [[ "$output" != *"flying"* ]] || false
+}
+
+@test "contract: start keeps a user's last exclude line intact when the file has no trailing newline (#551)" {
+    local repo="${BATS_TEST_TMPDIR}/start_repo_nonl"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    mkdir -p "$repo/.git/info"
+    printf '*.swp' > "$repo/.git/info/exclude"
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF '*.swp' "$repo/.git/info/exclude")" -eq 1 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+    git -C "$repo" check-ignore -q PROJECT_PLAN.md
+
+    run bash -c "cd '$repo' && zsh '$BORG' start a"
+    [ "$status" -eq 0 ]
+    [ "$(grep -cxF /PROJECT_PLAN.md "$repo/.git/info/exclude")" -eq 1 ]
+}
+
+@test "contract: start fails and prints no in-flight line when the link cannot be made (#551)" {
+    [ "$(id -u)" -ne 0 ] || skip "root ignores directory permissions"
+    local repo="${BATS_TEST_TMPDIR}/start_repo_ro"
+    mkdir -p "$repo/docs/plans/directives"
+    git -C "$repo" init -q
+    printf '# A\n' > "$repo/docs/plans/directives/a.md"
+    chmod a-w "$repo"
+
+    # Called under `||`, where errexit is suspended: the failure must come from cmd_start's own status check,
+    # not from the top-level `set -e` that happens to kill the CLI process.
+    run zsh -c "set -- help; source '$BORG' >/dev/null 2>&1; cd '$repo' && { cmd_start a && echo RC=0 || echo RC=\$?; }"
+    chmod u+w "$repo"
+
+    [[ "$output" == *"RC=1"* ]] || false
+    [[ "$output" == *"$repo/PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"in-flight: PROJECT_PLAN.md"* ]] || false
+    [ ! -e "$repo/PROJECT_PLAN.md" ]
 }
 
 @test "contract: start errors cleanly on a directive slug that does not exist" {
@@ -1998,8 +2159,9 @@ _link_iso_ago() {
         || date -u -d "@$epoch" +"%Y-%m-%dT%H:%M:%SZ"
 }
 
-# Mock tmux so each repository named in $1 (one per LINE) reads as a live window, exempting it from the
-# reap overlay. TRACE must be exported before _mock_tmux's script runs: its `>> "$TRACE"` would
+# Mock tmux so each repository named in $1 (one per LINE) reads as a live window. Since derive-dont-store S1
+# a window no longer makes a row live (a `claude` pane in its directory does: TMUX_MOCK_PANES, which
+# _link_seed_checkpoints fills). TRACE must be exported before _mock_tmux's script runs: its `>> "$TRACE"` would
 # otherwise fail to open and leak a shell error onto stderr, which the golden diff would catch as a
 # spurious mismatch (same redirect-open-order trap documented in hooks/CLAUDE.md).
 _link_mock_tmux() {
@@ -2102,36 +2264,59 @@ _assert_link_golden() {
 # registry above just wrote: every repository's `summary` becomes a real `**tl;dr** -- ...` checkpoint at
 # <path>/.borg/checkpoints/, and the registry key is DELETED so a reader that still consulted it would
 # render nothing. A repository with a null path is given a directory under cpws/ to hold its checkpoint.
+#
+# THE SAME HOLDS FOR STATUS AND LAST ACTIVITY since derive-dont-store S1 (borg_core/link/facts.py derives both at
+# read time). The checkpoint is NAMED by the row's `last_activity` (its local-time stamp, the way a real one is
+# named), so it owns the time as well as the summary, and the key is DELETED too: a reader that still consulted
+# it would render "never". A row with a summary and no `last_activity` gets an automatic checkpoint (the PreCompact
+# marker), which states a summary and no time, so it still reads "never". Every `waiting` or `active` row with a
+# path gets a live `claude` pane in its directory (TMUX_MOCK_PANES, the `list-panes -a` arm of _mock_tmux), which
+# is what keeps its hook word; an idle row gets none. The pane list is rebuilt from the whole registry each call.
 _link_seed_checkpoints() {
-    local name dir
-    jq -r '.repositories | to_entries[] | select(.value.summary | type == "string") | .key' "$BORG_REGISTRY" \
-        | while read -r name; do
+    local name dir when stamp
+    jq -r '.repositories | to_entries[]
+        | select((.value.summary | type == "string") or (.value.last_activity | type == "string")) | .key' \
+        "$BORG_REGISTRY" | while read -r name; do
             dir=$(jq -r --arg n "$name" '.repositories[$n].path // empty' "$BORG_REGISTRY")
-            [ -n "$dir" ] || dir="${BATS_TEST_TMPDIR}/cpws/$name"
+            # A cpws/ directory is this helper's own, and one test can seed two fixtures that share a name
+            # (the four-goldens gate runs porcelain, then overview): start it empty, or the first fixture's
+            # dated checkpoint would own the second one's time.
+            [ -n "$dir" ] || { dir="${BATS_TEST_TMPDIR}/cpws/$name"; rm -rf -- "$dir"; }
+            when=$(jq -r --arg n "$name" '.repositories[$n].last_activity // empty' "$BORG_REGISTRY")
+            stamp="2026-08-01-0900"
+            [ -z "$when" ] || stamp=$(jq -rn --arg t "$when" '$t | fromdateiso8601 | localtime | strftime("%Y-%m-%d-%H%M%S")')
             mkdir -p "$dir/.borg/checkpoints"
             {
-                printf '**tl;dr** — '
-                jq -j --arg n "$name" '.repositories[$n].summary' "$BORG_REGISTRY"
-                printf '\n\n## 1. Goal\n\nSeeded by the fixture.\n'
-            } > "$dir/.borg/checkpoints/2026-08-01-0900.md"
+                if jq -e --arg n "$name" '.repositories[$n].summary | type == "string"' "$BORG_REGISTRY" >/dev/null; then
+                    printf '**tl;dr** — '
+                    jq -j --arg n "$name" '.repositories[$n].summary' "$BORG_REGISTRY"
+                    printf '\n\n'
+                fi
+                printf '## 1. Goal\n\nSeeded by the fixture.\n'
+                [ -n "$when" ] || printf '\n<!-- borg:auto-checkpoint seeded by the fixture: a summary, no time -->\n'
+            } > "$dir/.borg/checkpoints/${stamp}.md"
             jq --arg n "$name" --arg d "$dir" \
-                '.repositories[$n] |= (del(.summary) | .path = $d)' "$BORG_REGISTRY" > "$BORG_REGISTRY.tmp" \
-                && mv "$BORG_REGISTRY.tmp" "$BORG_REGISTRY"
+                '.repositories[$n] |= (del(.summary, .last_activity) | .path = $d)' "$BORG_REGISTRY" \
+                > "$BORG_REGISTRY.tmp" && mv "$BORG_REGISTRY.tmp" "$BORG_REGISTRY"
         done
+    TMUX_MOCK_PANES=$(jq -r '.repositories[] | select(type == "object")
+        | select((.status == "waiting" or .status == "active") and (.path | type == "string"))
+        | "claude\t\(.path)"' "$BORG_REGISTRY")
+    export TMUX_MOCK_PANES
 }
 
 # --porcelain and the deep dive print raw timestamps, so these are fixed dates. `alpha`'s summary is
 # deliberately past 80 chars: _borg_link_porcelain cuts at 80 with NO ellipsis (the overview cuts at
 # 50 WITH one), and the two limits have been silently different since the command was written.
 #
-# THREE REPOSITORIES SHARE THE IDLE+UNPINNED BUCKET ON PURPOSE. The sort has three keys (borg.zsh:255-262)
-# and the third -- `last_activity` ASCENDING -- is only observable when two rows tie on the first two.
-# With one repository per bucket, reversing that key or dropping it entirely renders byte-identically,
-# and "oldest first" is exactly the ordering a porter is most likely to assume is a bug and "fix".
-# It is also the key that orders a REAL registry, where nearly every row is idle and unpinned.
-# `golf` carries NO status field at all: borg_registry_with_state defaults it to "idle"
-# (lib/registry.zsh:184), which is why _borg_link_porcelain's own `.status // "unknown"` fallback
-# (borg.zsh:269) is unreachable in practice -- this pins the default that shadows it.
+# THREE REPOSITORIES SHARE THE IDLE+UNPINNED BUCKET ON PURPOSE. The sort has three keys
+# (core.repository_sort_key) and the third -- `last_activity`, NEWEST FIRST since derive-dont-store S1
+# (it was oldest first) -- is only observable when two rows tie on the first two. With one repository
+# per bucket, reversing that key or dropping it entirely renders byte-identically. It is also the key
+# that orders a REAL registry, where nearly every row is idle and unpinned.
+# `golf` carries NO status field at all: with no live agent pane the deriver makes it "idle"
+# (facts.status_word), which is why a renderer's own "unknown" fallback is unreachable in practice --
+# this pins the derivation that shadows it.
 _link_registry_porcelain() {
     cat > "$BORG_REGISTRY" <<'EOF'
 {
@@ -2188,7 +2373,7 @@ _link_build_overview_ws() {
 # Covers, in one render: the pin mark, the "waiting <<<" status decoration, all three source badges
 # ([C]/[X]/[D]), the "(no summary)" default, the 50-char summary cut WITH ellipsis, the display_name
 # override and its fallback, five relative-time buckets including "never", the idle+unpinned tie
-# broken by last_activity ASC (see _link_registry_porcelain's note -- same reason), and both
+# broken by last_activity newest first (see _link_registry_porcelain's note -- same reason), and both
 # aggregate sections. active+waiting is 2, under the default BORG_MAX_ACTIVE=3, so the capacity
 # warning stays out of this golden and is tested on its own.
 #
@@ -2317,9 +2502,10 @@ _link_build_deep_assim_ws() {
 # saturation, so a fixed date renders "24d ago" today and "25d ago" tomorrow. Run-time now, landing
 # in a stable bucket, with `_assert_link_golden` scrubbing the raw form. Either half alone leaves
 # this golden failing on a calendar.
+# No `last_activity`: since derive-dont-store S1 the page derives it from delta's own five checkpoints (the newest
+# by NAME, 2026-08-05-1000), and its `active` from the live `claude` pane below (see _link_seed_checkpoints).
 _link_registry_deep() {
-    local d="${BATS_TEST_TMPDIR}/ws/delta" t_delta
-    t_delta=$(_link_iso_ago 10800)  # "3h ago"
+    local d="${BATS_TEST_TMPDIR}/ws/delta"
     cat > "$BORG_REGISTRY" <<EOF
 {
   "repositories": {
@@ -2327,13 +2513,13 @@ _link_registry_deep() {
       "path": "$d",
       "source": "cli",
       "status": "active",
-      "last_activity": "$t_delta",
       "claude_session_id": "sess-delta-0001",
       "tmux_window": "delta"
     }
   }
 }
 EOF
+    export TMUX_MOCK_PANES=$'claude\t'"$d"
 }
 
 # The whole deep-dive arrangement in one call. Mirrors _link_registry_busy's shape: folding the tmux
@@ -2350,7 +2536,8 @@ _link_setup_porcelain() {
     _link_registry_porcelain
 }
 
-# Four repositories -- three active plus one waiting -- each with a live window so none are reaped.
+# Four repositories -- three active plus one waiting -- each with a live `claude` pane (_link_seed_checkpoints),
+# so each keeps its hook word.
 # _borg_active_count counts waiting AND active (borg.zsh:115), so the total is 4: one over the
 # default BORG_MAX_ACTIVE=3, and exactly ON the limit when the tests override it to 4.
 _link_registry_busy() {
@@ -2365,6 +2552,7 @@ _link_registry_busy() {
   }
 }
 EOF
+    _link_seed_checkpoints
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -2483,8 +2671,8 @@ EOF
 }
 
 # The whole grid arrangement in one call, tmux mock included so it cannot be forgotten. The four
-# active/waiting repositories need live windows or the reap overlay silently downgrades them to idle and
-# the board's status column — and the capacity count — stop describing the fixture.
+# active/waiting repositories need live `claude` panes (_link_seed_checkpoints) or the deriver shows them
+# idle and the board's status column — and the capacity count — stop describing the fixture.
 #
 # `gh` IS MOCKED WITH A TRACE, not hidden from PATH. Hiding a binary asserts that a code path could
 # not have run; a mock that APPENDS to $TRACE asserts that it did not. (Hiding is also the shape that
@@ -2510,19 +2698,27 @@ EOF
 #
 # `waiting` WITH A LIVE WINDOW (the caller passes it to _link_setup_grid), so the worktree's page carries a
 # session row and the Queen board shows a `waiting <<<` worktree under an `active` repository.
+#
+# THE TWO GIT WRITES ARE DATED (derive-dont-store S1): last activity is derived from each directory's HEAD reflog,
+# so the commit `worktree add` needs is dated at platform's own "2h ago" (an undated one would make platform "just
+# now"), and the worktree's checkout entry at its "10m ago", which is what the worktree's row reads.
 _link_add_worktree() {
-    local root="${BATS_TEST_TMPDIR}/ws" wt="${BATS_TEST_TMPDIR}/ws/platform-feat" t_wt
-    git -C "$root/platform" commit -q --allow-empty -m init >/dev/null 2>&1
-    git -C "$root/platform" worktree add -q -b feat/scope-rotation "$wt" >/dev/null 2>&1
+    local root="${BATS_TEST_TMPDIR}/ws" wt="${BATS_TEST_TMPDIR}/ws/platform-feat" t_platform t_wt
+    t_platform=$(_link_iso_ago 7200)  # "2h ago", platform's own
+    t_wt=$(_link_iso_ago 600)         # "10m ago"
+    GIT_AUTHOR_DATE="$t_platform" GIT_COMMITTER_DATE="$t_platform" \
+        git -C "$root/platform" commit -q --allow-empty -m init >/dev/null 2>&1
+    GIT_COMMITTER_DATE="$t_wt" git -C "$root/platform" worktree add -q -b feat/scope-rotation "$wt" >/dev/null 2>&1
     mkdir -p "$wt/.borg/checkpoints"
     printf '**tl;dr** — Scope rotation lives on the feature branch.\n\n## 5. Next Session\n\nFinish the rotation.\n' \
         > "$wt/.borg/checkpoints/2026-07-30-0900.md"
-    t_wt=$(_link_iso_ago 600)  # "10m ago"
-    jq --arg p "$wt" --arg r "$root/platform/.git" --arg t "$t_wt" \
-        '.repositories["platform-feat"] = {"path": $p, "source": "cli", "status": "waiting", "last_activity": $t,
+    jq --arg p "$wt" --arg r "$root/platform/.git" \
+        '.repositories["platform-feat"] = {"path": $p, "source": "cli", "status": "waiting",
             "tmux_window": "platform-feat", "claude_session_id": "sess-feat-0009", "repo": $r}
          | .repositories.platform.repo = $r' "$BORG_REGISTRY" > "$BORG_REGISTRY.tmp" \
         && mv "$BORG_REGISTRY.tmp" "$BORG_REGISTRY"
+    TMUX_MOCK_PANES+=$'\nclaude\t'"$wt"
+    export TMUX_MOCK_PANES
 }
 
 _link_setup_grid_with_worktree() {
@@ -2857,19 +3053,20 @@ EOF
     _assert_link_golden link-overview-all link --all
 }
 
-# The reap overlay (lib/registry.zsh:186) is the read-path downgrade: active/waiting with no live
-# window and a stale last_activity renders as idle, without touching state.json. Every other fixture
-# here mocks its repositories as LIVE, which exempts them (lib/reaper.sh:24-26) — so with only those,
-# deleting the overlay call entirely changed no assertion. This is the case that observes it.
-@test "contract: link overview downgrades a stale active repository with no live window to idle" {
-    _link_mock_tmux "held"
-    cat > "$BORG_REGISTRY" <<'EOF'
+# REWRITTEN in derive-dont-store S1. Was: the reap overlay downgrades a stale active row with no live WINDOW.
+# Status is now derived from the panes (borg_core/link/facts.py): a row whose directory holds no live agent pane
+# is idle whatever a hook last wrote, and one that holds a `claude` pane keeps its hook word. `ghosted` has a
+# window by its name and a plain shell pane in its directory, and neither counts; `held` has no window at all.
+@test "contract: link overview shows an active repository with no live agent pane as idle" {
+    _link_mock_tmux "ghosted"
+    local ghosted="${BATS_TEST_TMPDIR}/ws/ghosted" held="${BATS_TEST_TMPDIR}/ws/held"
+    mkdir -p "$ghosted" "$held"
+    export TMUX_MOCK_PANES=$'zsh\t'"$ghosted"$'\nclaude\t'"$held"
+    cat > "$BORG_REGISTRY" <<EOF
 {
   "repositories": {
-    "ghosted": {"path": null, "source": "cli", "status": "active",
-                "last_activity": "2020-01-01T00:00:00Z", "summary": "Stale and unwindowed."},
-    "held": {"path": null, "source": "cli", "status": "active",
-             "last_activity": "2020-01-01T00:00:00Z", "summary": "Stale but windowed."}
+    "ghosted": {"path": "$ghosted", "source": "cli", "status": "active"},
+    "held": {"path": "$held", "source": "cli", "status": "active"}
   }
 }
 EOF
@@ -2892,14 +3089,16 @@ EOF
 # borg_registry_with_state saw an empty registry: `borg link` printed "No repositories registered. Run:
 # borg scan", and next/switch/init/reap/watch saw nothing either. A partial write from a hook or a
 # killed session was enough. The healthy repository must still receive its state overlay — asserted via
-# `last_activity`, which exists ONLY in state.json here, so a merge that silently stopped merging
-# would render "never".
+# its hook word `waiting`, which exists ONLY in state.json here (re-pointed from `last_activity` in
+# derive-dont-store S1, which derives that from git and checkpoints): with its live `claude` pane, a merge
+# that silently stopped merging would render `open`.
 @test "contract: link survives one repository with a malformed state.json" {
     _link_mock_tmux ""
     local good="${BATS_TEST_TMPDIR}/ws/goodproj" bad="${BATS_TEST_TMPDIR}/ws/badproj"
     mkdir -p "$good/.borg" "$bad/.borg"
-    printf '{"status":"idle","last_activity":"2026-08-01T10:00:00Z"}' > "$good/.borg/state.json"
+    printf '{"status":"waiting"}' > "$good/.borg/state.json"
     printf 'NOT JSON AT ALL' > "$bad/.borg/state.json"
+    export TMUX_MOCK_PANES=$'claude\t'"$good"
     printf '{"repositories":{"goodproj":{"path":"%s","source":"cli","summary":"Good."},"badproj":{"path":"%s","source":"cli","summary":"Bad."}}}' \
         "$good" "$bad" > "$BORG_REGISTRY"
 
@@ -2911,8 +3110,8 @@ EOF
 
     local plain
     plain=$(printf '%s\n' "$output" | sed $'s/\033\\[[0-9;]*m//g')
-    # The overlay still ran for the healthy repository: last_activity comes only from its state.json.
-    [[ "$plain" != *"goodproj"*"never"* ]] || false
+    # The overlay still ran for the healthy repository: `waiting` comes only from its state.json.
+    [[ "$plain" =~ goodproj[[:space:]]+\[C\][[:space:]]+waiting ]] || false
     # And nothing from the merge loop leaked onto stdout. A bare `local merged` inside that loop
     # re-declares an already-declared parameter, which zsh PRINTS — sending `merged=$'{...'` into the
     # caller's jq. Hit for real while fixing this; guarded here so it cannot come back.
@@ -2920,22 +3119,24 @@ EOF
 }
 
 # The reap overlay used to match live windows with `grep -qx "$tw"` — no -F, so the window NAME was
-# compiled as a basic regex. A repository whose tmux_window is `troth.site` matched a live window named
-# `troth-site` and was reported ALIVE while its session was dead. Domain-named repositories are exactly
-# the shape that hits it, and no test in the repo had ever exercised the match with a metacharacter.
+# compiled as a basic regex, and a repository `troth.site` was kept alive by a window `troth-site`.
 #
-# This also has to hold for the Python port: `name in live_windows` is a literal match, so leaving zsh
-# on a regex would make the two implementations answer differently on the same registry — the
-# divergence PROJECT_PLAN.md names as the port's top risk.
-@test "contract: a live-window match is literal, not a regex" {
-    _link_mock_tmux $'dotted-name\nplain'
-    cat > "$BORG_REGISTRY" <<'EOF'
+# REWRITTEN in derive-dont-store S1: liveness is now a pane's DIRECTORY, owned by the registered path that
+# is its longest whole-component prefix (facts.owner). The same class of bug is a string-prefix or regex
+# match on paths: `dotted.name` must not be made live by a pane in the sibling `dotted-name`, nor `plain` by
+# one in `plain-site`, while a pane in a subdirectory of `plain` still counts as `plain`'s.
+@test "contract: a pane belongs to a repository by whole path components, not a string or regex match" {
+    _link_mock_tmux ""
+    local ws="${BATS_TEST_TMPDIR}/ws"
+    mkdir -p "$ws/dotted.name" "$ws/dotted-name" "$ws/plain/src" "$ws/plain-site" "$ws/bare"
+    export TMUX_MOCK_PANES=$'claude\t'"$ws/dotted-name"$'\nclaude\t'"$ws/plain/src"
+    TMUX_MOCK_PANES+=$'\nclaude\t'"$ws/plain-site"
+    cat > "$BORG_REGISTRY" <<EOF
 {
   "repositories": {
-    "dotted.name": {"path": null, "source": "cli", "status": "active",
-                    "last_activity": "2020-01-01T00:00:00Z", "summary": "Regex bait."},
-    "plain": {"path": null, "source": "cli", "status": "active",
-              "last_activity": "2020-01-01T00:00:00Z", "summary": "Genuinely live."}
+    "dotted.name": {"path": "$ws/dotted.name", "source": "cli", "status": "active"},
+    "plain": {"path": "$ws/plain", "source": "cli", "status": "active"},
+    "bare": {"path": "$ws/bare", "source": "cli", "status": "active"}
   }
 }
 EOF
@@ -2945,9 +3146,10 @@ EOF
 
     local plain
     plain=$(printf '%s\n' "$output" | sed $'s/\033\\[[0-9;]*m//g')
-    # `dotted.name` must NOT be rescued by the live window `dotted-name`.
+    # `dotted.name` must NOT be made live by the pane in `dotted-name`, nor `bare` by anything.
     [[ "$plain" =~ dotted\.name[[:space:]]+\[C\][[:space:]]+idle ]] || false
-    # ...while a genuine whole-string match still counts as live.
+    [[ "$plain" =~ bare[[:space:]]+\[C\][[:space:]]+idle ]] || false
+    # ...while a pane in `plain`'s own subdirectory still counts as live.
     [[ "$plain" =~ plain[[:space:]]+\[C\][[:space:]]+active ]] || false
 }
 
@@ -4152,12 +4354,13 @@ EOF
     [ "$output" = "2" ]
 }
 
-@test "contract: link --json orders pinned first, then status, then last_activity ascending" {
+# RE-PINNED in derive-dont-store S1: within a status the newest last activity comes first (it was oldest first).
+@test "contract: link --json orders pinned first, then status, then last_activity newest first" {
     _link_setup_porcelain
 
     run bash -c "zsh '$BORG' link --json | jq -r '.order | join(\",\")'"
     [ "$status" -eq 0 ]
-    [ "$output" = "echo,bravo,charlie,golf,foxtrot,alpha" ]
+    [ "$output" = "echo,bravo,charlie,alpha,foxtrot,golf" ]
 }
 
 @test "contract: link --json --all restores archived repositories to both order and projects" {
@@ -4366,22 +4569,27 @@ EOF
     [ "$zsh_order" = "$json_order" ]
 }
 
-# Test 3. `status` is the field this tool exists to report, and the reap overlay is what keeps it
-# honest when a session dies without a live window. `_link_mock_tmux ""` gives zero live windows, so
-# `stale1` (status active, last_activity in 2020) is a reap candidate under the default
-# BORG_REAP_STALE_HOURS=12 per lib/reaper.sh:_borg_should_reap. Unlike bats:2452 (which only greps
-# the variable NAME out of a mocked python3's env dump), this asserts the VALUE end to end through a
-# real borg_core execution, mirroring the A2 test's shape (bats:2298-2304).
-@test "contract: link --json reaps a stale active repository to idle, and BORG_NO_REAP restores it" {
+# Test 3. `status` is the field this tool exists to report. REWRITTEN in derive-dont-store S1: it used to
+# assert the reap overlay downgraded `stale1` and that BORG_NO_REAP restored the stored `active`. Status is
+# now DERIVED from the panes, so no stored word survives a dead session and the reaper's kill switch has
+# nothing on the read path to switch off: with no live agent pane `stale1` is idle either way, and the
+# same row with a `claude` pane in its directory is active. End to end through a real borg_core execution.
+@test "contract: link --json derives a dead session's active to idle, BORG_NO_REAP or not, and a live pane keeps it" {
     _link_mock_tmux ""
-    printf '%s' '{"repositories":{"stale1":{"path":null,"source":"cli","status":"active","last_activity":"2020-01-01T00:00:00Z"}}}' \
-        > "$BORG_REGISTRY"
+    local dir="${BATS_TEST_TMPDIR}/ws/stale1"
+    mkdir -p "$dir"
+    printf '{"repositories":{"stale1":{"path":"%s","source":"cli","status":"active"}}}' "$dir" > "$BORG_REGISTRY"
 
     run bash -c "zsh '$BORG' link --json | jq -r '.projects.stale1.status'"
     [ "$status" -eq 0 ]
     [ "$output" = "idle" ]
 
     run bash -c "env BORG_NO_REAP=1 zsh '$BORG' link --json | jq -r '.projects.stale1.status'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "idle" ]
+
+    export TMUX_MOCK_PANES=$'claude\t'"$dir"
+    run bash -c "zsh '$BORG' link --json | jq -r '.projects.stale1.status'"
     [ "$status" -eq 0 ]
     [ "$output" = "active" ]
 }

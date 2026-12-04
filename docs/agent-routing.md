@@ -37,7 +37,7 @@ Pick the cheapest tier that fits.
 - **borg-scout**: read-only locate/search ("where is X?", "does Y exist?"). Replaces `Explore`. Strictly read-only.
 - **borg-nanoprobe**: one discrete task that needs judgment (implement, fix, write a test). Split multi-concern work first. Also the replacement for `general-purpose` and `Plan`.
 - **borg-researcher**: from-zero web research on ONE track. Do not use it for facts already in the repo.
-- **borg-reviewer**: independent blind adversarial review. It arrives cold; do not prime it with the author's reasoning.
+- **borg-reviewer**: independent blind review of a proposal or option set, and the reviewer on the Cortex side. It arrives cold; do not prime it with the author's reasoning. It does not review code diffs: those go to `/code-review` (see Diff review below).
 - **borg-verifier**: verification of a deliverable against its acceptance criteria. Read-only by enforcement: `hooks/borg-verifier-guard.sh` (PreToolUse, Bash) lets it run any verification command but holds git and gh to a read-only allowlist and denies constructs it cannot see through. It is a no-op for every other caller.
 - **claude-code-guide**: questions about Claude Code itself.
 - **borg-scout has read-only Bash (#502).** Its Bash is gated by `hooks/scout-readonly-guard.sh` on `agent_type`: git and gh reads (`gh api` GET only), `jq`, `rg`, `grep`, `find` (no `-exec`/`-delete`/`-fprint*`), `head`, `tail`, `wc`, `ls`, `cat`, `sort`, `uniq`, `cut`, joined by a plain pipe; anything else is denied. So git and GitHub lookups ("state of PR X?", "what changed in commit Y?") can go to the scout. A scout that lists Bash may lose Grep and Glob on macOS and Linux (verified in the #502 trace: tools were Read and Bash) and searches through Bash `grep`/`find` instead. The Cortex copy keeps Bash out, because the guard is not registered for Cortex. Anything that writes still goes to borg-grunt or borg-nanoprobe.
@@ -52,7 +52,8 @@ Is the task fully specified (no judgment calls)?
 +-- NO:  does it need web research from zero?
          +-- YES: borg-researcher (research-tools:* if a
          |        research-tools skill was invoked)
-         +-- NO:  is it a blind adversarial review?
+         +-- NO:  is it a blind review of a proposal or
+                  |    option set (not a code diff)?
                   +-- YES: borg-reviewer
                   +-- NO:  borg-nanoprobe
 ```
@@ -86,7 +87,9 @@ Stage guidance:
 - Mechanical edits, test runs: `agentType: 'borg-collective:borg-grunt'`
 - Analysis, synthesis, drafting: `agentType: 'borg-collective:borg-nanoprobe'`
 - From-zero web research: `agentType: 'borg-collective:borg-researcher'`
-- Blind review or merge gate: `agentType: 'borg-collective:borg-reviewer'`
+- Blind proposal review: `agentType: 'borg-collective:borg-reviewer'`
+- Merge gate: `agentType: 'borg-collective:borg-verifier'`
+- Code diff review: not an `agent()` stage; run `/code-review` from the main session after the Workflow (see Diff review)
 - Claude Code questions: `agentType: "claude-code-guide", effort: "low"` (effort is required; it pins none and would inherit xhigh)
 - Ad hoc, no specialist fits: `model: 'sonnet', effort: 'medium'`
 
@@ -107,6 +110,22 @@ What the two guard hooks do, read from the files:
 - `hooks/borg-workflow-model-guard.sh` is a PreToolUse hook that returns early unless `tool_name` is `Workflow`. It carries the same policy block (byte-identical, diffed by a bats test), but its input is the script text (`script`, `scriptPath`, saved `name`). It tokenizes the script and checks the options of every `agent()` call, because there is no per-call tool input to inspect.
 - Consequence: the Agent-tool guard only sees calls made through the Agent or Task tool. A workflow-internal `agent()` is not such a call, so the policy is enforced by reading the script before it runs. This design is consistent with the files; the logs here cannot prove that no PreToolUse event fires for an individual `agent()` spawn, since they record only SubagentStop.
 - The data confirms the other half: SubagentStop rows for agents spawned from Workflow scripts do carry `agent_type`, so the type is observable after the fact for both spawn routes. The log does not record which route spawned a row, so the 328 are not split by route.
+
+## Diff review
+
+A code diff, PR, branch or path is reviewed by Claude Code's built-in `/code-review` (alias `/review`), not by borg-reviewer. It is a local skill: effort `low` to `max` is the first argument, then a target (a PR number, branch or path; none means the current diff). `--fix` applies the findings, `--comment` posts them as inline PR comments, `--max-findings <n>` caps them, and `ultra` runs a cloud review. It runs as a background subagent and reports through `ReportFindings`. Never pick `max` or `ultra` on your own: they are the costliest levels.
+
+borg-reviewer keeps proposals, option sets and the Cortex side. borg-verifier stays the pre-merge gate: `/code-review` finds bugs in a diff, `/borg-verify` re-runs the tests and maps acceptance criteria to evidence, and the two do not replace each other.
+
+Where each context can run it:
+
+- **Queen or drone (main) session:** yes. Call the Skill tool with `code-review`, or type `/code-review`. This is the default path: run it on the nanoprobe's PR before `/borg-verify`.
+- **borg-nanoprobe:** no by default. It has the Skill tool, but `hooks/borg-nanoprobe-guard.sh` denies every skill except one the machine-layer brief grants. It can run `/code-review` only when `~/.config/borg/extensions/agent-extensions/borg-nanoprobe/brief.md` carries `- Grant-skill: code-review` and the brief asks for it with a `- Skill: code-review` line. Without the grant it returns `SKILL-NOT-GRANTED` and the Queen runs the review.
+- **borg-reviewer, borg-verifier, borg-scout, borg-grunt, borg-researcher:** no. None lists the Skill tool. The reviewer reviews a proposal as an artifact; the verifier keeps to its own read-only gate.
+- **Workflow script:** no. `agent()` is a worker with a pinned type, not a place to type a slash command, and the only diff-reviewing types a Workflow may use are the allowlisted ones above. Run `/code-review` from the main session once the Workflow has finished and opened its PRs. Do not point a Workflow `agent()` at borg-reviewer to review a diff.
+- **Cortex Code:** no. Cortex has no `/code-review`. A Cortex session sends the diff to borg-reviewer as the artifact, and borg-verifier stays the gate.
+
+Unverified: whether the background subagent `/code-review` starts passes through `hooks/borg-agent-model-guard.sh` (it is not a borg type). If a run is denied, report it rather than working around the guard.
 
 ## Cortex Code
 

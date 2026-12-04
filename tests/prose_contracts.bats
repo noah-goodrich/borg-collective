@@ -637,3 +637,137 @@ _names_foreign_skill() {
     grep -q 'NEVER Glob or Grep to discover extensions' "$f"
     ! grep -q 'Read each extension file that exists' "$f"
 }
+
+# ── #551: every skill and agent finds the plan through the resolver, never by opening the root path ──────────────
+# PROJECT_PLAN.md is an untracked link, and a worktree made by anything but `borg start` or `drone` has none of its own,
+# so a skill that opens <root>/PROJECT_PLAN.md reads nothing there. `borg checkpoint-prepare --plan-path` is the door.
+
+PLAN_DIRECT_READ_RE='Read `PROJECT_PLAN\.md|PROJECT_PLAN\.md (exists|if present|if it exists)'
+PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|[Ww]hen \`?PROJECT_PLAN\\.md\`? exists"
+PLAN_DIRECT_READ_RE="${PLAN_DIRECT_READ_RE}|_borg_plan_declared_slug PROJECT_PLAN|exists in the repository root"
+
+@test "plan readers: no skill or agent opens the root PROJECT_PLAN.md directly" {
+    local hits
+    hits=$(grep -rnE "$PLAN_DIRECT_READ_RE" "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a direct root read is back:"; echo "$hits"; false; }
+}
+
+@test "plan readers: every skill that reads the plan names borg checkpoint-prepare --plan-path" {
+    local f
+    for f in skills/adhd-guardrails/SKILL.md skills/borg-review/SKILL.md skills/borg-collective-review/SKILL.md \
+        skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md skills/borg-verify/SKILL.md \
+        skills/borg-link-up/references/fallback.md skills/borg-link/references/recon.md agents/borg-nanoprobe.md; do
+        grep -q 'checkpoint-prepare --plan-path' "${REPO_ROOT}/${f}" || { echo "${f} does not use --plan-path"; false; }
+    done
+}
+
+@test "plan readers: the direct-read pin catches a planted root read" {
+    local line
+    for line in 'When PROJECT_PLAN.md exists in the repository root, compare.' 'Read `PROJECT_PLAN.md` if it exists' \
+        'slug=$(_borg_plan_declared_slug PROJECT_PLAN.md)'; do
+        printf '%s\n' "$line" > "${BATS_TEST_TMPDIR}/planted.md"
+        run grep -nE "$PLAN_DIRECT_READ_RE" "${BATS_TEST_TMPDIR}/planted.md"
+        [ "$status" -eq 0 ] || { echo "not caught: ${line}"; false; }
+    done
+}
+
+@test "step4c: the documented decide command passes the shipped plan as the second argument" {
+    local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md" n bare
+    grep -q 'borg plan next docs/plans/directives docs/plans/assimilated/<slug>.md' "$skill"
+    bare=$(grep -n 'borg plan next docs/plans/directives\([^ ]\| *$\|`\)' "$skill" || true)
+    [ -z "$bare" ] || { echo "a decide call without the shipped plan: $bare"; false; }
+    n=$(grep -c 'borg plan next docs/plans/directives' "$skill")
+    [ "$n" -ge 1 ]
+}
+
+@test "step4b: the final step removes the main checkout's link through the helper" {
+    local skill="${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+    grep -q 'borg plan unlink-shipped' "$skill"
+    grep -q 'main checkout' "$skill"
+}
+
+@test "assimilate: archival moves the directive captured in Step 1, never the link's readlink" {
+    local arch
+    arch=$(_assimilate_section '^### Plan Archival Format')
+    [[ "$arch" == *'`git mv` the `directive` captured in Step 1'* ]] \
+        || { echo "does not use the captured path"; false; }
+    [[ "$arch" != *'git mv` the directive the link points at'* ]] || { echo "readlink move is back"; false; }
+    [[ "$arch" == *'only when this checkout has its own'* ]] || { echo "ln -sfn is unconditional"; false; }
+}
+
+# Skills and agents reach the plan helpers through a named `borg` command: only borg-collective has a lib/ of its own,
+# and a skill that sources a repository-relative lib silently does nothing in every other repository (and on Cortex).
+@test "skills: no skill or agent sources a repository-relative lib/" {
+    local hits
+    hits=$(grep -rnE '(^|[;&|[:space:]`])(source|\.) +(\./)?lib/' "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a skill sources lib/:"; echo "$hits"; false; }
+}
+
+@test "skills: no skill or agent calls a lib helper by its function name" {
+    local hits
+    hits=$(grep -rnE '_borg_(plan_|promote_|child_)[a-z_]+ ' "${REPO_ROOT}/skills" "${REPO_ROOT}/agents" || true)
+    [ -z "$hits" ] || { echo "a skill calls a lib function:"; echo "$hits"; false; }
+}
+
+# A fenced Bash snippet in a skill this branch changed must carry no command substitution: it prompts or is denied in
+# a subagent. The prose may SAY `$(...)` (the rule); a fenced line may not USE it.
+@test "skills: no fenced snippet of a changed skill uses command substitution" {
+    local f hits=""
+    for f in skills/borg-assimilate/SKILL.md skills/borg-plan/SKILL.md \
+        skills/borg-plan/references/follow-up-directives.md skills/borg-plan/references/output.md \
+        skills/borg-verify/SKILL.md skills/borg-review/SKILL.md skills/borg-link-up/SKILL.md \
+        skills/borg-link-up/references/criteria.md skills/borg-link-up/references/fallback.md \
+        skills/borg-link/references/recon.md skills/adhd-guardrails/SKILL.md \
+        skills/borg-collective-review/SKILL.md agents/borg-nanoprobe.md; do
+        hits+=$(awk -v f="$f" '/^```/ { fence = !fence; next } fence && /\$\(/ { print f ":" NR ": " $0 }' \
+            "${REPO_ROOT}/${f}")
+    done
+    [ -z "$hits" ] || { echo "command substitution in a fenced snippet:"; echo "$hits"; false; }
+}
+
+@test "skills: the fenced-substitution pin catches a planted one" {
+    printf '%s\n' '```' 'plan=$(borg checkpoint-prepare --plan-path --cwd .)' '```' > "${BATS_TEST_TMPDIR}/planted.md"
+    run awk '/^```/ { fence = !fence; next } fence && /\$\(/ { print }' "${BATS_TEST_TMPDIR}/planted.md"
+    [ -n "$output" ]
+}
+
+# Every step after archival reads the archived directive by the slug captured in Step 1: after the `git mv` the link
+# points into docs/plans/assimilated/, which the resolver and --plan-path call no plan.
+_assimilate_section() {
+    awk -v pat="$1" '/^#+ / { p = ($0 ~ pat) } p' "${REPO_ROOT}/skills/borg-assimilate/SKILL.md" \
+        | tr -s '[:space:]' ' '
+}
+
+@test "assimilate: Step 1 captures the plan and slug before archival and says why" {
+    local sec
+    sec=$(_assimilate_section '^## Step 1')
+    [[ "$sec" == *'Capture that path as `plan`'* ]] || { echo "no capture rule"; false; }
+    [[ "$sec" == *'before anything is archived'* ]] || { echo "not before archival"; false; }
+    [[ "$sec" == *'docs/plans/assimilated/<slug>.md'* ]] || { echo "archived path not named"; false; }
+}
+
+@test "assimilate: the archival and Step 4c steps read the archived path, not PROJECT_PLAN.md" {
+    local arch c4
+    arch=$(_assimilate_section '^### Plan Archival Format')
+    c4=$(_assimilate_section '^### Step 4c')
+    [[ "$arch" == *'reads `docs/plans/assimilated/<slug>.md` by the `slug` captured in Step 1'* ]] \
+        || { echo "archival does not read the archived path"; false; }
+    [[ "$c4" == *'at its archived path by the `slug` captured in Step 1'* ]] || { echo "4c reads the link"; false; }
+    [[ "$c4" != *'still read `PROJECT_PLAN.md`'* ]]
+}
+
+@test "assimilate: the checklist removes the link in this checkout and the main checkout" {
+    local sec
+    sec=$(_assimilate_section '^#### Shipping Actions')
+    [[ "$sec" == *'link in this checkout and in the main checkout'* ]] || { echo "stale link-removal line"; false; }
+    [[ "$sec" != *'Remove the local `PROJECT_PLAN.md` link'* ]]
+}
+
+@test "assimilate: Step 1 is one unwrapped paragraph" {
+    grep -q '^Find the plan with `borg checkpoint-prepare --plan-path --cwd <repository root>`.*Never open ' \
+        "${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+}
+
+@test "assimilate: Step 0.75 says 'no plan found' when --plan-path found none" {
+    grep -q 'no plan found' "${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+}

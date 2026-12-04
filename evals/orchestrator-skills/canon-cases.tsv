@@ -1,0 +1,42 @@
+# input<TAB>expected. ONE table for check.py _canon_path and allow-write.sh canon(); run.sh drives both
+# (ALLOWWRITE canon).
+# /private is stripped from /var and /tmp where a path starts: the string start, or after any character except a
+# word character, . ~ % + @ or - (so whitespace, quotes, = ( [ < , : * > | ; and the rest all count)
+/private/var/folders/zz/T/sb/x	/var/folders/zz/T/sb/x
+/private/tmp/sb/x	/tmp/sb/x
+/var/folders/zz/T/sb/x	/var/folders/zz/T/sb/x
+/var/folders/zz/T//sb/x	/var/folders/zz/T/sb/x
+/private/var/folders/zz/T//sb/x	/var/folders/zz/T/sb/x
+run /private/tmp/sb/x.sh now	run /tmp/sb/x.sh now
+a "/private/tmp/sb/x.sh" b	a "/tmp/sb/x.sh" b
+a '/private/var/x' b	a '/var/x' b
+path=/private/var/x	path=/var/x
+f(/private/tmp/x)	f(/tmp/x)
+in:/private/tmp/x	in:/tmp/x
+/Users/u/private/tmp/x.sh	/Users/u/private/tmp/x.sh
+/Users/u/private/var/x.sh	/Users/u/private/var/x.sh
+cd /Users/u/private/tmp/x.sh	cd /Users/u/private/tmp/x.sh
+/private/etc/hosts	/private/etc/hosts
+see https://example.com/a//b	see https://example.com/a/b
+see https://example.com/x	see https://example.com/x
+a `/private/tmp/sb/x.sh` b	a `/tmp/sb/x.sh` b
+see [/private/var/x] ok	see [/var/x] ok
+a </private/tmp/x> b	a </tmp/x> b
+a,/private/var/x,b	a,/var/x,b
+/Users/u/x`/private/tmp/y`	/Users/u/x`/tmp/y`
+a */private/tmp/x	a */tmp/x
+a>/private/var/x	a>/var/x
+a|/private/tmp/x	a|/tmp/x
+a;/private/var/x	a;/var/x
+a&/private/tmp/x	a&/tmp/x
+a{/private/tmp/x}	a{/tmp/x}
+a"/private/tmp/x	a"/tmp/x
+xa/private/tmp/y	xa/private/tmp/y
+x7/private/tmp/y	x7/private/tmp/y
+x_/private/tmp/y	x_/private/tmp/y
+x./private/tmp/y	x./private/tmp/y
+x~/private/tmp/y	x~/private/tmp/y
+x%/private/tmp/y	x%/private/tmp/y
+x+/private/tmp/y	x+/private/tmp/y
+x@/private/tmp/y	x@/private/tmp/y
+x-/private/tmp/y	x-/private/tmp/y

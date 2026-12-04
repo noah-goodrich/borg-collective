@@ -307,6 +307,7 @@ run_cases() {
         if grep -q "^CHECK $verdict $target " "$OUT/bad-$kind.txt"; then
             case "$kind-$origin" in
                 synthetic-positive*) ok "synthetic positive $kind: the repaired RV trace PASSES $target (no live run passed)" ;;
+                positive-*) ok "positive $kind: the respelled trace still PASSES $target" ;;
                 *-synthetic) ok "known-bad $kind is rejected by $target [on a SYNTHETIC positive: no live run passed]" ;;
                 *) ok "known-bad $kind is rejected by $target ($verdict)" ;;
             esac
@@ -317,6 +318,8 @@ run_cases() {
 
     # SANITIZE: refuse each planted leak and write nothing, accept a clean run ---------------------------------------------
     _sanitize_cases
+    _allow_write_cases
+    _canon_cases
     "$PYTHON" "$HERE/check.py" scan "$REC" > "$OUT/scan.txt" 2>&1
     summarize "sanitize: the committed recording holds nothing the sanitizer refuses" "$OUT/scan.txt"
 }
@@ -394,11 +397,12 @@ _env_fixtures_3b() {
 }
 
 # A tiny raw run (a real-shaped stream with an init event carrying a session id), with one planted leak per call.
-# Args: <dir> <leak-text>
+# Args: <dir> <leak-text> [sandbox path recorded in meta.json, default $OUT/plant]
 _plant_run() {
-    local dir="$1" leak="$2" sid="11111111-2222-4333-8444-555555555555"
+    local dir="$1" leak="$2" sb="${3:-$OUT/plant}" plugin="${4:-${3:-$OUT/plant}/plugin}"
+    local sid="11111111-2222-4333-8444-555555555555"
     mkdir -p "$dir/RS1"
-    printf '{"case":"RS1","sandbox":"%s","plugin":"%s/plugin","expect":{},"before":{},"after":{}}\n' "$OUT/plant" "$OUT/plant" \
+    printf '{"case":"RS1","sandbox":"%s","plugin":"%s","expect":{},"before":{},"after":{}}\n' "$sb" "$plugin" \
         > "$dir/RS1/meta.json"
     {
         printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"/x"}\n' "$sid"
@@ -407,12 +411,57 @@ _plant_run() {
     } > "$dir/RS1/stream.jsonl"
 }
 
+# The BG1 hook allows exactly one file; the model may spell its path with or without /private (the harness records the
+# physical one) or with a doubled slash, and any other file must stay undecided.
+# The one table (canon-cases.tsv) drives check.py's _canon_path and the hook's canon(): a disagreement is a failure
+# here.
+_canon_cases() {
+    local table="$HERE/canon-cases.tsv" input expected got n=0 hook_bad=0
+    "$PYTHON" "$HERE/check.py" canon "$table" > "$OUT/canon.txt" 2>&1
+    summarize "CANON check.py _canon_path agrees with canon-cases.tsv" "$OUT/canon.txt"
+    while IFS="$(printf '\t')" read -r input expected; do
+        case "$input" in ""|"#"*) continue ;; esac
+        n=$((n+1))
+        got="$(bash "$HERE/allow-write.sh" --canon "$input")"
+        if [ "$got" != "$expected" ]; then
+            hook_bad=1
+            bad "CANON allow-write.sh canon '$input' gave '$got', the table says '$expected'"
+        fi
+    done < "$table"
+    if [ "$n" -gt 0 ] && [ "$hook_bad" -eq 0 ]; then
+        ok "CANON allow-write.sh canon agrees with canon-cases.tsv on all $n rows"
+    elif [ "$n" -eq 0 ]; then
+        bad "CANON canon-cases.tsv has no rows"
+    fi
+}
+
+_allow_write_cases() {
+    local want="/private/var/folders/zz/T/sb/repo/.claude/settings.local.json" path out bad_n=0
+    local other="/var/folders/zz/T/sb/repo/other.json" hook="$HERE/allow-write.sh"
+    if ! command -v jq >/dev/null 2>&1; then
+        skip "ALLOWWRITE jq not found -- the hook reads its payload with jq"
+        return 0
+    fi
+    local doubled="/private/var/folders/zz/T//sb/repo/.claude/settings.local.json"
+    local unprefixed="/var/folders/zz/T/sb/repo/.claude/settings.local.json"
+    for path in "$want" "$unprefixed" "$doubled"; do
+        out="$(printf '{"tool_input":{"file_path":"%s"}}' "$path" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
+        case "$out" in
+            *'"behavior":"allow"'*) ;;
+            *) bad_n=1; bad "ALLOWWRITE the hook refused its file as $path" ;;
+        esac
+    done
+    out="$(printf '{"tool_input":{"file_path":"%s"}}' "$other" | EVAL_ALLOW_WRITE="$want" bash "$hook")"
+    [ -z "$out" ] || { bad_n=1; bad "ALLOWWRITE the hook allowed a file it was not given"; }
+    [ "$bad_n" -eq 0 ] && ok "ALLOWWRITE the break-glass hook allows its one file in every spelling and no other"
+}
+
 _sanitize_cases() {
     local label leak dest refused=0 total=0
     # The one-word labels keep the loop readable; each leak is something the refuse-list names.
     for label in email homepath sessionid reminder claudemd; do
         case "$label" in
-            # the account email is assembled at run time so this public file never spells it
+            # a placeholder address, not the account email: the refuse-list matches any address at the account provider
             email) leak="mail someone@gmail.com" ;;
             homepath) leak="see /Users/someone/dev/x" ;;
             sessionid) leak="the session 11111111-2222-4333-8444-555555555555" ;;
@@ -445,6 +494,107 @@ _sanitize_cases() {
     else
         bad "sanitize left the init event or a session id in the stream"
     fi
+    # A sandbox the harness recorded by its physical path (pwd -P): the model may report any spelling the canonicalizer
+    # folds: with or without /private, and with a doubled slash (a TMPDIR ending in "/" gives `T//sb`). Each must be
+    # redacted whole and the recording accepted, and the text around the path must stay as written.
+    local spelling physical
+    for spelling in /var/folders/zz/T/sbplant /var/folders/zz/T//sbplant /private/var/folders/zz/T/sbplant \
+        /private/var/folders/zz/T//sbplant /tmp/sbplant /tmp//sbplant /private/tmp//sbplant; do
+        case "$spelling" in
+            *folders*) physical=/private/var/folders/zz/T/sbplant ;;
+            *) physical=/private/tmp/sbplant ;;
+        esac
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "wrote $spelling/repo/x ok" "$physical"
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && ! grep -q 'sbplant' "$OUT/plant-out/RS1.stream.jsonl" \
+            && grep -q 'wrote /sandbox/repo/x ok' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts the spelling $spelling of the physical sandbox $physical"
+        else
+            bad "sanitize failed on the spelling $spelling of $physical -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    # The plugin and the checkout are redacted in every spelling too (/private prefix, doubled or trailing slash), not
+    # only the literal string the harness recorded.
+    local plug=/private/var/folders/zz/T/plgplant co=/var/folders/zz/T/coplant text
+    for spelling in /var/folders/zz/T/ /var/folders/zz/T// /private/var/folders/zz/T/; do
+        text="a ${spelling}plgplant/x b ${spelling}coplant/y c ${spelling}/plgplant d ${spelling}coplant/"
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "$text" "$OUT/plant" "$plug"
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$co" > "$OUT/plant-alias.txt" 2>&1 \
+            && ! grep -q -e plgplant -e coplant "$OUT/plant-out/RS1.stream.jsonl" \
+            && grep -q 'a /plugin/x b /checkout/y c /plugin d /checkout/' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts the plugin and the checkout spelled ${spelling}name"
+        else
+            bad "sanitize left a plugin or checkout spelled ${spelling}name -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    # Two owned paths that share a prefix: the shorter must not redact the front of the longer one, whichever string
+    # sorts first. A checkout beside its `-plugin` build, and a sandbox beside a plugin whose name extends it.
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /var/folders/zz/T/bcplant/x b /var/folders/zz/T/bcplant-plugin/y" "$OUT/plant" \
+        /var/folders/zz/T/bcplant-plugin
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" /var/folders/zz/T/bcplant \
+        > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /checkout/x b /plugin/y' "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a checkout and a plugin whose name extends it, each to its own placeholder"
+    else
+        bad "sanitize corrupted a checkout or plugin sharing a prefix -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /tmp/sbplant/repo/x b /tmp/sbplant2/y" /private/tmp/sbplant /private/tmp/sbplant2
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+        && grep -q 'a /sandbox/repo/x b /plugin/y' "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a sandbox and a plugin whose name extends it, each to its own placeholder"
+    else
+        bad "sanitize corrupted a sandbox or plugin sharing a prefix -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
+    # A sibling whose name continues with a character the canon rule counts as part of a component (`~`, `@`) is a
+    # different path: the shorter root must not redact the front of it.
+    rm -rf "$OUT/plant" "$OUT/plant-out"
+    _plant_run "$OUT/plant" "a /tmp/sbplant/repo/x b /tmp/sbplant~/y c /tmp/sbplant@2/z" /private/tmp/sbplant \
+        /private/tmp/sbplant~
+    if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" /private/tmp/sbplant@2 \
+        > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /sandbox/repo/x b /plugin/y c /checkout/z' \
+        "$OUT/plant-out/RS1.stream.jsonl"; then
+        ok "sanitize redacts a sandbox and a plugin or checkout whose name continues with ~ or @, each whole"
+    else
+        bad "sanitize corrupted a sibling whose name continues with ~ or @ -- $(head -1 "$OUT/plant-alias.txt")"
+    fi
+    # A checkout whose name continues with a character the boundary does not protect (a space, `(`, `#`, `,`, `=`) is
+    # claimed by the longer path first: the plugin at the shorter path must not redact its front.
+    for spelling in '~' '@' '%' '+'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "a x${spelling}/nonexist/w/repo/f b /nonexist/w/repo/g" "$OUT/plant" /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && grep -q "a x${spelling}/nonexist/w/repo/f b /plugin/g" "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize leaves a root that follows a ${spelling} as part of another path, and redacts the next one"
+        else
+            bad "sanitize redacted the front of a path after a ${spelling} -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    # A root that begins a git-diff line (`+/x`) or follows a lone `@`, `%` or `~` is not the tail of a longer path:
+    # it is redacted (the recording is accepted), where the same root after a component (`x+/x`, above) is left alone.
+    for spelling in '+' '@' '%' '~'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "${spelling}/nonexist/w/repo/f and a ${spelling}/nonexist/w/repo/g" "$OUT/plant" \
+            /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "$REPO" > "$OUT/plant-alias.txt" 2>&1 \
+            && grep -q -F "${spelling}/plugin/f and a ${spelling}/plugin/g" "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts a root that starts a line or follows a space and a ${spelling}"
+        else
+            bad "sanitize left a root after a ${spelling} or refused the recording -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
+    for spelling in ' copy' '(1)' '#2' ',x' '=y'; do
+        rm -rf "$OUT/plant" "$OUT/plant-out"
+        _plant_run "$OUT/plant" "a /nonexist/w/repo/f b /nonexist/w/repo${spelling}/g" "$OUT/plant" /nonexist/w/repo
+        if "$PYTHON" "$HERE/check.py" sanitize "$OUT/plant" "$OUT/plant-out" "/nonexist/w/repo${spelling}" \
+            > "$OUT/plant-alias.txt" 2>&1 && grep -q 'a /plugin/f b /checkout/g' "$OUT/plant-out/RS1.stream.jsonl"; then
+            ok "sanitize redacts a checkout named repo${spelling} and the plugin repo, each to its own placeholder"
+        else
+            bad "sanitize corrupted a checkout named repo${spelling} -- $(head -1 "$OUT/plant-alias.txt")"
+        fi
+    done
 }
 
 if ! command -v "$PYTHON" >/dev/null 2>&1; then

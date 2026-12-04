@@ -254,14 +254,26 @@ EOF
     [[ "$ctx" == *"DIRECTIVE_SENTINEL do the repository thing"* ]] || false
 }
 
-@test "start hook includes uncommitted-changes reminder when flag set" {
-    # Set the flag in state.json
-    mkdir -p "${TEST_CWD}/.borg"
-    echo '{"has_uncommitted_changes":true}' > "${TEST_CWD}/.borg/state.json"
+@test "start hook includes uncommitted-changes reminder when the tree is dirty" {
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
+    echo "new" > "$TEST_CWD/untracked.txt"
 
     run bash "$BORG_START" <<< "$(_start_input)"
     [ "$status" -eq 0 ]
     echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
+}
+
+@test "start hook asks git, not a stored flag: a stale true over a clean tree gives no reminder (S2)" {
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
+    sf=$(state_path_of "$TEST_CWD" "")
+    mkdir -p "${sf%/*}"
+    echo '{"has_uncommitted_changes":true}' > "$sf"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    [ "$status" -eq 0 ]
+    ! echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "uncommitted changes"
 }
 
 # ─── stop hook registry update ────────────────────────────────────────────────
@@ -296,15 +308,16 @@ EOF
 }
 
 # ─── stop hook uncommitted changes detection ──────────────────────────────────
+# Since derive-dont-store S2 the Stop hook stores neither field: readers ask git and the checkpoints.
 
-@test "stop hook sets has_uncommitted_changes false for non-git directory" {
+@test "stop hook stores no has_uncommitted_changes or last_activity for a non-git directory" {
     bash "$BORG_STOP" <<< "$(_stop_input)" 2>/dev/null
 
-    flag=$(jq -r '.has_uncommitted_changes' "$(state_path_of "$TEST_CWD" "")")
-    [ "$flag" = "false" ]
+    run jq -c '[has("has_uncommitted_changes"), has("last_activity")]' "$(state_path_of "$TEST_CWD" "")"
+    [ "$output" = "[false,false]" ]
 }
 
-@test "stop hook sets has_uncommitted_changes true for git repo with dirty state" {
+@test "stop hook warns about a dirty git repo and stores neither field" {
     git -C "$TEST_CWD" init -q
     git -C "$TEST_CWD" config user.email "test@test.com"
     git -C "$TEST_CWD" config user.name "Test"
@@ -314,10 +327,12 @@ EOF
     git -C "$TEST_CWD" commit -q -m "initial"
     echo "modified" > "$TEST_CWD/tracked.txt"
 
-    bash "$BORG_STOP" <<< "$(_stop_input "$TEST_CWD")" 2>/dev/null
+    run bash "$BORG_STOP" <<< "$(_stop_input "$TEST_CWD")"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"myrepo has uncommitted changes"* ]] || false
 
-    flag=$(jq -r '.has_uncommitted_changes' "$(state_path_of "$TEST_CWD" "")")
-    [ "$flag" = "true" ]
+    run jq -c '[has("has_uncommitted_changes"), has("last_activity")]' "$(state_path_of "$TEST_CWD" "")"
+    [ "$output" = "[false,false]" ]
 }
 
 # ─── .borg-project marker resolution ─────────────────────────────────────────
@@ -390,6 +405,24 @@ EOF
     [ "$status" -eq 0 ]
     echo "$output" | jq -e '.hookSpecificOutput.additionalContext' >/dev/null
     echo "$output" | jq -r '.hookSpecificOutput.additionalContext' | grep -q "You are the QUEEN"
+}
+
+@test "orchestrator overview directive fallback skips the in-flight directive (#538)" {
+    local orch_cwd="$HOME/dev"
+    mkdir -p "$orch_cwd" "$TEST_CWD/docs/plans/directives"
+    # A commit dates the row (last touched is derived), so the roster lists it instead of counting it as never active.
+    git -C "$TEST_CWD" init -q
+    git -C "$TEST_CWD" commit -q --allow-empty -m init
+    : > "$TEST_CWD/docs/plans/directives/zzz-flying.md"
+    : > "$TEST_CWD/docs/plans/directives/aaa-waiting.md"
+    ln -s docs/plans/directives/zzz-flying.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(printf '{"session_id":"orch-abc","cwd":"%s"}' "$orch_cwd")"
+
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"directive: aaa-waiting"* ]] || false
+    [[ "$ctx" != *"zzz-flying"* ]] || false
 }
 
 @test "start hook in orchestrator mode does NOT write to registry" {
@@ -735,6 +768,47 @@ _fresh_checkpoint() {
     _lacks "$msg" "uncommitted"
 }
 
+_inflight_nudge_repo() {  # link target as written
+    _git_repo_clean
+    _fresh_checkpoint
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf "# D\n\n## Key Files\n\n- widget.sh\n\n## Other\n" > "$TEST_CWD/docs/plans/directives/2026-01-01-flying.md"
+    printf "# W\n\n## Key Files\n\n- widget.sh\n\n## Other\n" > "$TEST_CWD/docs/plans/directives/2026-01-02-waiting.md"
+    git -C "$TEST_CWD" add -A
+    git -C "$TEST_CWD" commit -q -m "directives"
+    echo "x" > "$TEST_CWD/widget.sh"
+    git -C "$TEST_CWD" add widget.sh
+    git -C "$TEST_CWD" commit -q -m "touch widget"
+    ln -s "$1" "$TEST_CWD/PROJECT_PLAN.md"
+}
+
+@test "stop warnings: the reconciliation nudge leaves the in-flight directive out (#538)" {
+    _inflight_nudge_repo docs/plans/directives/2026-01-01-flying.md
+
+    _run_stop_split
+    [ "$STOP_RC" -eq 0 ]
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "Directive reconciliation?"
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
+@test "stop warnings: the in-flight filter holds for an absolute link" {
+    _inflight_nudge_repo "$TEST_CWD/docs/plans/directives/2026-01-01-flying.md"
+    _run_stop_split
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
+@test "stop warnings: the in-flight filter holds for a ./docs link" {
+    _inflight_nudge_repo ./docs/plans/directives/2026-01-01-flying.md
+    _run_stop_split
+    msg=$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)
+    _has "$msg" "  - 2026-01-02-waiting.md"
+    _lacks "$msg" "2026-01-01-flying.md"
+}
+
 @test "stop warnings: all three conditions yield ONE object carrying all three, with no ANSI" {
     _git_repo_clean
     mkdir -p "${TEST_CWD}/.borg/checkpoints"
@@ -845,4 +919,227 @@ _dirty_repo() {
     _run_stop_sid sess-one
     [ "$STOP_RC" -eq 0 ]
     _has "$(printf "%s" "$STOP_OUT" | jq -r .systemMessage)" "has uncommitted changes"
+}
+
+# ─── #538: PROJECT_PLAN.md is never tracked ───────────────────────────────────
+
+@test "start hook warns about a tracked PROJECT_PLAN.md, gives the migration step, and keeps it the plan" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
+    [[ "$output" != *"leak"* ]] || false
+    [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
+}
+
+@test "start hook finds a tracked PROJECT_PLAN.md from a session started in a subdirectory" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    mkdir -p "$TEST_CWD/src/deep"
+
+    run bash "$BORG_START" <<< "$(_start_input "$TEST_CWD/src/deep")"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
+}
+
+@test "start hook warns about a tracked PROJECT_PLAN.md link whose target is missing" {
+    git -C "$TEST_CWD" init -q
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+}
+
+@test "start hook finds a tracked legacy plan behind a dangling root link and names the real path and stem" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans"
+    : > "$TEST_CWD/docs/plans/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add docs/plans/PROJECT_PLAN.md
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"docs/plans/PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    local want="git mv docs/plans/PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md,"
+    [[ "$output" == *"${want} commit, then borg start <date>-<slug>"* ]] || false
+}
+
+@test "start hook names the full borg start stem of a tracked root link to a directive" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    : > "$TEST_CWD/docs/plans/directives/2026-11-29-my-slug.md"
+    ln -s docs/plans/directives/2026-11-29-my-slug.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    local want="A directive already exists: git rm --cached PROJECT_PLAN.md,"
+    [[ "$output" == *"${want} commit, then borg start 2026-11-29-my-slug)"* ]] || false
+    [[ "$output" != *"git mv"* ]] || false
+}
+
+@test "start hook names a dangling PROJECT_PLAN.md link and its target" {
+    git -C "$TEST_CWD" init -q
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS A DANGLING LINK to docs/plans/directives/gone.md"* ]] || false
+    [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
+}
+
+@test "start hook leaves the in-flight directive out of the active directives list" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' \
+        > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
+        > "$TEST_CWD/docs/plans/directives/waiting.md"
+    ln -s docs/plans/directives/flying.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+}
+
+@test "start hook leaves the in-flight directive out when the link is absolute or ./docs" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    printf '# Flying\n\n## Objective\n\nFLYING_SENTINEL the plan itself\n' \
+        > "$TEST_CWD/docs/plans/directives/flying.md"
+    printf '# Waiting\n\n## Objective\n\nWAITING_SENTINEL a pending one\n' \
+        > "$TEST_CWD/docs/plans/directives/waiting.md"
+    ln -s "$TEST_CWD/docs/plans/directives/flying.md" "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+
+    rm "$TEST_CWD/PROJECT_PLAN.md"
+    ln -s ./docs/plans/directives/flying.md "$TEST_CWD/PROJECT_PLAN.md"
+    run bash "$BORG_START" <<< "$(_start_input)"
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"WAITING_SENTINEL"* ]] || false
+    [[ "$ctx" != *"FLYING_SENTINEL"* ]] || false
+}
+
+@test "start hook tracked-plan hint names the found path and the dated stem" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+    [ "$status" -eq 0 ]
+    ctx=$(echo "$output" | jq -r '.hookSpecificOutput.additionalContext')
+    [[ "$ctx" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
+    [[ "$ctx" == *"borg start <date>-<slug>"* ]] || false
+}
+
+@test "start hook stays quiet about a PROJECT_PLAN.md link that git does not track" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    : > "$TEST_CWD/docs/plans/directives/d.md"
+    ln -s docs/plans/directives/d.md "$TEST_CWD/PROJECT_PLAN.md"
+
+    run bash "$BORG_START" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"TRACKED BY GIT"* ]] || false
+    [[ "$output" != *"NO PROJECT_PLAN.md FOUND"* ]] || false
+}
+
+# The fallback hint (no borg_core beside the hook, no BORG_ROOT) must not tell a repository whose tracked
+# PROJECT_PLAN.md is a symlink to `git mv` it: that moves a dangling link into directives/.
+_hook_without_borg_core() {
+    local dir="${BATS_TEST_TMPDIR}/nocore"
+    mkdir -p "$dir/hooks"
+    cp -R "${BATS_TEST_DIRNAME}/../lib" "$dir/lib"
+    cp "$BORG_START" "$dir/hooks/borg-link-down.sh"
+    printf '%s' "$dir/hooks/borg-link-down.sh"
+}
+
+@test "start hook fallback hint untracks a tracked link with git rm --cached, never git mv" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives"
+    : > "$TEST_CWD/docs/plans/directives/2026-11-29-my-slug.md"
+    ln -s docs/plans/directives/2026-11-29-my-slug.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROJECT_PLAN.md IS TRACKED BY GIT"* ]] || false
+    [[ "$output" == *"git rm --cached PROJECT_PLAN.md"* ]] || false
+    [[ "$output" != *"git mv"* ]] || false
+}
+
+@test "start hook fallback hint keeps the placeholder for a tracked link outside docs/plans/directives" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/notes"
+    : > "$TEST_CWD/notes/some-notes.md"
+    ln -s notes/some-notes.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start some-notes"* ]] || false
+}
+
+@test "start hook fallback hint keeps the placeholder for a nested or dangling link under directives" {
+    git -C "$TEST_CWD" init -q
+    mkdir -p "$TEST_CWD/docs/plans/directives/archive"
+    : > "$TEST_CWD/docs/plans/directives/archive/x.md"
+    ln -s docs/plans/directives/archive/x.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start x)"* ]] || false
+
+    git -C "$TEST_CWD" rm -q --cached PROJECT_PLAN.md
+    rm "$TEST_CWD/PROJECT_PLAN.md"
+    ln -s docs/plans/directives/gone.md "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+    [[ "$output" == *"borg start <date>-<slug>"* ]] || false
+    [[ "$output" != *"borg start gone)"* ]] || false
+}
+
+@test "start hook fallback hint still says git mv for a tracked plain file" {
+    git -C "$TEST_CWD" init -q
+    : > "$TEST_CWD/PROJECT_PLAN.md"
+    git -C "$TEST_CWD" add PROJECT_PLAN.md
+    local hook
+    hook="$(_hook_without_borg_core)"
+
+    BORG_ROOT="" run bash "$hook" <<< "$(_start_input)"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md"* ]] || false
 }

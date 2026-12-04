@@ -163,3 +163,66 @@ def test_record_with_plugin_eval_result_stores_its_cost_and_a_bad_file_stores_nu
     assert history.main([*base, "--plugin-eval-result", str(bad)]) == 0
     assert history.main([*base, "--plugin-eval-result", str(tmp_path / "missing.json")]) == 0
     assert [r["cost_usd"] for r in history.read_records(path)[0]] == [0.31, None, None]
+
+
+def _record_args(store, verdict, *extra, harness="h"):
+    base = ["--record", "--harness", harness, "--case", "P1", "--verdict", verdict, "--sha", "abc"]
+    return [*base, "--path", str(store), *extra]
+
+
+def _fake_claude(path: Path, version: str) -> str:
+    path.write_text(f"#!/bin/sh\necho '{version} (Claude Code)'\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _stream_with_version(path: Path, version: str) -> str:
+    path.write_text(json.dumps({"type": "system", "subtype": "init", "claude_code_version": version}) + "\n")
+    return str(path)
+
+
+def _version_of(store: Path):
+    return json.loads(store.read_text())["cli_version"]
+
+
+def test_an_error_recorded_after_launch_keeps_the_version(tmp_path):
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, "error", "--reason", "runner interrupted (exit 130)", "--cli-version", "3.3.3"))
+    assert _version_of(store) == "3.3.3"
+
+
+@pytest.mark.parametrize("verdict", ["error", "skip", "pass", "fail"])
+def test_a_record_without_the_flag_gets_no_version_whatever_the_verdict(tmp_path, monkeypatch, verdict):
+    monkeypatch.setenv("BORG_CLAUDE_BIN", _fake_claude(tmp_path / "claude-env", "2.1.326"))
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    _fake_claude(tmp_path / "claude", "2.1.326")
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, verdict, "--reason", "claude CLI not found on PATH"))
+    assert _version_of(store) is None
+
+
+def test_a_cortex_record_drops_the_version_its_stream_carries(tmp_path):
+    store = tmp_path / "h.jsonl"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.326")
+    history.main(_record_args(store, "pass", "--result", stream, harness="cortex-agents"))
+    assert _version_of(store) is None
+
+
+def test_the_version_the_stream_observed_wins_over_the_launch_time_one(tmp_path):
+    store = tmp_path / "h.jsonl"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
+    history.main(_record_args(store, "pass", "--result", stream, "--cli-version", "6.6.6"))
+    assert _version_of(store) == "2.1.300"
+
+
+def test_a_launch_that_read_no_version_with_a_silent_stream_records_null(tmp_path):
+    store = tmp_path / "h.jsonl"
+    history.main(_record_args(store, "error", "--reason", "r", "--cli-version", ""))
+    assert _version_of(store) is None
+
+
+def test_a_rerecord_keeps_the_version_its_stored_stream_observed(tmp_path):
+    store = tmp_path / "h.jsonl"
+    stream = _stream_with_version(tmp_path / "s.jsonl", "2.1.300")
+    history.main(_record_args(store, "pass", "--result", stream, "--cli-version", "2.1.300"))
+    assert _version_of(store) == "2.1.300"

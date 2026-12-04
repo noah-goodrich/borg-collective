@@ -61,16 +61,15 @@ def test_build_add_entry_full_fields():
         tmux_session="borg",
         tmux_window="troth",
         session_id="abc-123",
-        last_activity="2026-08-12T20:00:00Z",
         repo="/Users/noah/dev/troth/.git",
     )
+    # No last_activity key: last touched is derived at read time (derive-dont-store S2).
     assert entry == {
         "path": "/Users/noah/dev/troth",
         "source": "cli",
         "tmux_session": "borg",
         "tmux_window": "troth",
         "claude_session_id": "abc-123",
-        "last_activity": "2026-08-12T20:00:00Z",
         "summary": None,
         "repo": "/Users/noah/dev/troth/.git",
     }
@@ -87,7 +86,6 @@ def test_build_add_entry_omitted_repo_is_null_not_missing():
         tmux_session="borg",
         tmux_window=None,
         session_id=None,
-        last_activity=None,
     )
     assert entry["repo"] is None
     assert "repo" in entry
@@ -100,21 +98,17 @@ def test_build_add_entry_no_session_or_tmux_window_yields_null_fields():
         tmux_session="borg",
         tmux_window=None,
         session_id=None,
-        last_activity=None,
     )
     assert entry["tmux_window"] is None
     assert entry["claude_session_id"] is None
-    assert entry["last_activity"] is None
+    assert "last_activity" not in entry
     assert entry["summary"] is None
 
 
 def test_build_add_entry_empty_string_tmux_window_normalizes_to_none():
-    entry = core.build_add_entry(
-        path="/p", source="cli", tmux_session="borg", tmux_window="", session_id="", last_activity=""
-    )
+    entry = core.build_add_entry(path="/p", source="cli", tmux_session="borg", tmux_window="", session_id="")
     assert entry["tmux_window"] is None
     assert entry["claude_session_id"] is None
-    assert entry["last_activity"] is None
 
 
 # ── short tmux window names ────────────────────────────────────────────────────────────────────

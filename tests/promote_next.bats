@@ -218,6 +218,15 @@ _mk_plan() {   # <path> <annotation-line-or-empty>
     [[ "$output" != *"unparented.md"* ]] || false
 }
 
+@test "step075: a symlinked directives dir still lists its children" {
+    _mk_child child-a 2026-08-24-real-slug
+    ln -s "$DIR" "${BATS_TEST_TMPDIR}/linked"
+    source "$LIB"
+    run _borg_child_directives "${BATS_TEST_TMPDIR}/linked" 2026-08-24-real-slug
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"child-a.md"* ]] || false
+}
+
 @test "step075: a slug that is a PREFIX of another does not match it" {
     # `2026-08-24-front` must not match `*Parent plan: 2026-08-24-front-door*`.
     _mk_child longer 2026-08-24-front-door
@@ -278,4 +287,167 @@ _mk_plan() {   # <path> <annotation-line-or-empty>
     if [ "$via_grep" -eq 0 ]; then
         echo "no children on the live tree (grep agrees): the plan is ready for Step 0.75 to pass"
     fi
+}
+
+# ── #551: PROJECT_PLAN.md links to the in-flight directive, which now STAYS in directives/ ───────────────
+# Before #551 `borg start` moved it out, so no scanner could see it. Now every scanner can.
+
+PLAN_LIB="${BATS_TEST_DIRNAME}/../lib/plan-resolve.sh"
+
+_mk_inflight_repo() {
+    ROOT="${BATS_TEST_TMPDIR}/repo"
+    DIR="$ROOT/docs/plans/directives"
+    mkdir -p "$DIR"
+    printf '# Directive: inflight\n\n- Plan-slug: `inflight`\n' > "$DIR/inflight.md"
+    ln -s docs/plans/directives/inflight.md "$ROOT/PROJECT_PLAN.md"
+}
+
+@test "step4c: the in-flight directive is not a candidate beside a real pending one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_candidates '$DIR'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "pending" ]
+}
+
+@test "step4c: decide is AUTO on the real pending directive, never on the in-flight one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "AUTO pending" ]
+}
+
+@test "step4c: the in-flight directive alone is NOOP, not an AUTO onto itself" {
+    _mk_inflight_repo
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "NOOP" ]
+}
+
+@test "step4c: a *Next:* pointer at the in-flight directive is ignored like a dangling one" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    _mk_top_level other
+    _mk_shipped "${BATS_TEST_TMPDIR}/shipped.md" "inflight"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR' '${BATS_TEST_TMPDIR}/shipped.md'"
+    [ "$output" = "ASK 2" ]
+}
+
+@test "step4c: the relative skill form (docs/plans/directives from the root) excludes it too" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; \
+        _borg_promote_next_candidates docs/plans/directives"
+    [ "$output" = "pending" ]
+}
+
+@test "step4c: without plan-resolve loaded, behaviour is the pre-#551 scan (no crash)" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    run env HOME="${BATS_TEST_TMPDIR}/nohome" bash -c "source '$LIB'; _borg_promote_next_candidates '$DIR'"
+    [ "$status" -eq 0 ]
+    printf '%s\n' "$output" | grep -qx pending
+}
+
+@test "step4c: a link into assimilated/ (archival done) excludes nothing, the archived file is not in directives/" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    mkdir -p "$ROOT/docs/plans/assimilated"
+    mv "$DIR/inflight.md" "$ROOT/docs/plans/assimilated/inflight.md"
+    ln -sfn docs/plans/assimilated/inflight.md "$ROOT/PROJECT_PLAN.md"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide '$DIR'"
+    [ "$output" = "AUTO pending" ]
+}
+
+@test "step075: LEFT ALONE on purpose: children of the plan are found with the in-flight directive linked beside them" {
+    _mk_inflight_repo
+    _mk_child real-child inflight
+    _mk_child other-child someone-else
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_child_directives '$DIR' inflight"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$DIR/real-child.md" ]
+}
+
+@test "step075: an in-flight directive that is itself a child of another plan is never reported as its own child" {
+    _mk_inflight_repo
+    printf '# Directive: inflight\n\n*Parent plan: parent-plan*\n- Plan-slug: `inflight`\n' > "$DIR/inflight.md"
+    run bash -c "source '$PLAN_LIB'; source '$LIB'; _borg_child_directives '$DIR' inflight"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+# ── #551 round 2: Step 4c reads the shipped plan's *Next:* pointer through the re-pointed link ──────────
+
+@test "step4c: a *Next:* pointer is AUTO with two candidates when the shipped plan is passed (the skill's command)" {
+    _mk_inflight_repo
+    _mk_top_level pending
+    _mk_top_level other
+    mkdir -p "$ROOT/docs/plans/assimilated"
+    mv "$DIR/inflight.md" "$ROOT/docs/plans/assimilated/inflight.md"
+    printf '*Next: pending*\n' >> "$ROOT/docs/plans/assimilated/inflight.md"
+    ln -sfn docs/plans/assimilated/inflight.md "$ROOT/PROJECT_PLAN.md"
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; \
+        _borg_promote_next_decide docs/plans/directives PROJECT_PLAN.md"
+    [ "$output" = "AUTO pending" ]
+    run bash -c "cd '$ROOT'; source '$PLAN_LIB'; source '$LIB'; _borg_promote_next_decide docs/plans/directives"
+    [ "$output" = "ASK 2" ]
+}
+
+# ── #551 round 2: the final step removes the main checkout's link too ───────────────────────────────────
+
+_mk_main_and_worktree() {
+    MAIN="${BATS_TEST_TMPDIR}/main"
+    WT="${BATS_TEST_TMPDIR}/linked"
+    mkdir -p "$MAIN/docs/plans/directives"
+    git -C "$MAIN" init -q
+    printf '# Shipped\n' > "$MAIN/docs/plans/directives/shipped.md"
+    printf '# Next\n' > "$MAIN/docs/plans/directives/next.md"
+    git -C "$MAIN" add -A
+    git -C "$MAIN" -c user.email=t@example.com -c user.name=t commit -q -m init
+    git -C "$MAIN" worktree add -q "$WT" -b feature
+    ln -s docs/plans/directives/shipped.md "$MAIN/PROJECT_PLAN.md"
+    ln -s docs/plans/directives/shipped.md "$WT/PROJECT_PLAN.md"
+}
+
+@test "unlink: from a linked worktree, the main checkout's link to the shipped plan goes too" {
+    _mk_main_and_worktree
+    mkdir -p "$WT/docs/plans/assimilated"
+    git -C "$WT" mv docs/plans/directives/shipped.md docs/plans/assimilated/shipped.md
+    ln -sfn docs/plans/assimilated/shipped.md "$WT/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' shipped"
+
+    [ "$status" -eq 0 ]
+    [ ! -L "$WT/PROJECT_PLAN.md" ]
+    [ ! -L "$MAIN/PROJECT_PLAN.md" ]
+}
+
+@test "unlink: the next plan's link, here or in the main checkout, is never removed" {
+    _mk_main_and_worktree
+    ln -sfn docs/plans/directives/next.md "$WT/PROJECT_PLAN.md"
+    ln -sfn docs/plans/directives/next.md "$MAIN/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' shipped"
+
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$WT/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+    [ "$(readlink "$MAIN/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+}
+
+@test "unlink: run in the main checkout it removes its own link once, and keeps the worktree's other link" {
+    _mk_main_and_worktree
+    ln -sfn docs/plans/directives/next.md "$WT/PROJECT_PLAN.md"
+
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$MAIN' shipped"
+
+    [ "$status" -eq 0 ]
+    [ ! -L "$MAIN/PROJECT_PLAN.md" ]
+    [ "$(readlink "$WT/PROJECT_PLAN.md")" = "docs/plans/directives/next.md" ]
+    [ "$(printf '%s\n' "$output" | grep -c '^removed ')" -eq 1 ]
+}
+
+@test "unlink: a missing slug is refused and removes nothing" {
+    _mk_main_and_worktree
+    run bash -c "source '$LIB'; _borg_plan_unlink_shipped '$WT' ''"
+    [ "$status" -eq 2 ]
+    [ -L "$MAIN/PROJECT_PLAN.md" ]
 }

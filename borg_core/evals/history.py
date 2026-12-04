@@ -22,6 +22,14 @@ RECORD SCHEMA, one JSON object per line::
     case           the case id within that harness, e.g. "P1"
     git_sha        the build under review (`git rev-parse HEAD` of the checkout), or null
     model          the model id(s) the run REPORTED (modelUsage keys, else init `model`), or null
+    cli_version    the Claude Code version of the run, or null. The harness says whether it launched the CLI by passing
+                   `--cli-version V`, V being the version it read from the resolved binary immediately BEFORE the launch
+                   (lib/borg/claude-bin.sh borg_claude_launch; V may be empty), or, for a re-record of a stored stream,
+                   the version that stream was observed with. With the flag: the stream init's `claude_code_version`
+                   when present, else V. Without it (a preflight abort, a Cortex run, a harness that never launched the
+                   CLI): null, even when the stream carries a version. Optional: records written before
+                   2026-11-25 lack it. A CLI update changes live eval behavior, so a trend across a version change is
+                   not one population.
     cost_usd       result.total_cost_usd, or null
     turns          result.num_turns, or null
     input_tokens   result.usage.input_tokens (else summed modelUsage inputTokens), or null
@@ -36,7 +44,7 @@ CLI::
 
     python3 -m borg_core.evals.history --record --harness H --case C --verdict V [--reason R]
                                        [--result FILE] [--plugin-eval-result FILE] [--repo DIR] [--sha SHA]
-                                       [--path FILE]
+                                       [--cli-version V] [--path FILE]
     python3 -m borg_core.evals.history --report [--path FILE]
 
 `--result FILE` is a `claude -p --output-format json` result object or a stream-json file (one event per line).
@@ -82,6 +90,19 @@ def read_records(path: Path | str | None = None) -> tuple[list[dict[str, Any]], 
     return parse_lines(target.read_text(encoding="utf-8", errors="replace"))
 
 
+def _stamp_cli_version(record: dict[str, Any], cli_version: str | None) -> None:
+    """Set `cli_version` from the harness's own claim of which Claude Code it ran.
+
+    No claim: the harness did not launch Claude Code for this record (preflight abort, Cortex), so the field is null
+    even if the stream carries a version. Otherwise the stream's own version wins; failing that, `cli_version` (read at
+    launch; "" is none).
+    """
+    if cli_version is None:
+        record["cli_version"] = None
+    elif record.get("cli_version") is None:
+        record["cli_version"] = cli_version or None
+
+
 def _git_sha(repo: str | None) -> str | None:
     try:
         proc = subprocess.run(
@@ -106,6 +127,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--plugin-eval-result", help="a `claude plugin eval` aggregate-result.json: records its costUsd")
     p.add_argument("--repo", help="checkout whose HEAD is the build under review (default: cwd)")
     p.add_argument("--sha", help="override the git sha")
+    p.add_argument(
+        "--cli-version",
+        help="the Claude Code version read from the binary immediately before the launch (may be empty); pass it on "
+        "every record written AFTER the harness launched the CLI (errors and skips included) and never otherwise",
+    )
     p.add_argument("--path", help="history file (default: $BORG_EVAL_HISTORY or the state root)")
     return p
 
@@ -138,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         result_text=text,
         ts=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
+    _stamp_cli_version(record, args.cli_version)
     if args.plugin_eval_result:
         try:
             cost, _reason = parse_plugin_eval(Path(args.plugin_eval_result).read_text(encoding="utf-8"))

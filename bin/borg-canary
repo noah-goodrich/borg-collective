@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# borg-canary: gate a Claude Code CLI upgrade. `borg canary --claude <candidate binary>`.
+#
+# Exit 0 = every check passed or was skipped. Non-zero = a check failed or could not run.
+# Stdout is one line per check: PASS, FAIL or SKIP plus the reason (a FAIL may add indented detail lines).
+# The same report is written to <state root>/canary/<candidate version>.log.
+#
+# Checks, in order:
+#   changelog          changelog entries newer than the launcher's version up to the candidate's, grepped for
+#                      Removed/Deprecated/Renamed/Unshipped/Changed lines naming a term in config/canary-terms.txt.
+#   offline-tests      borg's no-network suite (make test-bats).
+#   probe-sessionstart a SessionStart hook fires under `-p`.
+#   probe-handback     a subagent handback lands in agents.jsonl (via hooks/borg-nanoprobe-log.sh).
+#   probe-statusline   the statusline JSON still carries rate_limits.
+# The three probes make real API calls: smallest model, --max-budget-usd caps. SKIP when CI is set or
+# BORG_CANARY_LIVE=0.
+#
+# Env (all optional; tests set them):
+#   BORG_CANARY_CHANGELOG_URL  changelog source (default: the Claude Code CHANGELOG.md on GitHub). file:// works.
+#   BORG_CANARY_LAUNCHER       the binary the launcher points at today (default: `claude` on PATH).
+#   BORG_CANARY_TERMS_FILE     canary term list (default: <repo>/config/canary-terms.txt).
+#   BORG_CANARY_TEST_CMD       the offline suite command (default: make -C <repo> test-bats).
+#   BORG_CANARY_LOG_DIR        report directory (default: <state root>/canary).
+#   BORG_CANARY_LIVE           0 skips the live probes. CI=<anything> skips them too.
+
+set -uo pipefail
+
+BORG_HOME="${BORG_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+CHANGELOG_URL="${BORG_CANARY_CHANGELOG_URL:-https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md}"
+LAUNCHER="${BORG_CANARY_LAUNCHER:-claude}"
+TERMS_FILE="${BORG_CANARY_TERMS_FILE:-$BORG_HOME/config/canary-terms.txt}"
+STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
+LOG_DIR="${BORG_CANARY_LOG_DIR:-$STATE_ROOT/canary}"
+PROBE_MODEL="${BORG_CANARY_MODEL:-haiku}"
+PROBE_BUDGET="${BORG_CANARY_PROBE_BUDGET:-0.15}"
+PROBE_TIMEOUT="${BORG_CANARY_PROBE_TIMEOUT:-120}"
+
+usage() {
+    echo "usage: borg canary --claude <absolute path to the candidate claude binary>" >&2
+    exit 2
+}
+
+CANDIDATE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --claude) CANDIDATE="${2:-}"; shift 2 || usage ;;
+        -h | --help) usage ;;
+        *) usage ;;
+    esac
+done
+[ -n "$CANDIDATE" ] || usage
+if [ ! -x "$CANDIDATE" ]; then
+    echo "borg canary: candidate is not an executable file: $CANDIDATE" >&2
+    exit 2
+fi
+
+# First x.y.z in a binary's `--version` output; empty when it cannot be read.
+version_of() {
+    "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+}
+
+CAND_VERSION="$(version_of "$CANDIDATE")"
+if [ -z "$CAND_VERSION" ]; then
+    echo "borg canary: cannot read a version from '$CANDIDATE --version'" >&2
+    exit 2
+fi
+
+REPORT=""
+FAILED=0
+# Usage: record PASS|FAIL|SKIP <check> <reason> [detail...]
+record() {
+    local verdict="$1" check="$2" reason="$3"
+    shift 3
+    REPORT+="${verdict} ${check}: ${reason}"$'\n'
+    local d
+    for d in "$@"; do
+        REPORT+="    ${d}"$'\n'
+    done
+    [ "$verdict" = FAIL ] && FAILED=1
+    return 0
+}
+
+# ---- 1. changelog grep ------------------------------------------------------------------------------------------
+check_changelog() {
+    local current body hits
+    current="$(version_of "$LAUNCHER")"
+    if [ -z "$current" ]; then
+        record FAIL changelog "cannot read the launcher's current version from '$LAUNCHER --version'"
+        return
+    fi
+    if [ ! -f "$TERMS_FILE" ]; then
+        record FAIL changelog "canary term list not found: $TERMS_FILE"
+        return
+    fi
+    if ! body="$(curl -fsSL --max-time 30 "$CHANGELOG_URL" 2>/dev/null)" || [ -z "$body" ]; then
+        record FAIL changelog "changelog unreachable ($CHANGELOG_URL); the next run retries"
+        return
+    fi
+    # "<version>\t<line>" for every bullet under a `## x.y.z` heading.
+    local tagged
+    tagged="$(printf '%s\n' "$body" | awk '
+        /^##[ \t]+\[?v?[0-9]+\.[0-9]+\.[0-9]+/ {
+            v = $0; sub(/^##[ \t]+\[?v?/, "", v); sub(/[^0-9.].*$/, "", v); next }
+        v != "" && NF { print v "\t" $0 }')"
+    local keyword='(removed|deprecated|renamed|unshipped|changed)'
+    local -a terms=()
+    local t
+    while IFS= read -r t; do
+        case "$t" in '' | '#'*) continue ;; esac
+        terms+=("$t")
+    done <"$TERMS_FILE"
+    hits=""
+    local ver line term
+    while IFS=$'\t' read -r ver line; do
+        [ -n "$ver" ] || continue
+        # in range: current < ver <= candidate
+        [ "$ver" = "$current" ] && continue
+        [ "$(printf '%s\n%s\n' "$current" "$ver" | sort -V | head -n 1)" = "$current" ] || continue
+        [ "$(printf '%s\n%s\n' "$ver" "$CAND_VERSION" | sort -V | head -n 1)" = "$ver" ] || continue
+        printf '%s\n' "$line" | grep -qiE "$keyword" || continue
+        for term in "${terms[@]}"; do
+            if printf '%s\n' "$line" | grep -qF -- "$term"; then
+                hits+="${ver}: ${line}"$'\n'
+                break
+            fi
+        done
+    done <<<"$tagged"
+    if [ -n "$hits" ]; then
+        local -a detail=()
+        while IFS= read -r line; do detail+=("$line"); done <<<"${hits%$'\n'}"
+        record FAIL changelog "${#detail[@]} line(s) between $current and $CAND_VERSION name a canary term" "${detail[@]}"
+    else
+        record PASS changelog "no canary term in Removed/Deprecated/Renamed/Unshipped/Changed lines ($current to $CAND_VERSION)"
+    fi
+}
+
+# ---- 2. offline suite -------------------------------------------------------------------------------------------
+check_offline() {
+    local out rc
+    if [ -n "${BORG_CANARY_TEST_CMD:-}" ]; then
+        out="$(bash -c "$BORG_CANARY_TEST_CMD" </dev/null 2>&1)"
+        rc=$?
+    else
+        out="$(make -C "$BORG_HOME" test-bats </dev/null 2>&1)"
+        rc=$?
+    fi
+    if [ "$rc" -eq 0 ]; then
+        record PASS offline-tests "offline suite passed"
+    else
+        local -a tail_lines=()
+        local l
+        while IFS= read -r l; do tail_lines+=("$l"); done < <(printf '%s\n' "$out" | tail -n 5)
+        record FAIL offline-tests "offline suite exited $rc" "${tail_lines[@]}"
+    fi
+}
+
+# ---- 3. live probes ---------------------------------------------------------------------------------------------
+live_skip_reason() {
+    [ -n "${CI:-}" ] && { echo "CI: live probes need a real session"; return; }
+    [ "${BORG_CANARY_LIVE:-1}" = 0 ] && { echo "BORG_CANARY_LIVE=0"; return; }
+    return 0
+}
+
+# Usage: run_limited <seconds> <cmd...>; stdin closed, output discarded. Returns the command's status, 124 on timeout.
+run_limited() {
+    local secs="$1"
+    shift
+    "$@" </dev/null >"${RL_OUT:-/dev/null}" 2>&1 &
+    local pid=$!
+    ( sleep "$secs"; kill "$pid" 2>/dev/null ) &
+    local watcher=$!
+    wait "$pid" 2>/dev/null
+    local rc=$?
+    kill "$watcher" 2>/dev/null
+    wait "$watcher" 2>/dev/null
+    [ "$rc" -ge 128 ] && rc=124
+    return "$rc"
+}
+
+# Cost in USD from a `--output-format json` result file; "?" when absent.
+cost_of() {
+    jq -rs '[.. | objects | select(has("total_cost_usd")) | .total_cost_usd] | last // "?"' "$1" 2>/dev/null || echo "?"
+}
+
+PROBE_DIRS=()
+probe_dir() {
+    local d
+    d="$(mktemp -d "${TMPDIR:-/tmp}/borg-canary.XXXXXX")"
+    PROBE_DIRS+=("$d")
+    printf '%s\n' "$d"
+}
+
+probe_sessionstart() {
+    local d marker settings
+    d="$(probe_dir)"
+    marker="$d/session-start.fired"
+    settings="$(jq -nc --arg c "touch '$marker'" '{hooks:{SessionStart:[{hooks:[{type:"command",command:$c}]}]}}')"
+    (cd "$d" && RL_OUT="$d/out.json" run_limited "$PROBE_TIMEOUT" "$CANDIDATE" -p "Reply with the single word ok." --model "$PROBE_MODEL" \
+        --max-budget-usd "$PROBE_BUDGET" --no-session-persistence --output-format json --settings "$settings")
+    if [ -e "$marker" ]; then
+        record PASS probe-sessionstart "SessionStart hook fired under -p (cost \$$(cost_of "$d/out.json"))"
+    else
+        record FAIL probe-sessionstart "SessionStart hook did not fire under -p"
+    fi
+}
+
+probe_handback() {
+    local d settings hook log
+    d="$(probe_dir)"
+    hook="$BORG_HOME/hooks/borg-nanoprobe-log.sh"
+    log="$d/state/borg/agents.jsonl"
+    if [ ! -x "$hook" ]; then
+        record FAIL probe-handback "hook not found or not executable: $hook"
+        return
+    fi
+    settings="$(jq -nc --arg c "XDG_STATE_HOME='$d/state' '$hook'" '{hooks:{SubagentStop:[{hooks:[{type:"command",command:$c}]}]}}')"
+    (cd "$d" && RL_OUT="$d/out.json" run_limited "$PROBE_TIMEOUT" "$CANDIDATE" -p "Use the Agent tool exactly once, with model haiku and the prompt 'Reply with the single word ok.' Then say done." \
+        --model "$PROBE_MODEL" --max-budget-usd "$PROBE_BUDGET" --no-session-persistence --output-format json \
+        --dangerously-skip-permissions --settings "$settings")
+    if [ -s "$log" ] && jq -e . "$log" >/dev/null 2>&1; then
+        record PASS probe-handback "subagent handback landed in agents.jsonl (cost \$$(cost_of "$d/out.json"))"
+    else
+        record FAIL probe-handback "no agents.jsonl row after a subagent run (hook did not fire or payload changed)"
+    fi
+}
+
+probe_statusline() {
+    if ! command -v tmux >/dev/null 2>&1; then
+        record SKIP probe-statusline "tmux not installed (the statusline only runs in an interactive session)"
+        return
+    fi
+    local d dump settings sess i cwd
+    d="$(probe_dir)"
+    dump="$d/statusline.jsonl"
+    # A stable cwd, so trusting it is a one-time manual step (the probe never answers the trust prompt itself).
+    cwd="$LOG_DIR/probe-cwd"
+    mkdir -p "$cwd"
+    settings="$(jq -nc --arg c "cat >> '$dump'; echo canary" '{statusLine:{type:"command",command:$c}}')"
+    sess="borg-canary-$$"
+    tmux new-session -d -s "$sess" -x 120 -y 30 -c "$cwd" \
+        "'$CANDIDATE' --model '$PROBE_MODEL' --settings '$settings'" 2>/dev/null || {
+        record FAIL probe-statusline "could not start a tmux session for the candidate"
+        return
+    }
+    for ((i = 0; i < 10; i++)); do
+        sleep 1
+        if tmux capture-pane -p -t "$sess" 2>/dev/null | grep -q "trust this folder"; then
+            tmux kill-session -t "$sess" 2>/dev/null
+            record FAIL probe-statusline "claude asks to trust this folder; the probe will not answer it. Open claude once in $cwd by hand and trust it, then re-run"
+            return
+        fi
+    done
+    sleep 2
+    tmux send-keys -t "$sess" "Reply with the single word ok." Enter 2>/dev/null
+    for ((i = 0; i < PROBE_TIMEOUT / 2; i++)); do
+        grep -q rate_limits "$dump" 2>/dev/null && break
+        sleep 2
+    done
+    sleep 8
+    tmux kill-session -t "$sess" 2>/dev/null
+    if grep -q rate_limits "$dump" 2>/dev/null; then
+        record PASS probe-statusline "statusline JSON carries rate_limits (cost \$$(cost_of "$dump"))"
+    elif [ -s "$dump" ]; then
+        record FAIL probe-statusline "statusline JSON arrived without rate_limits"
+    else
+        record FAIL probe-statusline "no statusline JSON within ${PROBE_TIMEOUT}s (trust prompt, login, or the statusline stopped running)"
+    fi
+}
+
+run_probes() {
+    local reason
+    reason="$(live_skip_reason)"
+    if [ -n "$reason" ]; then
+        record SKIP probe-sessionstart "$reason"
+        record SKIP probe-handback "$reason"
+        record SKIP probe-statusline "$reason"
+        return
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        record FAIL probe-sessionstart "jq not installed; live probes cannot run"
+        record FAIL probe-handback "jq not installed; live probes cannot run"
+        record FAIL probe-statusline "jq not installed; live probes cannot run"
+        return
+    fi
+    probe_sessionstart
+    probe_handback
+    probe_statusline
+}
+
+# shellcheck disable=SC2329
+cleanup() {
+    local d
+    for d in "${PROBE_DIRS[@]:-}"; do
+        [ -n "$d" ] && rm -rf "$d"
+    done
+}
+trap cleanup EXIT
+
+check_changelog
+check_offline
+run_probes
+
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+printf '%s' "$REPORT" | tee "$LOG_DIR/$CAND_VERSION.log"
+exit "$FAILED"

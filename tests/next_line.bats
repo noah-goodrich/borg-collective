@@ -102,23 +102,26 @@ print(int(sorted(samples)[18]))' "$BORG"
 
 # Two waiting sessions, found through the state overlay with --local (no network). Row order is the ranking's, and
 # the board's WAITING ON YOU prints the very same rows, so whichever repository comes first there comes first here.
+# Status is DERIVED (derive-dont-store S1): the `claude` pane in each directory (`tmux list-panes -a`) is what lets
+# the hook's `waiting` stand.
 _two_waiting() {
-    local now n
+    local now n p="${BATS_TEST_TMPDIR}/p"
     now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     for n in alpha beta; do
-        mkdir -p "${BATS_TEST_TMPDIR}/p/$n/.borg"
+        mkdir -p "$p/$n/.borg"
         printf '{"status":"waiting","last_activity":"%s","waiting_reason":"needs you"}' "$now" \
-            > "${BATS_TEST_TMPDIR}/p/$n/.borg/state.json"
+            > "$p/$n/.borg/state.json"
     done
     cat > "$BORG_REGISTRY" <<JSON
 {"repositories": {
-  "alpha": {"path":"${BATS_TEST_TMPDIR}/p/alpha","status":"idle","tmux_window":"alpha"},
-  "beta":  {"path":"${BATS_TEST_TMPDIR}/p/beta","status":"idle","tmux_window":"beta"}
+  "alpha": {"path":"$p/alpha","status":"idle","tmux_window":"alpha"},
+  "beta":  {"path":"$p/beta","status":"idle","tmux_window":"beta"}
 }}
 JSON
     setup_mock_bin
     export BORG_PATH_PREFIX="$MOCK_BIN"
-    printf '#!/usr/bin/env bash\ncase "$1" in has-session) exit 0;; list-windows) echo alpha; echo beta;; list-panes) echo "0 %%1";; display-message) echo mock;; *) exit 0;; esac\n' > "$MOCK_BIN/tmux"
+    printf '#!/usr/bin/env bash\ncase "$1" in has-session) exit 0;; list-windows) echo alpha; echo beta;; list-panes) [ "$2" = -a ] && printf "claude\\t%%s\\nclaude\\t%%s\\n" "%s" "%s" || echo "0 %%1";; display-message) echo mock;; *) exit 0;; esac\n' \
+        "$p/alpha" "$p/beta" > "$MOCK_BIN/tmux"
     chmod +x "$MOCK_BIN/tmux"
 }
 

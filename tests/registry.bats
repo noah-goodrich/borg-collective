@@ -104,7 +104,7 @@ setup() {
     [ "$output" = "true" ]
 }
 
-@test "borg_registry_set_status writes status and timestamp to state.json" {
+@test "borg_registry_set_status writes status and no timestamp to state.json (derive-dont-store S2)" {
     local proj_dir="${BATS_TEST_TMPDIR}/myproj"
     mkdir -p "$proj_dir"
     run_zsh_fn registry borg_registry_init
@@ -112,8 +112,8 @@ setup() {
     run_zsh_fn registry borg_registry_set_status myproj active
     run jq -r '.status' "$(state_path_of "$proj_dir" "")"
     [ "$output" = "active" ]
-    run jq -r '.last_activity' "$(state_path_of "$proj_dir" "")"
-    [[ "$output" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || false
+    run jq -r 'has("last_activity")' "$(state_path_of "$proj_dir" "")"
+    [ "$output" = "false" ]
     [ ! -e "${proj_dir}/.borg/state.json" ]
 }
 

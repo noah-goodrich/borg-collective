@@ -50,20 +50,17 @@ If tests or linting fail, that's a blocker — the project is not ready to ship.
 Before evaluating acceptance criteria, check whether any directives in `docs/plans/directives/`
 carry a `*Parent plan:*` line whose slug matches this plan.
 
-**Do not compute the slug.** Run the helper; it reads the slug the plan declares about itself:
+**Do not compute the slug.** Run the helper; it reads the slug the plan declares about itself. Run these as separate plain Bash calls (no `$(...)`): each prints a value that the next call takes literally.
 
 ```
-source lib/promote-next.sh
-slug=$(_borg_plan_declared_slug PROJECT_PLAN.md) || {
-    echo "cannot check for child directives: PROJECT_PLAN.md declares no \`- Plan-slug:\` annotation."
-    echo "Add one (see /borg-plan's Output section) and re-run. Do NOT proceed: this is 'I could not"
-    echo "tell', not 'there is nothing to find'."
-    exit 1
-}
-_borg_child_directives docs/plans/directives "$slug"
+borg checkpoint-prepare --plan-path --cwd <repository root>
+borg plan slug <the plan path it printed>
+borg plan children docs/plans/directives <the slug it printed>
 ```
 
-`_borg_child_directives` prints one path per still-parented directive and exits 0 with zero or more
+If the first call prints nothing, there is no plan: say "cannot check for child directives: no plan found (Step 1 skips the criteria)" and stop. If `borg plan slug` exits 1 with nothing printed, the plan declares no `- Plan-slug:` annotation: tell the developer to add one (see /borg-plan's Output section) and re-run. Do NOT proceed: this is "I could not tell", not "there is nothing to find".
+
+`borg plan children` prints one path per still-parented directive and exits 0 with zero or more
 lines; it exits **2** on an empty slug, which is "I could not check" and must never be read as
 "nothing to find". Only `docs/plans/directives/` is scanned — `assimilated/` and `severed/` are
 resolved by definition.
@@ -99,9 +96,11 @@ by everyone, and a missing declaration is a refusal rather than a silent pass.
 
 ## Step 1: Load the Plan
 
-Read `PROJECT_PLAN.md` from the repository root.
+Find the plan with `borg checkpoint-prepare --plan-path --cwd <repository root>`, which prints its path or nothing (a linked worktree with no `PROJECT_PLAN.md` link of its own still has the plan its branch carries), and read that file. Never open `<repository root>/PROJECT_PLAN.md` directly.
 
-- If it doesn't exist: skip criteria evaluation. Still report test/lint results and present the
+Capture that path as `plan`, the declared slug as `slug` (Step 0.75) and the directive file the plan is as `directive` (`borg plan directive <repository root>` prints its absolute path, and prints nothing when the plan is a tracked plain file) now, before anything is archived. After archival the link points into `docs/plans/assimilated/`, which the resolver reports as no plan, so `--plan-path` finds nothing from then on: every step after archival (the ship-definition checks, Step 4c) reads the archived directive at `docs/plans/assimilated/<slug>.md` by that captured `slug`, never by asking the resolver again.
+
+- If it prints nothing: skip criteria evaluation. Still report test/lint results and present the
   diff summary so the developer can decide whether to ship the changes as-is.
 - If it exists: proceed with criteria evaluation.
 
@@ -171,12 +170,11 @@ below before presenting it for confirmation.
 #### Shipping Actions
 
 1. Present the shipping actions as a numbered list:
+   - Archive the directive on the PR branch, BEFORE the merge: `git mv` it from `docs/plans/directives/<slug>.md` to `docs/plans/assimilated/<slug>.md` with checkboxes marked + ship date, commit and push, so the archive lands on main with the work (`PROJECT_PLAN.md` is an untracked link to that directive; re-point it at the archived path right after the `git mv`; see Plan Archival Format)
    - Merge PR (show exact `gh pr merge` command)
    - Any plan-specific ship definition steps
    - Run 03-followup extensions (see below) — only after the merge has been confirmed
-   - Archive PROJECT_PLAN.md → `docs/plans/assimilated/<date>-<slug>.md` with checkboxes marked
-     + ship date
-   - Remove PROJECT_PLAN.md from repository root
+   - Remove the `PROJECT_PLAN.md` link in this checkout and in the main checkout (untracked symlinks; nothing is committed for this)
 2. **Ask for confirmation**: "Ready to ship. These are the actions I'll take: [list]. Confirm?"
 3. Only execute after explicit confirmation. Execute each step, reporting results.
 4. After shipping, verify: PR merged, plan archived, working tree clean.
@@ -225,26 +223,36 @@ developer to resolve manually.
 
 ### Plan Archival Format
 
-When archiving PROJECT_PLAN.md:
-- Copy to `docs/plans/assimilated/<slug>.md`, where `<slug>` is the plan's **declared**
-  `- Plan-slug:` value — the same `_borg_plan_declared_slug PROJECT_PLAN.md` read Step 0.75 made.
+`PROJECT_PLAN.md` is meant to be untracked (#538): a relative symlink to the in-flight directive, so the directive itself is what gets archived, and it is archived on the PR branch before the merge. A `PROJECT_PLAN.md` that git still tracks (`git ls-files --error-unmatch PROJECT_PLAN.md` succeeds) has not been migrated yet and is still the plan: archive it directly with `git mv PROJECT_PLAN.md docs/plans/assimilated/<slug>.md`, and skip the link steps.
+
+When archiving the plan:
+- `git mv` the `directive` captured in Step 1 (never `readlink PROJECT_PLAN.md`: a linked worktree on the resolver's
+  fallback has no link of its own) to `docs/plans/assimilated/<slug>.md`, then, only when this checkout has its own
+  `PROJECT_PLAN.md` link (`test -L PROJECT_PLAN.md`), re-point it at the archived path right away, because the move
+  leaves it dangling (a link into `docs/plans/assimilated/` is read by `borg plan next`, but the resolver and
+  `--plan-path` call it no plan, so no later step asks them). A worktree with no link of its own gets none. Every step
+  after the move reads `docs/plans/assimilated/<slug>.md` by the `slug` captured in Step 1, not `PROJECT_PLAN.md`:
+  `ln -sfn docs/plans/assimilated/<slug>.md PROJECT_PLAN.md` (relative, from the repository root). Then
+  edit the moved file in place and commit it on the PR branch, where `<slug>` is the plan's **declared**
+  `- Plan-slug:` value — the same `borg plan slug` read Step 0.75 made.
   Do NOT compute it from the objective: Step 0.75 gated on the declared slug, so archiving under a
   computed one renames the plan out from under the nine directives that point at it, and the
   `*Parent plan:*` lineage silently dangles.
 - Add `*Shipped: <today's date> — PR #<number> merged to main*` below the established date
 - Mark all acceptance criteria checkboxes as `[x]`
 - Append an "Additional Work Shipped" section if significant work happened beyond the criteria
-- Delete PROJECT_PLAN.md from repository root
+- Remove the link last, in this checkout AND in the main checkout: run `borg plan unlink-shipped <repository root> <slug>` with the same declared `slug` captured before archival (the link is gone by now, so do not read it again). It is untracked, so this commits nothing; do it after the merge and after Step 4c, since the plan stays readable through the re-pointed link until then. When this runs in a drone or other linked worktree, the main checkout has its own link to `docs/plans/directives/<slug>.md`, which dangles once the main checkout pulls the merge; the helper finds the main checkout through the git common dir and removes its link too. It removes a link only when that link names the shipped `<slug>` under `docs/plans/directives/` or `docs/plans/assimilated/`, so a link that points anywhere else is the next plan's (Step 4c's `borg start <next>` replaces a link into `docs/plans/assimilated/` with the next plan's link) and is never removed.
 
 ### Step 4c: Chained Auto-Promotion
 
-After PROJECT_PLAN.md has been archived (the previous step), check whether the next directive
+After the plan has been archived (the previous step), check whether the next directive
 should promote itself automatically — reusing Step 0.75's own scan idiom, run after archival
 instead of before it.
 
 1. Scan `docs/plans/directives/*.md` for top-level candidates: files with **no** line matching
    `^\*Parent plan:` (children of an in-flight plan are not top-level). Ignore
    `docs/plans/assimilated/` and `docs/plans/severed/`.
+   After archival nothing from this plan is left in `docs/plans/directives/`, so the shipped plan is never a candidate. `borg plan next` still excludes the directive `PROJECT_PLAN.md` links to, which only matters if this step runs with the link still in flight: run `borg plan next docs/plans/directives docs/plans/assimilated/<slug>.md`. The second argument is the plan that just shipped, read at its archived path by the `slug` captured in Step 1 (not through `PROJECT_PLAN.md`, which the resolver reports as no plan after archival): it is where the `*Next:*` pointer is read from, so leaving it off makes a plan that names its successor ask when two candidates exist.
 2. Check whether the plan that just shipped carries a `^\*Next: <slug>\*` line pointing at
    another directive.
 3. Decide the outcome:

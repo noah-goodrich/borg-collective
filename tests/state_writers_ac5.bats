@@ -116,24 +116,24 @@ _reap_fixture() {
     chmod +x "$BATS_TEST_TMPDIR/bin/tmux"
 }
 
-@test "borg reap: a LEGACY-ONLY stale repository is downgraded into the new path, legacy untouched" {
+# derive-dont-store S2: `borg reap` reaps no status any more (readers derive it from the live panes), so it writes
+# neither location.
+@test "borg reap: a LEGACY-ONLY stale repository is left as written, and no new-path file appears" {
     _reap_fixture
     _legacy '{"marker":"from-legacy","status":"active","last_activity":"2020-01-01T00:00:00Z"}'
     run zsh "$ROOT/borg.zsh" reap
     [ "$status" -eq 0 ]
-    [[ "$output" == *"proj"* ]] || false
-    [ "$(jq -r .status "$NEWF")" = "idle" ]
-    [ "$(jq -r .marker "$NEWF")" = "from-legacy" ]
+    [ ! -e "$NEWF" ]
     [ "$(jq -r .status "$LEGACY")" = "active" ]
 }
 
-@test "borg reap: a NEW-ONLY stale repository is downgraded (the guard accepts either location)" {
+@test "borg reap: a NEW-ONLY stale repository is left as written" {
     _reap_fixture
     mkdir -p "$(dirname "$NEWF")"
     printf '{"status":"active","last_activity":"2020-01-01T00:00:00Z"}\n' > "$NEWF"
     run zsh "$ROOT/borg.zsh" reap
     [ "$status" -eq 0 ]
-    [ "$(jq -r .status "$NEWF")" = "idle" ]
+    [ "$(jq -r .status "$NEWF")" = "active" ]
     [ ! -e "$PROJ/.borg" ]
 }
 

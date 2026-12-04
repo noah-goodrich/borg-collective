@@ -95,19 +95,12 @@ def cmd_add(path_arg: str | None, name_arg: str | None = None) -> int:
 
     session_id = shell.claude_latest_session_id(ppath)
 
-    last_activity = None
-    if session_id:
-        jsonl = shell.claude_session_jsonl(ppath, session_id)
-        if jsonl.is_file():
-            last_activity = shell.file_mtime_iso(jsonl)
-
     entry = core.build_add_entry(
         path=ppath,
         source="cli",
         tmux_session=shell.tmux_session_name(),
         tmux_window=tmux_window,
         session_id=session_id,
-        last_activity=last_activity,
         repo=shell.git_common_dir(ppath),
     )
     if keep_window:
@@ -262,7 +255,7 @@ def _split_name_flag(rest: list[str]) -> tuple[list[str], str | None]:
             i += 2
             continue
         if arg.startswith("--name="):
-            name = arg[len("--name="):]
+            name = arg[len("--name=") :]
             if not name:
                 _die("usage: borg add [path] [--name <name>] (--name needs a value)")
         else:

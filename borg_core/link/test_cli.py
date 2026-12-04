@@ -39,7 +39,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.delenv("BORG_ORCHESTRATOR_ROOT", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("PATH", "/nonexistent-bin-dir")  # no real tmux on PATH
-    monkeypatch.setattr(shell, "live_windows", lambda: [])
+    monkeypatch.setattr("borg_core.link.facts_shell.live_panes", lambda: [])
     return tmp_path
 
 
@@ -250,7 +250,11 @@ def test_an_unregistered_cwd_prints_the_hint_page_exits_zero_and_reads_nothing_e
 
 
 def test_run_reads_the_wall_clock_exactly_once_per_document(isolated_env, monkeypatch, capsys):
-    _write_registry(isolated_env, {"solo": {"status": "idle", "last_activity": "2026-08-01T00:00:00Z"}})
+    # The last touch is derived from the directory's own checkpoint (link.derive), so the row needs one on disk.
+    store = isolated_env / "solo" / ".borg" / "checkpoints"
+    store.mkdir(parents=True)
+    (store / "2026-08-01-000000.md").write_text("## 1. Goal\n\nwork\n", encoding="utf-8")
+    _write_registry(isolated_env, {"solo": {"status": "idle", "path": str(isolated_env / "solo")}})
     fixed = 1_800_000_000
     calls = {"n": 0}
 
@@ -1170,8 +1174,15 @@ def test_a_manifest_with_one_bad_row_is_refused_end_to_end_and_named_in_signals(
 
 
 def _open_pr(number: int, **extra) -> dict:
-    return {"project": "alpha", "source": "github", "ref": f"o/alpha#{number}", "title": f"feat: change {number}",
-            "state": "open", "changed": "2026-10-01T00:00:00Z", **extra}
+    return {
+        "project": "alpha",
+        "source": "github",
+        "ref": f"o/alpha#{number}",
+        "title": f"feat: change {number}",
+        "state": "open",
+        "changed": "2026-10-01T00:00:00Z",
+        **extra,
+    }
 
 
 def test_waiting_rows_and_hidden_counts_match_the_chooser_exactly(monkeypatch):
@@ -1193,8 +1204,13 @@ def test_waiting_rows_and_hidden_counts_match_the_chooser_exactly(monkeypatch):
     monkeypatch.setattr(nextpick_cli, "datetime", _PinnedDatetime)
 
     repositories = {"alpha": {"path": "/nonexistent/alpha", "status": "idle", "last_activity": None, "pinned": False}}
-    tracks = [{"source": "github", "ok": True, "items": [_open_pr(n) for n in range(1, 8)]
-               + [_open_pr(20, draft=True), _open_pr(21, checks="fail")]}]
+    tracks = [
+        {
+            "source": "github",
+            "ok": True,
+            "items": [_open_pr(n) for n in range(1, 8)] + [_open_pr(20, draft=True), _open_pr(21, checks="fail")],
+        }
+    ]
     scope = {"kind": "orchestrator", "repository": None, "local": False}
 
     waiting = cli._waiting(repositories, scope, False, tracks)  # pylint: disable=protected-access
@@ -1213,6 +1229,8 @@ def test_waiting_rows_and_hidden_counts_match_the_chooser_exactly(monkeypatch):
     assert len(body) == 5 + 2 + 1
     assert "+2 more decisions" in body[-3] and "+2 agent tasks" in body[-2]
     assert "next" in body[-1]
+
+
 # ── the worktree page (2026-10-13): a directory reads ONLY that directory ───────────────────────────
 
 
@@ -1333,7 +1351,7 @@ def test_overview_parses_and_defaults_off():
 
 def test_json_keeps_every_key_the_directory_page_stopped_rendering(isolated_env, monkeypatch):
     """Decision 5: the human page narrows, the wire does not. Registry-wide keys are present and unchanged in
-    repository scope, and the only key ADDED is `focus.identity` (additive, so DOCUMENT_VERSION stays 2)."""
+    repository scope, and the keys ADDED are additive (`focus.identity`, `focus.dirty`), so DOCUMENT_VERSION stays 2."""
     _main, door = _two_worktrees(isolated_env)
     monkeypatch.setenv("BORG_ORCHESTRATOR_ROOT", str(isolated_env))
 
@@ -1351,12 +1369,13 @@ def test_json_keeps_every_key_the_directory_page_stopped_rendering(isolated_env,
         "name",
         "entry",
         "identity",
+        "dirty",
         "plan",
         "checkpoints",
         "checkpoint_head",
         "directives",
         "assimilated",
-            "since",
+        "since",
     }
 
 

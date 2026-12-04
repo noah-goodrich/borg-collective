@@ -93,11 +93,7 @@ Rules owned by this directory, moved verbatim from the top-level CLAUDE.md. Clau
   would end the purity the hand-authored oracles depend on. `grid.build_grid` cannot own the key —
   `picture.py` already imports `grid`, so the reverse is a cycle. Measure with `visible_len`, never
   `len`: the rows carry SGR and OSC-8 bytes.
-- **The `borg link` parity harness's `render` leg was retired 2026-08-27 (AC2/S4)**:
-  `bin/link-parity-harness render` byte-compared the current tree against the last zsh renderer at
-  `ad99612`. After AC2 that oracle renders a *different document*, so the comparison is
-  unreproducible by construction and would print the redesign back as one intended diff. `render`
-  survives as a recognized argparse token that exits 2 with the reason and points at the goldens
-  that replaced it — same "the artifact that implements the command owns the invariant" altitude as
-  the `borg recon` gate below. The `primitives` leg is untouched and still live: its shell originals
-  exist verbatim in the file, so it remains a real differential.
+- **The `borg link` parity harness's `render` leg was retired 2026-08-27 (AC2/S4)**: its oracle
+  (`ad99612`) renders a different document, so `render` exits 2 and points at the goldens. The `primitives`
+  leg is still a live differential. The reasoning moved to docs/agents/learned.md.
+- **Status, last touched and dirty are DERIVED at read time (derive-dont-store S1)**: `facts.py` (pure) and `facts_shell.py` (I/O) own the rules; zsh readers go through `_borg_derived_registry`. Never read the stored `status`/`last_activity`/`has_uncommitted_changes` (since S2 only hooks write `status`). Extend `test_truth.py` (real repos, fake panes), never swap it for synthetic rows.

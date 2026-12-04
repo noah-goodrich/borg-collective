@@ -307,6 +307,24 @@ EOF
     [[ "$output" == *"checkpoint-name"* ]] || false
 }
 
+@test "PLAN_TRACKED warns on a tracked PROJECT_PLAN.md and PLAN still names it (#538)" {
+    : > "$REPO/PROJECT_PLAN.md"
+    git -C "$REPO" add PROJECT_PLAN.md
+    _prepare --cwd "$REPO"
+    [ "$status" -eq 0 ]
+    [[ "$(_field PLAN)" == *"/PROJECT_PLAN.md" ]] || false
+    [[ "$output" == *"PLAN_TRACKED: "*"/PROJECT_PLAN.md"*"git mv PROJECT_PLAN.md docs/plans/directives/"* ]] || false
+}
+
+@test "a tracked PROJECT_PLAN.md link with a missing target is PLAN none and PLAN_TRACKED (#538)" {
+    ln -s docs/plans/directives/gone.md "$REPO/PROJECT_PLAN.md"
+    git -C "$REPO" add PROJECT_PLAN.md
+    _prepare --cwd "$REPO"
+    [ "$status" -eq 0 ]
+    [ "$(_field PLAN)" = "none" ]
+    [[ "$output" == *"PLAN_TRACKED: "*"/PROJECT_PLAN.md"* ]] || false
+}
+
 # Issue 454: Cortex does not expand the skill's injected block, so link-up runs its fallback. The fallback re-runs the
 # verb with --cwd (no --session) in a directory that is not a repository; every absent extension must come back as
 # `not present` with exit 0, so no Read or Glob of an absent optional file is ever needed.
