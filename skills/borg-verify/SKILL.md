@@ -99,6 +99,9 @@ DO the following in order:
 VERDICT RULES:
 - FAIL if: any AC is "unmet", tests.green=false, scope_violations is non-empty, or any
   finding with severity="error" exists.
+- A finding is severity="error" only if it meets all three conditions in
+  "The merge bar" (reproduced by running it, wrong behaviour not wording,
+  hits a caller or usage that exists today). Anything else is a nit.
 - PASS_WITH_NITS if: all ACs met or partial, tests green, no errors, but nit-level findings exist.
 - PASS if: all ACs met, tests green, no findings.
 - If ACs are "none": FAIL only on test failure or error-severity findings; otherwise PASS or
