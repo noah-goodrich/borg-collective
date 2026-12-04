@@ -1,6 +1,6 @@
 # Directive: Cap work in progress, then choose the tracker
 
-*Filed: 2026-11-28 · Status: Proposed · Parent: none*
+*Filed: 2026-11-28 · Status: Proposed*
 
 **tl;dr** — On 2026-11-28 borg-collective had 11 open PRs across three half-finished projects: agents open PRs in parallel, merges happen one at a time, and nothing stops new work from starting while old work waits. Enforce one in-flight directive and a cap on open agent PRs in the dispatch guard, run it for two weeks, and decide only then whether directives, epics and stories move to Jira or stay in GitHub's own issue hierarchy.
 
