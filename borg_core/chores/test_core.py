@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import time
 
 import pytest
@@ -110,13 +111,13 @@ def test_non_string_input_returns_nothing(value: object) -> None:
 def test_shell_recursion_stops_at_depth_three() -> None:
     inner = "git commit"
     for _ in range(3):
-        inner = "bash -c " + repr(inner)
+        inner = "bash -c " + shlex.quote(inner)
     assert parse_commands(inner) == [Invocation(COMMIT, None)]
-    assert parse_commands("bash -c " + repr(inner)) == []
+    assert parse_commands("bash -c " + shlex.quote(inner)) == []
 
 
 def test_long_command_parses_fast() -> None:
-    command = "git add -A && " + "echo 'filler text' && " * 80 + "git -C /w/p commit -m 'x'"
+    command = "git add -A && " + "echo 'filler text' && " * 100 + "git -C /w/p commit -m 'x'"
     assert len(command) >= 2000
     start = time.perf_counter()
     result = parse_commands(command)

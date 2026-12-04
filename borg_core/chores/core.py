@@ -137,17 +137,19 @@ def _segment(words: list[str], cwd: str | None, found: list[Invocation], depth: 
         _git(words[1:], cwd, found)
     elif head == "gh":
         _gh(words[1:], found)
-    elif head in ("borg", "borg.zsh"):
-        if words[1:3] == ["chores", "run"]:
-            found.append(Invocation(CHORES_RUN, cwd))
-    elif head.startswith("python"):
-        if words[1:4] == ["-m", "borg_core.chores.cli", "run"]:
-            found.append(Invocation(CHORES_RUN, cwd))
+    elif _is_chores_run(head, words):
+        found.append(Invocation(CHORES_RUN, cwd))
     elif head in _SHELLS and depth < MAX_DEPTH:
         script = _shell_script(words[1:])
         if script is not None:
             found.extend(_inner(script, cwd, depth + 1))
     return cwd
+
+
+def _is_chores_run(head: str, words: list[str]) -> bool:
+    if head in ("borg", "borg.zsh"):
+        return words[1:3] == ["chores", "run"]
+    return head.startswith("python") and words[1:4] == ["-m", "borg_core.chores.cli", "run"]
 
 
 def _inner(script: str, cwd: str | None, depth: int) -> list[Invocation]:
