@@ -24,7 +24,7 @@ Two parts. Part 2 starts after Part 1 has run for two weeks.
 **Part 1: a work-in-progress cap the tooling enforces.**
 
 - **One in-flight directive per repository.** After #551, `PROJECT_PLAN.md` links to exactly one directive. `borg start <slug>` refuses while another directive is in flight and names it. `borg start <slug> --park <current>` writes `*Parked: <date> · until <condition>*` into the current directive and proceeds. Filing a directive (writing it, opening its PR) stays free.
-- **A cap on open agent PRs per repository** (non-draft; default in Decisions requested). `hooks/borg-dispatch-guard.sh` already denies new dispatch near the usage cap. It gains a second check that denies a nanoprobe brief that would open a new PR once the cap is reached. Work on an existing PR (rebase, fix, re-pin), verifiers, scouts and researchers pass. It fails open on any `gh` error and has a kill switch.
+- **A cap on open agent PRs per repository** (non-draft; cap of 5, decided in Decisions). `hooks/borg-dispatch-guard.sh` already denies new dispatch near the usage cap. It gains a second check that denies a nanoprobe brief that would open a new PR once the cap is reached. Work on an existing PR (rebase, fix, re-pin), verifiers, scouts and researchers pass. It fails open on any `gh` error and has a kill switch.
 - **Merge before start.** `borg next` ranks a green, verified PR above any new work. `borg link` shows the in-flight directive, parked directives with their until-condition, and open PRs against the cap.
 
 **Part 2: a tracker decision made from Part 1's numbers.** One two-week trial of directive, epic and story on GitHub's native hierarchy: a directive is a tracking issue, its stories are sub-issues, PRs close stories, and `blockedBy` records order. `gh issue view --json` already exposes `parent`, `subIssues`, `blockedBy`, `blocking` and `issueType`, so `borg link` can derive status from them with no volunteered input. Jira and Linear are scored against the same numbers.
@@ -58,8 +58,10 @@ Two parts. Part 2 starts after Part 1 has run for two weeks.
 - Jira Cloud free-tier limits, and a Jira CLI that both Claude Code and Cortex can call.
 - Whether the GitHub-for-Jira integration can move a Jira story's status from PR events alone, with no volunteered update.
 
-## Decisions requested
+## Decisions
 
-1. **PR cap:** 5 (recommended: one sitting on 2026-11-27 merged 5 verified PRs), 4, or 6. A stack's PRs count one each.
-2. **Loose fixes:** count against the PR cap and not the directive cap (recommended), or attach every fix to the in-flight directive.
-3. **Part 2 candidates:** GitHub native hierarchy first (recommended: no new store, half-adopted already in #480 and #537), Jira, or Linear. Settled when AC4 reports.
+> **Decided by Noah 2026-12-03 (PR #567):**
+
+1. **PR cap: 5.** One sitting on 2026-11-27 merged 5 verified PRs. A stack's PRs count one each.
+2. **Loose fixes count against the PR cap and not against the directive cap.** No fix needs to attach to the in-flight directive.
+3. **Part 2 candidates: deferred, not decided.** Part 2 starts after Part 1 has run for two weeks, and the tracker choice (GitHub native hierarchy, Jira or Linear) is settled when AC4 reports.
