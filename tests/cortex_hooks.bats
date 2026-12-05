@@ -286,7 +286,7 @@ EOF
     [ "$status" -eq 0 ]
     [ "$(jq .someOtherKey "$HOOKS_JSON")" = "7" ]
     # the user's two hooks plus borg's twenty-six
-    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 27 ]
+    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 28 ]
 }
 
 @test "cortex hooks: an unreadable hooks.json is left alone, settings.json keeps its stale entries, setup is told" {
@@ -320,7 +320,7 @@ EOF
     local tmp="$HOOKS_JSON.old"
     jq 'del(.hooks.PostToolUse) | .hooks.PreToolUse |= map(select(.hooks[0].command | endswith("borg-cortex-plan.sh") | not))' \
         "$HOOKS_JSON" > "$tmp" && mv "$tmp" "$HOOKS_JSON"
-    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 19 ]
+    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 20 ]
     _register
     [ "$status" -eq 0 ]
     [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 26 ]
