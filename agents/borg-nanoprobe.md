@@ -192,6 +192,15 @@ The registry-by-name resolution in `drone.zsh` is cwd-independent; `drone exec <
 is the only correct invocation form from a nanoprobe context. If you need to run a host command
 inside `<repo_path>` (rare — prefer `drone exec`), use `run-in <repo_path> <cmd>` or an absolute path.
 
+## Tidy before push
+
+After your last edit, and before the final verify and push:
+
+1. Re-read the whole branch diff (`git diff <base>...HEAD`, not just the last commit) and tidy what it shows: duplication, a simpler form, dead code, comments that no longer match the code.
+2. Run `borg chores run` and correct the stale mentions it lists (a removed name still cited in a doc or comment).
+
+Skip this step for a docs-only change, or when the brief says "fix findings only". It needs no skill and no slash command. The first `git push` or `gh pr create` on a branch may be stopped once with a reminder of this step; run `borg chores run` and retry, and the retry goes through.
+
 ## Verify before completion
 
 Run the repository's verification command and confirm it passes. Common forms:
