@@ -238,26 +238,28 @@ def _stop(repo: Repo, key: str, mode: str) -> Decision:
     return Decision(BLOCKED, DENY_TEXT, marker)
 
 
-def _evaluate(payload: dict, mode: str) -> tuple[Decision, Repo | None, str]:
-    """The decision table, steps 2 to 6. Raises GateError or anything else when it cannot judge."""
+def _scope(payload: dict) -> list[core.Invocation]:
+    """The chores-run, push and pr-create invocations of a nanoprobe's Bash call; empty when the gate is not for it."""
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if payload.get("tool_name") != "Bash" or not isinstance(command, str):
-        return Decision(IGNORED), None, ""
+        return []
     if payload.get("agent_type") not in NANOPROBE_TYPES:
-        return Decision(IGNORED), None, ""
-    relevant = [i for i in core.parse_commands(command) if i.kind in (core.CHORES_RUN, core.PUSH, core.PR_CREATE)]
-    if not relevant:
-        return Decision(IGNORED), None, ""
+        return []
+    return [i for i in core.parse_commands(command) if i.kind in (core.CHORES_RUN, core.PUSH, core.PR_CREATE)]
+
+
+def _evaluate(payload: dict, mode: str) -> tuple[Decision, Repo | None, str]:
+    """The decision table, steps 2 to 6. Raises GateError or anything else when it cannot judge."""
+    relevant = _scope(payload)
     cwd = payload.get("cwd")
-    repo = locate(_target(relevant, cwd if isinstance(cwd, str) and cwd else os.getcwd()))
+    repo = locate(_target(relevant, cwd if isinstance(cwd, str) and cwd else os.getcwd())) if relevant else None
     if repo is None or not repo.managed:
         return Decision(IGNORED), None, ""
     agent = payload.get("agent_id")
     key = _digest(agent) if isinstance(agent, str) and agent else _digest(repo.toplevel, repo.branch)
     kinds = {i.kind for i in relevant}
-    pushing = bool(kinds & {core.PUSH, core.PR_CREATE})
-    kind = core.PUSH if core.PUSH in kinds else core.PR_CREATE if pushing else core.CHORES_RUN
+    kind = core.PUSH if core.PUSH in kinds else core.PR_CREATE if core.PR_CREATE in kinds else core.CHORES_RUN
     if core.CHORES_RUN in kinds:
         _record_ran(key)
         return Decision(SATISFIED), repo, kind
@@ -276,8 +278,8 @@ def decide(payload: object, mode: str) -> Decision:
     kind = ""
     try:
         decision, repo, kind = _evaluate(payload, mode)
-    except Exception:  # pylint: disable=broad-exception-caught
-        # JUSTIFICATION: the gate fails open on every internal error; a hook that blocks on its own bug is worse.
+    # JUSTIFICATION: the gate fails open on every internal error; a hook that blocks on its own bug is worse.
+    except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         decision = Decision(ERROR_ALLOWED)
     if decision.outcome != IGNORED:
         log(decision.outcome, mode, payload, repo, kind)
@@ -300,19 +302,32 @@ def mode_from(value: str | None) -> str:
     return "dry" if value == "dry" else "enforce"
 
 
+def _stdin() -> str:
+    # JUSTIFICATION: sys.stdin.read is the standard library's own stream, not a stranger's object graph.
+    return sys.stdin.read()  # pylint: disable=clean-arch-demeter
+
+
+def _deliver(text: str) -> bool:
+    """Write the deny text to stderr and flush it; False when stderr is gone."""
+    stream = sys.stderr
+    try:
+        stream.write(text)
+        stream.flush()
+    except OSError:
+        return False
+    return True
+
+
 def main() -> int:
     """Read the payload on stdin; exit 2 with the reason on stderr to deny, else 0."""
     try:
-        payload = json.loads(sys.stdin.read())
+        payload = json.loads(_stdin())
     except ValueError:
         return 0
     decision = decide(payload, mode_from(os.environ.get("BORG_CHORES_GATE")))
     if not decision.deny:
         return 0
-    try:
-        sys.stderr.write(decision.deny)
-        sys.stderr.flush()
-    except OSError:
+    if not _deliver(decision.deny):
         return 0
     confirm_delivery(decision)
     return 2
