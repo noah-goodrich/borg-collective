@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from borg_core import paths, proc, retention, timefmt
@@ -53,13 +54,16 @@ def append_ledger(repository: str, branch: str, head: str) -> bool:
         return False
 
 
-def resolve_base(root: str, requested: str | None) -> str | None:
-    """The ref to compare against: `--base`, else origin's default branch, else the first of main and master."""
+def resolve_base(root: str, requested: str | None, git: Callable[..., str | None] = _git) -> str | None:
+    """The ref to compare against: `--base`, else origin's default branch, else the first of main and master.
+
+    `git` runs one git command in `root` and returns its stripped stdout or None; the one-time stop injects its own.
+    """
     if requested:
         return requested
-    head = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    head = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     for ref in (head, "origin/main", "origin/master", "main", "master"):
-        if ref and _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is not None:
+        if ref and git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") is not None:
             return ref
     return None
 
