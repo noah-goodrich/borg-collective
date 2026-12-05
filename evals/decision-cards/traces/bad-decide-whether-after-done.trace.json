@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Done. You should decide whether to merge #12 or close it."
+    }
+  ]
+}

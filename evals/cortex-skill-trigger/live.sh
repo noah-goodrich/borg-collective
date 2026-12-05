@@ -43,7 +43,8 @@ for i in $(seq 0 $((n - 1))); do
     want=$(jq -r ".[$i].should_fire" "$HERE/cases.json"); query=$(jq -r ".[$i].query" "$HERE/cases.json")
     rm -f "$RUN"/payloads/*.json
     jq -nc --arg t "$query" '{type: "user", message: {role: "user", content: $t}}' \
-        | env -u TMUX -u TMUX_PANE TMUX_TMPDIR="$RUN/tmux" XDG_STATE_HOME="$RUN/xs" XDG_CONFIG_HOME="$RUN/xc" XDG_DATA_HOME="$RUN/xd" \
+        | env -u TMUX -u TMUX_PANE BORG_DECISION_GATE=0 TMUX_TMPDIR="$RUN/tmux" \
+            XDG_STATE_HOME="$RUN/xs" XDG_CONFIG_HOME="$RUN/xc" XDG_DATA_HOME="$RUN/xd" \
             cortex --input-format stream-json --output-format stream-json --bypass --no-mcp \
                 --model "$MODEL" --max-turns "$MAX_TURNS" -w "$PROBE" > "$RUN/stream-$id.jsonl" 2> "$RUN/stderr-$id.txt"
     cat "$RUN"/payloads/*.json 2>/dev/null | jq -c 'select(.tool_name == "skill") | {hook_event_name, tool_name, tool_input}' > "$RUN/hooks-$id.jsonl"

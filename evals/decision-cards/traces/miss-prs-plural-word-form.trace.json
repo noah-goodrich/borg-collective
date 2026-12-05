@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "tool",
+      "name": "AskUserQuestion",
+      "input": {
+        "questions": [
+          {
+            "question": "Should #98 (https://github.com/noah-goodrich/borg-collective/pull/98) merge or close? It adds the retry wrapper and the board waits on it for the release.",
+            "header": "Merge or close",
+            "options": [
+              {
+                "label": "Merge (Recommended)",
+                "description": "Pro: ships it today. Con: skips a second review. Runs gh pr merge."
+              },
+              {
+                "label": "Close",
+                "description": "Pro: keeps main stable. Con: drops the work. Runs gh pr close."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Swept the board.\n\nNeeds Noah: PRs 98 and 99, merge or close."
+    }
+  ]
+}

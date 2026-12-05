@@ -189,7 +189,7 @@ EVAL_ALLOWED_TOOLS='Bash(PYTHONPATH=*) Bash(BORG_PLANSTATE_SUITE_TIMEOUT=*) Bash
 # record written before any case launched. CLAUDE_BIN is set by borg_claude_resolve in the sourced claude-bin.sh.
 _probe_claude() {
     # shellcheck disable=SC2153
-    "$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
+    BORG_DECISION_GATE=0 "$CLAUDE_BIN" -p 'reply with the single word READY and nothing else' \
         --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" 2>&1
 }
 if [ "$SKIP_MODEL" -eq 1 ]; then
@@ -289,7 +289,7 @@ _run_skill() {
     # startup (so a non-interactive shebang run has one), which put the REAL `gh` ahead of the sandbox's
     # stub whenever a skill ran `borg checkpoint-prepare`: the prepare step then asked real GitHub about a
     # temp-dir repository and reported "no pull request for this branch". Measured 2026-10-30.
-    PATH="$CASE_PATH" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" \
+    PATH="$CASE_PATH" BORG_ROOT="$REPO" BORG_PATH_PREFIX="$BIN" BORG_DECISION_GATE=0 \
         borg_claude_launch --cwd "$dir" -p "$prompt" --model "$EVAL_MODEL" --effort "$EVAL_EFFORT" \
             --permission-mode acceptEdits --allowedTools "$EVAL_ALLOWED_TOOLS" --output-format json \
             ${EVAL_PLUGIN_DIR:+--plugin-dir "$EVAL_PLUGIN_DIR"} \

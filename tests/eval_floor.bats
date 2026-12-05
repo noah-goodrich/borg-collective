@@ -987,6 +987,11 @@ STUB
         if [ ! -e "$harness" ]; then
             continue
         fi
+        # A harness that declares no OUT deletes nothing, so there is no deletion to guard; the `harnesses` guard
+        # below still refuses a tree in which NO harness declares one.
+        if ! grep -q '^OUT="\$REPO/' "$harness"; then
+            continue
+        fi
         harnesses=$((harnesses + 1))
         rel="$(_eval_out_rel "$harness")"
 

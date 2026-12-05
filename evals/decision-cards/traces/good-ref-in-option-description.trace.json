@@ -1,0 +1,37 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "tool",
+      "name": "AskUserQuestion",
+      "input": {
+        "questions": [
+          {
+            "question": "Should the retry wrapper ship before the release? https://github.com/noah-goodrich/borg-collective/pull/9 waits on it and the board shows it red.",
+            "header": "Retry wrapper",
+            "options": [
+              {
+                "label": "Ship (Recommended)",
+                "description": "Pro: unblocks the board. Con: no soak time. Runs gh pr merge 12 on #12."
+              },
+              {
+                "label": "Hold",
+                "description": "Pro: more soak time. Con: the board stays red. Leaves #12 open."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Needs Noah: #12 merge or close"
+    }
+  ]
+}
