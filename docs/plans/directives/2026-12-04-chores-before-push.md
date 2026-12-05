@@ -61,6 +61,15 @@ Rules the whole design obeys: ask only whether a chore RAN, never whether it cam
 - [ ] **AC7:** dry mode logs and never denies, and every failure path allows.
 - [ ] **AC8:** the gate is registered in `HOOKS_JSON` and classified for Cortex.
 
+## Evidence
+
+- Replay of the last 30 days of nanoprobe transcripts through the gate: 138 transcripts had push or pr create text, 115 had a command the parser recognises, 370 commands fed, 156 recognised.
+- Literal enforce replay: 2 denies (2 agents). 142 of the 156 recognised commands name a worktree directory that no longer exists, so the gate ignores them.
+- Remapped enforce replay (one scratch repository per agent): 115 agents denied exactly once, 41 retries allowed, 0 errors. The largest number of denies for any one agent is 1.
+- Dry replay: 156 would-block rows remapped, 14 literal, every run exit 0 with empty stderr.
+- Hook timings, per call: reminder 6 ms on a payload without `git`, 43 ms when it mentions git but is no commit or push, 47 ms on a real commit (main: 14.5 ms). Gate 3 ms with no push, 135 ms on a push with the full decision.
+- Not exercised: the docs-only exemption on a real diff, and any live model run.
+
 ## How we will know
 
 In two weeks, from the ledger: the share of committing nanoprobes with a ledger row, against a baseline of 0 of 116. The largest number of denies for any one agent must be 1.

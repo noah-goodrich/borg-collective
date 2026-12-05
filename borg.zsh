@@ -2111,6 +2111,10 @@ typeset -ga _BORG_CORTEX_HOOKS=(
     "PostToolUse|large-output-nudge.sh|Bash|Read"
     # Claude's matcher plus Cortex's lowercase skill tool (the skill name rides in tool_input.command there).
     "PreToolUse|borg-nanoprobe-guard.sh|Skill|Write|Edit|MultiEdit|NotebookEdit|Bash|skill"
+    # The one-time stop. Gates on agent_type borg-nanoprobe (the same field the guards above read) and agent_id, both in
+    # Cortex's subagent payload (tests/fixtures/cortex/pretooluse-in-subagent.json). Whether Cortex honors exit 2 on a
+    # Bash PreToolUse in a subagent is NOT confirmed live; the gate is fail-open, so a miss only means no stop.
+    "PreToolUse|borg-chores-gate.sh|Bash"
     # #516 S3, Cortex only (not in HOOKS_JSON). Cortex's SessionStart context never reaches its model, UserPromptSubmit's
     # does, so this delivers borg-link-down.sh's checkpoint restore on the first prompt of a session (marker file keyed
     # by session_id). The SessionStart entry resets that marker on source "compact" so the restore comes back after a

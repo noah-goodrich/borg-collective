@@ -23,6 +23,9 @@ borg chores run [--base <ref>]
                          mentioned in docs and comments (20 lines max),
                          print a five-line checklist, append a row to
                          chores-ledger.jsonl. Always exits 0.
+                         The hook borg-chores-gate.sh denies a
+                         nanoprobe's first push once unless this ran.
+                         BORG_CHORES_GATE=0 is off, =dry only logs.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page
