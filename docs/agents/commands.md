@@ -18,6 +18,14 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          5 minutes: the line plus ` · 37m old`. Older than 12 hours: `borg: board 3d
                          old`. Never `nothing waits` unless a full look found nothing.
 borg claude              Resume the Queen session (continue most recent)
+borg chores run [--base <ref>]
+                         Scan the branch diff for removed names still
+                         mentioned in docs and comments (20 lines max),
+                         print a five-line checklist, append a row to
+                         chores-ledger.jsonl. Always exits 0.
+                         The hook borg-chores-gate.sh denies a
+                         nanoprobe's first push once unless this ran.
+                         BORG_CHORES_GATE=0 is off, =dry only logs.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page

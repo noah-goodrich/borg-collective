@@ -454,6 +454,16 @@ if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-decision-gate.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-decision-gate.sh"
 fi
 
+# borg-chores-gate.sh (PreToolUse, Bash) is a thin wrapper like the ones above: it finds borg_core, is copied WITHOUT the
+# "borg on PATH" guard, and allows on any miss. For nanoprobes only, in borg repositories only, it denies the first
+# `git push` or `gh pr create` once unless `borg chores run` ran; the retry passes. BORG_CHORES_GATE=0 turns it off and
+# =dry only logs. Cheap bash path first: a main session or a payload with no push/pr/chores exits before python.
+# tests/chores_gate.bats, borg_core/chores/test_gate.py.
+_copy_if_changed "$HOOKS_SRC/borg-chores-gate.sh" "$HOOKS_DST/borg-chores-gate.sh" "hooks/borg-chores-gate.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-chores-gate.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-chores-gate.sh"
+fi
+
 # ── Phase 3: Agent definition ─────────────────────────────────────────────────
 
 _info "Phase 3: Agents"
@@ -613,6 +623,16 @@ HOOKS_JSON='{
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pre-commit-remind.sh",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-chores-gate.sh",
+            "timeout": 5
           }
         ]
       },
