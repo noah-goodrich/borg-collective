@@ -1851,51 +1851,21 @@ EOF
 }
 
 _borg_orchestrator_context() {
-    # No per-repository summary reaches this prompt any more (the roster moved to the SessionStart hook): only the
-    # derived status, last_activity and path are read. A failed overlay (reported on stderr) leaves the time alone.
-    local registry
-    registry=$(_borg_derived_registry) || registry='{"repositories":{}}'
     local now
     now=$(date '+%Y-%m-%d %H:%M %Z')
 
     echo "Current time: $now"
     echo ""
-    # Latest checkpoint for the top 3 priority repositories: status first, then the most recent activity. The jq
-    # sort is stable, so the date sort runs FIRST (newest first, never-active last) and the status sort second;
-    # without it a registry of all-idle repositories returns its first three keys, however old.
-    # The roster is NOT printed here: hooks/borg-link-down.sh prints it once, with each next action.
-    local top3
-    top3=$(printf '%s' "$registry" | jq -r '
-        .repositories | to_entries |
-        map(select(.value.status != "archived")) |
-        sort_by(.value.last_activity // "") | reverse |
-        sort_by(
-            if .value.status == "waiting" then 0
-            elif .value.status == "active" then 1
-            elif .value.status == "open" then 2
-            elif .value.status == "idle" then 3
-            else 4 end
-        ) | .[0:3] | .[].key
-    ')
-
-    # `local` stays OUT of the loop: a second `local` of an already-declared name prints it in zsh, which put
-    # `ppath=...` and `cp=...` lines into the prompt on every iteration after the first.
-    local any_checkpoint=0 name ppath cp
-    while IFS= read -r name; do
-        [[ -z "$name" ]] && continue
-        ppath=$(printf '%s' "$registry" | jq -r --arg p "$name" '.repositories[$p].path // ""')
-        [[ -n "$ppath" && -d "$ppath/.borg/checkpoints" ]] || continue
-        cp=$(find "$ppath/.borg/checkpoints" -maxdepth 1 -name '*.md' 2>/dev/null | sort -r | head -1 || true)
-        [[ -n "$cp" && -f "$cp" ]] || continue
-        if (( ! any_checkpoint )); then
-            echo "Latest checkpoints:"
-            any_checkpoint=1
-        fi
-        echo ""
-        echo "=== $name (${cp##*/}) ==="
-        head -c 1500 "$cp"
-        echo ""
-    done <<< "$top3"
+    # Only the Queen's own latest checkpoint (the orchestrator root, never another repository's). The roster is NOT
+    # printed here: hooks/borg-link-down.sh prints it once, with each next action.
+    local cp
+    cp=$(find "$BORG_ORCHESTRATOR_ROOT/.borg/checkpoints" -maxdepth 1 -name '*.md' 2>/dev/null | sort -r | head -1 || true)
+    [[ -n "$cp" && -f "$cp" ]] || return 0
+    echo "Latest checkpoints:"
+    echo ""
+    echo "=== ${BORG_ORCHESTRATOR_ROOT:t} (${cp##*/}) ==="
+    head -c 1500 "$cp"
+    echo ""
 }
 
 cmd_init() {
