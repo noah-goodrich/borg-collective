@@ -350,9 +350,9 @@ JSON
 
 @test "link --overview: with no map IN FOCUS says where it looked, once" {
     _write_registry
-    BORG_MAP_DIR="${BATS_TEST_TMPDIR}/no-such-map" run zsh "$BORG" link --local --overview
+    BORG_MAP_DIR="/nonexistent/no-such-map" run zsh "$BORG" link --local --overview
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Compass: no map at ${BATS_TEST_TMPDIR}/no-such-map"* ]]
+    [[ "$output" == *"Compass: no map at /nonexistent/no-such-map"* ]]
     [ "$(printf '%s\n' "$output" | grep -c 'Compass:')" = "1" ]
 }
 
