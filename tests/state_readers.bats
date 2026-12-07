@@ -204,7 +204,7 @@ _orch_overview() {
     [[ "$out" == *"proj [active]"* ]]
     # A repository with no path has never been active, so the overview counts it instead of listing it; the
     # count proves the row was read whole (a shifted column would drop it or its neighbour).
-    [[ "$out" == *"+ 1 idle 30+ days (borg link for all)"* ]]
+    [[ "$out" == *"+ 1 idle 7+ days (borg link for all)"* ]]
     [[ "$out" == *"(2 repositories)"* ]]
 }
 
