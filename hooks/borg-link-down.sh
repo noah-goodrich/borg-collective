@@ -124,7 +124,7 @@ Full guide: docs/agent-routing.md in the borg-collective repo."
 # cross-repository overview AS additionalContext. Write nothing to the registry —
 # the orchestrator session is not a repository session.
 # Idle repositories older than this many days are counted, not listed. Override with BORG_QUEEN_IDLE_DAYS.
-BORG_QUEEN_IDLE_DAYS_DEFAULT=30
+BORG_QUEEN_IDLE_DAYS_DEFAULT=7
 
 # Age in whole seconds of an ISO-8601 UTC timestamp; unparseable input reads as age 0 (listed, not hidden).
 _orch_age_secs() {
@@ -147,6 +147,18 @@ _orch_humanize_age() {
     printf '%dd ago' $(( delta / 86400 ))
 }
 
+# Clip to about 100 characters on a word boundary, with an ellipsis; shorter text passes through unchanged.
+_orch_clip() {
+    local s="$1" max=100
+    if (( ${#s} <= max )); then
+        printf '%s' "$s"
+        return
+    fi
+    s="${s:0:max}"
+    [[ "$s" == *" "* ]] && s="${s% *}"
+    printf '%s…' "$s"
+}
+
 # The in-flight directive is the plan, not a pending directive (#538), so the listings below leave it out:
 # `_borg_plan_inflight` names it, and `_borg_phys_path` compares by physical path.
 _orch_next_hint() {
@@ -161,9 +173,9 @@ _orch_next_hint() {
             /^## .*[Nn]ext [Ss]ession/ { found=1; next }
             found && /^## / { exit }
             found && /^[^[:space:]#]/ { print; exit }
-        ' "$cp" 2>/dev/null | head -c 160 || true)
+        ' "$cp" 2>/dev/null | head -1 || true)
         if [[ -n "$next_line" ]]; then
-            printf 'next: %s' "$next_line"
+            printf 'next: %s' "$(_orch_clip "$next_line")"
             return
         fi
     fi

@@ -248,19 +248,33 @@ EOF
     [[ "$output" != *"$STALE"* ]] || false
 }
 
-@test "orchestrator context (borg init's prompt): the excerpt carries alpha's newest checkpoint, no stored summary" {
+@test "orchestrator context (borg init's prompt): the excerpt is the Queen's own checkpoint, never alpha's" {
     _write_registry
     _trace_python
+    local queen="${BATS_TEST_TMPDIR}/queen"
+    mkdir -p "$queen/.borg/checkpoints"
+    printf 'QUEEN_OLD\n' > "$queen/.borg/checkpoints/2026-09-01-0900.md"
+    printf 'QUEEN_NEWEST\n' > "$queen/.borg/checkpoints/2026-10-05-0900.md"
+    export BORG_ORCHESTRATOR_ROOT="$queen"
     run bash -c "zsh -c \"set -- help; source '$BORG' >/dev/null 2>&1; _borg_orchestrator_context\" 2>/dev/null"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"=== alpha (2026-10-02-0900.md) ==="* ]] || false
-    [[ "$output" == *"$FRESH"* ]] || false
-    [[ "$output" != *"$STALE"* ]] || false
-    [[ "$output" != *"$OLDER"* ]] || false
-    # The roster moved to the SessionStart hook; this prompt no longer derives per-repository summaries at all.
-    # The ONE overlay call is the excerpts' ranking, which reads the DERIVED status (derive-dont-store S1).
+    [[ "$output" == *"=== queen (2026-10-05-0900.md) ==="* ]] || false
+    [[ "$output" == *"QUEEN_NEWEST"* ]] || false
+    [[ "$output" != *"QUEEN_OLD"* ]] || false
+    [[ "$output" != *"=== alpha"* ]] || false
+    [[ "$output" != *"$FRESH"* ]] || false
     [[ "$output" != *"Repository registry:"* ]] || false
-    [ "$(_count_overlay_calls)" = "1" ]
+    [ "$(_count_overlay_calls)" = "0" ]
+}
+
+@test "orchestrator context: no Latest checkpoints block when the Queen has no checkpoint" {
+    _write_registry
+    export BORG_ORCHESTRATOR_ROOT="${BATS_TEST_TMPDIR}/queen-empty"
+    mkdir -p "$BORG_ORCHESTRATOR_ROOT"
+    run bash -c "zsh -c \"set -- help; source '$BORG' >/dev/null 2>&1; _borg_orchestrator_context\" 2>/dev/null"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Current time:"* ]] || false
+    [[ "$output" != *"Latest checkpoints:"* ]] || false
 }
 
 # REWRITTEN in derive-dont-store S1. Was: `borg_registry_with_state | _borg_checkpoint_summaries` nulls every
