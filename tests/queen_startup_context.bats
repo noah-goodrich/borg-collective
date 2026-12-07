@@ -2,10 +2,9 @@
 # What a Queen session loads at startup (issue 429). Two producers feed it: `_borg_orchestrator_context` (the system
 # prompt `borg init` builds) and the SessionStart hook (`hooks/borg-link-down.sh`, orchestrator mode). The roster
 # belongs to the hook alone, because only the hook carries each repository's next action; the system prompt carries
-# checkpoint excerpts, and those must come from the repositories touched most recently, not from registry order.
+# only the Queen's own latest checkpoint excerpt, never another repository's.
 #
-# Every repository name here is a placeholder. The fixtures never state which repositories should win: each one
-# carries a dated checkpoint, and the code under test has to derive the order.
+# Every repository name here is a placeholder.
 
 load test_helper/setup
 
