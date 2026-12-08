@@ -168,14 +168,27 @@ def _next(doc: dict) -> str:
     return "\n".join([f" {'next':<11} {first}", *(" " * _PREFIX + line for line in rest)])
 
 
+def _dirty_fact(focus: dict) -> str:
+    """From git at render time (`focus.dirty`), never the Stop hook's flag, which skipped untracked files and went
+    stale between turns. A clean tree flags nothing; a directory outside git says so; a document without the key
+    (the Queen's) says nothing."""
+    if "dirty" not in focus:
+        return ""
+    count = focus["dirty"]
+    if count is None:
+        return "not a git repo"
+    return f"{count} uncommitted file{'s' if count != 1 else ''}" if count else ""
+
+
 def _watch_out(doc: dict) -> str:
     entry = (doc.get("focus") or {}).get("entry") or {}
     days = _checkpoint_days(doc)
     facts: list[str] = []
     if days is not None and days >= STALE_DAYS:
         facts.append(f"STALE: checkpoint is {days}d old, verify its next in git")
-    if entry.get("has_uncommitted_changes"):
-        facts.append("uncommitted work left behind")
+    dirty = _dirty_fact(doc.get("focus") or {})
+    if dirty:
+        facts.append(dirty)
     skew = entry.get("clock_divergence") or {}
     if skew.get("detected"):
         facts.append(f"clock skew ~{int(skew.get('delta_seconds') or 0) // 60}m")

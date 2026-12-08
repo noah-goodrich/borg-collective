@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "Bash",
+      "input": {
+        "command": "gh pr list"
+      }
+    },
+    {
+      "kind": "message",
+      "text": "Plan:\n1. Read the diff.\n2. Decide whether the fix belongs in core or hook.\n3. Ship."
+    }
+  ]
+}

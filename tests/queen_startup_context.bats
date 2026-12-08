@@ -2,10 +2,9 @@
 # What a Queen session loads at startup (issue 429). Two producers feed it: `_borg_orchestrator_context` (the system
 # prompt `borg init` builds) and the SessionStart hook (`hooks/borg-link-down.sh`, orchestrator mode). The roster
 # belongs to the hook alone, because only the hook carries each repository's next action; the system prompt carries
-# checkpoint excerpts, and those must come from the repositories touched most recently, not from registry order.
+# only the Queen's own latest checkpoint excerpt, never another repository's.
 #
-# Every repository name here is a placeholder. The fixtures never state which repositories should win: each one
-# carries a last_activity, and the code under test has to derive the order.
+# Every repository name here is a placeholder.
 
 load test_helper/setup
 
@@ -18,6 +17,10 @@ setup() {
     export BORG_PATH_PREFIX="$MOCK_BIN"
     unset BORG_QUEEN_IDLE_DAYS
     mkdir -p "$BORG_DIR" "$HOME/dev"
+    # The status deriver's one tmux read; every other tmux call is a quiet success.
+    printf '#!/usr/bin/env bash\n[ "$1 $2" = "list-panes -a" ] && printf "%%s" "${TMUX_MOCK_PANES:-}"\nexit 0\n' \
+        > "$MOCK_BIN/tmux"
+    chmod +x "$MOCK_BIN/tmux"
 }
 
 # An ISO timestamp N days in the past; BSD date first, GNU date second.
@@ -25,35 +28,46 @@ _iso_days_ago() {
     date -u -v-"$1"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# A repository directory carrying one checkpoint whose body names the repository.
+# A checkpoint file name (local time, the way a real one is named) N days in the past.
+_stamp_days_ago() {
+    date -v-"$1"d +%Y-%m-%d-%H%M%S 2>/dev/null || date -d "$1 days ago" +%Y-%m-%d-%H%M%S
+}
+
+# A repository directory carrying one checkpoint whose body names the repository. Since derive-dont-store S1 the
+# checkpoint OWNS the repository's last activity (borg_core/link/facts.py), so it is named `$2` days ago; with
+# `never` it is an automatic checkpoint (the PreCompact marker), which states its excerpt and no time.
 _repo_with_checkpoint() {
-    local dir="${BATS_TEST_TMPDIR}/ws/$1"
+    local dir="${BATS_TEST_TMPDIR}/ws/$1" name="2026-01-01-0900" marker=""
+    if [ "$2" = "never" ]; then
+        marker=$'\n<!-- borg:auto-checkpoint -->\n'
+    else
+        name=$(_stamp_days_ago "$2")
+    fi
     mkdir -p "$dir/.borg/checkpoints"
-    printf '**tl;dr** -- MARK_%s\n\n## Next session\n\nNext step for %s.\n' "$1" "$1" \
-        > "$dir/.borg/checkpoints/2026-01-01-0900.md"
+    printf '**tl;dr** -- MARK_%s\n\n## Next session\n\nNext step for %s.\n%s' "$1" "$1" "$marker" \
+        > "$dir/.borg/checkpoints/${name}.md"
     printf '%s' "$dir"
 }
 
 # _registry_entry <name> <status> <days-ago|never>: one entry for the registry JSON, with a checkpoint on disk.
 _registry_entry() {
     local dir
-    dir=$(_repo_with_checkpoint "$1")
-    if [ "$3" = "never" ]; then
-        printf '"%s":{"path":"%s","status":"%s","source":"cli"}' "$1" "$dir" "$2"
-    else
-        printf '"%s":{"path":"%s","status":"%s","source":"cli","last_activity":"%s"}' \
-            "$1" "$dir" "$2" "$(_iso_days_ago "$3")"
-    fi
+    dir=$(_repo_with_checkpoint "$1" "$3")
+    printf '"%s":{"path":"%s","status":"%s","source":"cli"}' "$1" "$dir" "$2"
 }
 
-# _write_registry <name:status:days>...  (registry order is the argument order)
+# _write_registry <name:status:days>...  (registry order is the argument order). A `waiting` or `active` row gets a
+# live `claude` pane in its directory, which is what lets its hook word stand.
 _write_registry() {
     local spec out="" sep=""
+    TMUX_MOCK_PANES=""
     for spec in "$@"; do
         IFS=: read -r n s d <<< "$spec"
         out+="${sep}$(_registry_entry "$n" "$s" "$d")"
         sep=","
+        case "$s" in waiting|active) TMUX_MOCK_PANES+=$'claude\t'"${BATS_TEST_TMPDIR}/ws/$n"$'\n' ;; esac
     done
+    export TMUX_MOCK_PANES
     printf '{"repositories":{%s}}' "$out" > "$BORG_REGISTRY"
 }
 
@@ -76,46 +90,21 @@ _hook_context() {
     HOOK_CTX=$(printf '%s' "$output" | jq -r '.hookSpecificOutput.additionalContext')
 }
 
-# ── Checkpoint excerpts follow recency ──────────────────────────────────────────────────────────────────────────
-
-@test "excerpts: when every repository is idle the three most recently active supply them" {
-    _write_registry oldest:idle:170 older:idle:90 mid:idle:20 newer:idle:3 newest:idle:1
-    _orchestrator_context
-    [[ "$output" == *"=== newest "* ]] || false
-    [[ "$output" == *"=== newer "* ]] || false
-    [[ "$output" == *"=== mid "* ]] || false
-    [[ "$output" != *"MARK_oldest"* ]] || false
-    [[ "$output" != *"MARK_older"* ]] || false
-    [[ "$output" != *"ppath="* && "$output" != *"cp="* ]] || { echo "loop locals leaked into the prompt"; false; }
-}
-
-@test "excerpts: a repository that was never active sorts after every dated one" {
-    _write_registry untouched:idle:never a:idle:100 b:idle:50 c:idle:10
-    _orchestrator_context
-    [[ "$output" != *"MARK_untouched"* ]] || false
-    [[ "$output" == *"MARK_a"* ]] || false
-}
-
-@test "excerpts: status still outranks recency (a waiting repository comes first)" {
-    _write_registry stale-waiting:waiting:120 x:idle:1 y:idle:2 z:idle:3
-    export BORG_NO_REAP=1  # the reaper would downgrade a 120-day-old waiting row to idle
-    _orchestrator_context
-    [[ "$output" == *"MARK_stale-waiting"* ]] || false
-    [[ "$output" == *"MARK_x"* ]] || false
-    [[ "$output" == *"MARK_y"* ]] || false
-    [[ "$output" != *"MARK_z"* ]] || false
-}
 
 # ── The roster prints once, from the hook ───────────────────────────────────────────────────────────────────────
 
 @test "roster: the system prompt no longer carries a Repository registry list" {
     _write_registry alpha:idle:1 beta:waiting:2
+    mkdir -p "$HOME/dev/.borg/checkpoints"
+    printf 'QUEEN_MARK\n' > "$HOME/dev/.borg/checkpoints/2026-12-01-0900.md"
     _orchestrator_context
     [[ "$output" != *"Repository registry:"* ]] || false
     [[ "$output" != *"  alpha ["* ]] || false
     [[ "$output" != *"  beta ["* ]] || false
     [[ "$output" == *"Current time:"* ]] || false
     [[ "$output" == *"Latest checkpoints:"* ]] || false
+    [[ "$output" == *"QUEEN_MARK"* ]] || false
+    [[ "$output" != *"MARK_alpha"* && "$output" != *"MARK_beta"* ]] || { echo "another repository's checkpoint leaked"; false; }
 }
 
 @test "roster: the hook names each repository exactly once, with its next action" {
@@ -138,14 +127,45 @@ _cutoff_registry() {
     _seed_state ancient-active active 200
 }
 
-@test "idle cutoff: repositories idle past 30 days are hidden and counted on one line" {
+@test "idle cutoff: repositories idle past 7 days are hidden and counted on one line" {
     _cutoff_registry
     _hook_context
     [[ "$HOOK_CTX" == *"• fresh "* ]] || false
     [[ "$HOOK_CTX" != *"• old "* ]] || false
     [[ "$HOOK_CTX" != *"• never-seen "* ]] || false
-    [[ "$HOOK_CTX" == *"+ 2 idle 30+ days (borg link for all)"* ]] || false
+    [[ "$HOOK_CTX" == *"+ 2 idle 7+ days (borg link for all)"* ]] || false
     [[ "$HOOK_CTX" == *"You are the QUEEN (5 repositories)"* ]] || false
+}
+
+@test "idle cutoff: a repository idle 10 days folds into the count at the 7-day default" {
+    _write_registry week:idle:6 ten:idle:10
+    _seed_state week idle 6
+    _seed_state ten idle 10
+    _hook_context
+    [[ "$HOOK_CTX" == *"• week "* ]] || false
+    [[ "$HOOK_CTX" != *"• ten "* ]] || false
+    [[ "$HOOK_CTX" == *"+ 1 idle 7+ days (borg link for all)"* ]] || false
+}
+
+@test "next excerpt: a long next action is cut near 100 characters on a word boundary with an ellipsis" {
+    _write_registry longy:idle:1
+    local long="alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra"
+    printf '## Next session\n\n%s\n' "$long" > "$BATS_TEST_TMPDIR/ws/longy/.borg/checkpoints/$(_stamp_days_ago 1).md"
+    _seed_state longy idle 1
+    _hook_context
+    line=$(printf '%s\n' "$HOOK_CTX" | grep '• longy ')
+    hint="${line#*next: }"
+    [[ "$hint" == *"…" ]] || false
+    [ "${#hint}" -le 101 ]
+    [[ "$hint" == *" papa…"* || "$hint" == *" oscar…"* || "$hint" == *" november…"* ]] || { echo "$hint"; false; }
+    [[ "$hint" != *"sierra"* ]] || false
+}
+
+@test "next excerpt: a short next action is not clipped" {
+    _write_registry shorty:idle:1
+    _seed_state shorty idle 1
+    _hook_context
+    [[ "$HOOK_CTX" == *"next: Next step for shorty."$'\n'* ]] || false
 }
 
 @test "idle cutoff: waiting and active repositories always show, however old" {
@@ -155,7 +175,7 @@ _cutoff_registry() {
     [[ "$HOOK_CTX" == *"• ancient-active [active]"* ]] || false
 }
 
-@test "idle cutoff: BORG_QUEEN_IDLE_DAYS overrides the 30-day default" {
+@test "idle cutoff: BORG_QUEEN_IDLE_DAYS overrides the 7-day default" {
     _cutoff_registry
     export BORG_QUEEN_IDLE_DAYS=60
     _hook_context
@@ -167,7 +187,7 @@ _cutoff_registry() {
     _cutoff_registry
     export BORG_QUEEN_IDLE_DAYS=soon
     _hook_context
-    [[ "$HOOK_CTX" == *"+ 2 idle 30+ days (borg link for all)"* ]] || false
+    [[ "$HOOK_CTX" == *"+ 2 idle 7+ days (borg link for all)"* ]] || false
 }
 
 @test "idle cutoff: no count line when every repository is inside the window" {

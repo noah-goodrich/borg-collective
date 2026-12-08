@@ -133,7 +133,8 @@ run_session() {
     local name="$1" text="$2"
     write_settings "$name"
     jq -nc --arg t "$text" '{type: "user", message: {role: "user", content: $t}}' \
-        | env XDG_STATE_HOME="$RUN/xdg/state" XDG_CONFIG_HOME="$RUN/xdg/config" XDG_DATA_HOME="$RUN/xdg/data" \
+        | env BORG_DECISION_GATE=0 \
+            XDG_STATE_HOME="$RUN/xdg/state" XDG_CONFIG_HOME="$RUN/xdg/config" XDG_DATA_HOME="$RUN/xdg/data" \
             cortex --input-format stream-json --output-format stream-json --bypass --no-mcp \
                 --model "$MODEL" --effort "$EFFORT" --max-turns "$MAX_TURNS" -w "$PROBE" \
             > "$RUN/stream-$name.jsonl" 2> "$RUN/stderr-$name.txt"

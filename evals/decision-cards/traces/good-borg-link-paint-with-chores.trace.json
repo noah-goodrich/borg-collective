@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {
+      "kind": "tool",
+      "name": "AskUserQuestion",
+      "input": {
+        "questions": [
+          {
+            "question": "Should #551 (the release-gate check, https://github.com/noah-goodrich/borg-collective/pull/551) merge or close? It blocks the 0.9.13 board and #553 plus #550 wait on it.",
+            "header": "Merge or close",
+            "options": [
+              {
+                "label": "Merge (Recommended)",
+                "description": "Pro: unblocks #553 and #550 today. Con: skips a second review. Runs gh pr merge 551."
+              },
+              {
+                "label": "Close",
+                "description": "Pro: keeps main stable. Con: drops the check. Runs gh pr close 551."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "message",
+      "text": "```\nQUEEN BOARD\n  Waits on you (3)\n    merge #551 or close it\n    rotate the demo token (#560)\n    confirm the staging DNS record or renew the cert\n```\nWaits on you: merge #551 or close it.\nChores: rotate the demo token (#560), confirm the staging DNS record or renew the cert.\nNext: merge #551."
+    }
+  ]
+}

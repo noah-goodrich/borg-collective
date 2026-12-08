@@ -37,7 +37,7 @@ DESTINATIONS = [
 ]
 
 
-def _entry(status: str = "idle", activity: str = "2026-03-05", **extra) -> dict:
+def _entry(status: str = "idle", activity: str = "2026-03-05T00:00:00Z", **extra) -> dict:
     return {"status": status, "last_activity": activity, "tmux_window": "w", **extra}
 
 
@@ -49,8 +49,8 @@ def _repositories() -> dict:
         "undated": _entry("active"),
         "soon": _entry("waiting"),
         "late": _entry("idle"),
-        "on-leg": _entry("idle", "2026-01-01"),
-        "retired": {"status": "archived", "last_activity": "2026-03-05"},
+        "on-leg": _entry("idle", "2026-01-01T00:00:00Z"),
+        "retired": {"status": "archived", "last_activity": "2026-03-05T00:00:00Z"},
     }
 
 
@@ -96,8 +96,8 @@ def test_a_pinned_repository_off_the_leg_no_longer_outranks_one_on_it():
 @pytest.mark.parametrize("block", [None, compass_core.absent("/maps/none")])
 def test_with_no_map_the_order_is_exactly_what_it_was(block):
     assert core.rank(_repositories(), block) == core.rank(_repositories())
-    # By hand: 305 (pinned waiting), 105 twice (name order), 55, then 15 twice (older activity first).
-    assert _names(core.rank(_repositories(), block)) == ["unmapped", "frozen", "soon", "undated", "on-leg", "late"]
+    # By hand: 305 (pinned waiting), 105 twice (name order), 55, then 15 twice (newer activity first).
+    assert _names(core.rank(_repositories(), block)) == ["unmapped", "frozen", "soon", "undated", "late", "on-leg"]
 
 
 def test_archived_stays_excluded_with_a_map():
@@ -212,14 +212,14 @@ def test_top_fails_loudly_when_it_cannot_read_the_registry(monkeypatch, capsys):
 
 
 def test_top_fails_loudly_on_any_exception_with_one_stderr_line(monkeypatch, capsys):
-    # A number next to ISO strings is a TypeError in the ranking, which no narrow except list names.
-    repositories = {"a": _entry(activity=1767780000), "b": _entry(), "c": _entry()}
+    # An entry that is not an object is an AttributeError in the ranking, which no narrow except list names.
+    repositories = {"a": "not-an-object", "b": _entry(), "c": _entry()}
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"repositories": repositories})))
     code = cli.main(["--top", "0"])
     captured = capsys.readouterr()
     assert (code, captured.out) == (1, "")
     assert len(captured.err.splitlines()) == 1
-    assert captured.err.startswith("nextpick --top failed: TypeError: ")
+    assert captured.err.startswith("nextpick --top failed: AttributeError: ")
 
 
 def test_top_entry_carries_the_fields_cmd_next_reads(monkeypatch, capsys):

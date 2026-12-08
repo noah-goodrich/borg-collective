@@ -63,6 +63,30 @@ def test_last_user_text_skips_tool_results_meta_and_compact_summaries():
     assert precompact.last_user_text(lines) == "the real last one"
 
 
+def test_last_user_text_keeps_coordinator_peer_and_continuation_instructions():
+    """PreCompact summarises the work in progress, so an instruction another producer sent is the last user text. Only
+    the decision gate (`strict`) refuses such entries as a prompt."""
+    older = _user("older human prompt", origin={"kind": "human"})
+    for kind in ("coordinator", "peer", "auto-continuation", "task-notification"):
+        lines = [older, _user(f"instruction from {kind}", origin={"kind": kind})]
+        assert precompact.last_user_text(lines) == f"instruction from {kind}"
+    assert precompact.last_user_text([older, _user("<task-notification>x</task-notification>")]).startswith("<task-")
+
+
+def test_user_prompt_text_strict_refuses_harness_injected_entries():
+    for raw in (
+        _user("x", origin={"kind": "coordinator"}),
+        _user("x", origin={"kind": "peer"}),
+        _user("<task-notification>x</task-notification>"),
+        _user([{"type": "text", "text": "<system-reminder>x</system-reminder>"}]),
+    ):
+        entry = json.loads(raw)
+        assert precompact.user_prompt_text(entry, strict=True) == ""
+        assert precompact.user_prompt_text(entry) != ""
+    typed = json.loads(_user("typed", origin={"kind": "human"}))
+    assert precompact.user_prompt_text(typed, strict=True) == "typed"
+
+
 def test_last_user_text_joins_text_blocks_and_is_empty_without_any():
     assert precompact.last_user_text([_user([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}])]) == "a\nb"
     assert precompact.last_user_text([]) == ""

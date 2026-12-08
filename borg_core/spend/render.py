@@ -44,6 +44,7 @@ def render(report: dict, session: str) -> str:
         f"{req['main']} requests  [{_models(report['main']['models'])}]",
         f"  agents         {_usd(report['agents']['cost'])}  {_pct(report['agents']['share'])}  "
         f"{req['agents']} requests  [{_models(report['agents']['models'])}]",
+        f"  active hours   {report['active_hours']}",
         "  cost parts",
         *(f"    {PART_LABELS[p]:<16} {_usd(report['parts'][p])}" for p in PARTS),
         f"  PRs opened     {len(report['prs'])}",

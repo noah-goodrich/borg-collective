@@ -50,22 +50,27 @@ Rank becomes waiting < active < open < idle, newest first within a rank.
 **Three slices, each its own PR.**
 - **S1 — expand.** A pure deriver plus an I/O shell (clean-arch Domain list). `borg link`, `nextpick` and the arrival brief read derived values; `open` joins `STATUS_WORDS`; pane liveness replaces `reap_overlay` on the read path. Every zsh reader of the stored fields (`cmd_ls`, `cmd_status`, `_borg_do_switch`, `cmd_next`, `cmd_tidy`, `_borg_orchestrator_context`, `lib/desktop.zsh`, the `lib/registry.zsh` overlay mirror) is routed through the deriver or deleted as dead. The truth test lands here.
 - **S2 — migrate.** Stop the writes: `last_activity` and `has_uncommitted_changes` in the Stop, SessionStart and notify hooks; `borg_registry_set_status`'s timestamp; the add/scan/setup seeds; the zsh status reaper's write. The sweep sends `/borg-link-up` with an argument that stamps the auto-checkpoint marker. Plugin release.
-- **S3 — contract.** `borg tidy --stale-state [--dry-run]`, backed up like `--cairn-leftovers`: strips the three fields from registry entries, removes legacy `<repo>/.borg/state.json` files git does not track, and removes central `projects/<key>` entries for unregistered paths. `read_state` and every direct reader drop the legacy path. `docs/state-census.md` updated.
+- **S3 — contract.** `borg tidy --stale-state [--dry-run]`, backed up like `--cairn-leftovers`: strips the three fields from registry entries, removes legacy `<repo>/.borg/state.json` files git does not track, and removes central `projects/<key>` entries for unregistered paths. `read_state` and every direct reader drop the legacy path. `docs/state-census.md` updated. Also deleted: the read-path reap helpers S2 left with no production caller (`borg_registry_with_state`, `borg_reap_overlay` and both `_borg_live_windows` in `lib/`; `_borg_should_reap` in `lib/reaper.sh`; `reap_overlay`, `should_reap`, `window_is_live` and `apply_reap` in `borg_core/link`) with their tests.
 
 ## Acceptance criteria
 
 - [ ] **AC1 — Dirty from git.** The repository page, the arrival brief and repository-scope `borg link --json` report a count equal to `git status --porcelain | wc -l` for that path at render time; a non-git path reads "not a git repo", never 0.
   - Verify: `borg link <repo> --json` vs `git -C <path> status --porcelain | wc -l` on dbt and snowflake-permissions; truth-test cases.
+  - Evidence: `pytest:borg_core/link/test_truth.py`
 - [ ] **AC2 — Open regardless of window name.** A row whose path holds a live agent pane shows `open` (or `active`/`waiting` per the hook), whatever the window is named; with no live pane it shows `idle` whatever a hook last wrote.
   - Verify: truth-test case with a mismatched window name; live `tmux list-panes -a -F '#{pane_current_path} #{pane_current_command}'` agrees with the board.
+  - Evidence: `pytest:borg_core/link/test_truth.py`
 - [ ] **AC3 — Newest first.** The board and WAITING ON YOU order newest first within each status rank, on derived last-touched.
   - Verify: truth-test case.
+  - Evidence: `pytest:borg_core/link/test_truth.py`
 - [ ] **AC4 — One owner per fact.** After S3 no registry entry holds `status`, `last_activity` or `has_uncommitted_changes`; central state holds only hook-owned facts (last hook event, `waiting_reason`, `notify_origin`, `claude_session_id`); nothing reads or writes the legacy `<repo>/.borg/state.json`; `docs/state-census.md` matches.
   - Verify: `jq '[.repositories[] | keys[] | select(. == "status" or . == "last_activity" or . == "has_uncommitted_changes")] | length'` on the registry is 0; `grep -rn "\.borg/state.json"` over `borg_core lib hooks bin borg.zsh` finds no reader; `tests/state_census.bats` passes.
 - [ ] **AC5 — A sweep is not activity.** A usage-watch sweep leaves every row's last-touched unchanged.
   - Verify: truth-test case writes a marked checkpoint and runs the Stop hook, then compares last-touched before and after.
+  - Evidence: `pytest:borg_core/link/test_truth.py`
 - [ ] **AC6 — Truth test and regression.** `borg_core/link/test_truth.py` builds real temporary git repos (clean, dirty, untracked-only, no commits, not a repo), a fake pane listing and stale state files that claim the opposite, and asserts AC1–AC3 and AC5 plus "never" only when there is no git history and no checkpoint. It runs in `make test`, is shown red on `dd2372a` in S1's PR, and is green after. `make test` and `make lint` pass; the Queen `--local` fork pin stays `[]`; the repository-scope pin grows by exactly one `git status` argv; `test_screen_contract.py` stays green.
   - Verify: CI; the red run on `dd2372a` quoted in the S1 PR body.
+  - Evidence: `pytest:borg_core/link/test_truth.py`
 
 ## Non-Goals
 

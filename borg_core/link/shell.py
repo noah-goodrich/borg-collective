@@ -575,8 +575,8 @@ def read_git_identity(repository_path: str | None, resolved_paths: list[tuple[st
     """What git says this ONE directory is: `{kind, branch, worktree_of}` (see `worktree.identity`).
 
     READ FROM THE FILES, NOT BY FORKING GIT, and that is a measured contract and not a taste: `--local` on a
-    repository page forks exactly `git remote get-url origin` and `tmux list-windows` (docs/agents/commands.md,
-    `_grid`'s docstring, test_grid's exact-argv case), and a page that states a branch must not be what breaks that.
+    repository page forks exactly `git remote get-url origin`, one `git status` (the dirty count) and `tmux
+    list-panes -a` (docs/agents/commands.md, test_grid's exact-argv case); a branch must not be what breaks that.
     The git dir's `commondir` file (present in a linked worktree's git dir, relative to it) names the shared
     common dir -- the value `borg add` stores as the registry's `repo` -- and `HEAD` is `ref: refs/heads/<name>`
     on a branch. Both are plain text git itself writes, and both degrade quietly: an unreadable layout answers

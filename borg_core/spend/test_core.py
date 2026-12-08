@@ -434,3 +434,25 @@ def test_a_call_that_ran_before_the_question_was_shown_is_the_cause():
     assert core.classify_cold(serial, _req("10:25:00", "10:25:01"), []) == "long tool call (Bash:test)"
     slept = _req("10:00:00", "10:00:10", [("Bash:wait-ci", 1200.0), ("ExitPlanMode", 40000.0)])
     assert core.classify_cold(slept, _req("21:00:00", "21:00:01"), []) == core.HOURS
+
+
+def _hour_req(ts: str, agent: bool = False) -> core.Request:
+    when = parse.parse_ts(ts)
+    return core.Request("k", agent, "", "claude-opus-4-5", when, when, 0, 1, 0, 0, 0, (), ())
+
+
+def test_active_hours_counts_distinct_utc_hours_of_main_requests():
+    reqs = [
+        _hour_req("2026-11-27T10:05:00Z"),
+        _hour_req("2026-11-27T10:59:59Z"),
+        _hour_req("2026-11-27T11:00:00Z"),
+        _hour_req("2026-11-28T10:30:00Z"),
+        _hour_req("2026-11-27T15:00:00Z", agent=True),
+    ]
+    assert core.active_hours(reqs) == 3
+    assert core.active_hours([]) == 0
+
+
+def test_the_report_and_page_carry_active_hours(report):
+    assert report["active_hours"] >= 1
+    assert f"  active hours   {report['active_hours']}\n" in render.render(report, "s") + "\n"

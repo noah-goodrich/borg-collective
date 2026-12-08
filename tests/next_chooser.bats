@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
 # CHARACTERISATION of `borg next --switch` against a populated registry. Pins which window
 # _borg_do_switch targets BEFORE the chooser work changes cmd_next, so any ordering drift is red.
-# Scores (borg.zsh cmd_next jq): pinned +200, waiting +100, active +50, idle +10, null
-# last_activity -50, non-empty tmux_window +5; archived excluded; sort_by(-score, last_activity).
+# Scores (borg.zsh cmd_next jq): pinned +200, waiting +100, active +50, open +30, idle +10, null
+# last_activity -50, non-empty tmux_window +5; archived excluded; ties newest last_activity first
+# (derive-dont-store S1; it was oldest first, so the tied pair's roles swapped in every case below).
 
 load test_helper/setup
 
@@ -33,6 +34,7 @@ case "$1" in
     list-windows)
         printf '%s\n' $TMUX_MOCK_WINDOWS ;;
     list-panes)
+        [[ " $* " == *" -a "* ]] && { printf '%s\n' "${TMUX_MOCK_PANES:-}"; exit 0; }
         echo "0 %1" ;;
     display-message)
         echo "${TMUX_MOCK_CURRENT:-mock-window}" ;;
@@ -47,26 +49,50 @@ _selected() {
     grep "tmux select-window" "$TRACE" | sed 's/.*-t borg://'
 }
 
+# `_owned <name> [<iso date>] [live]`: a directory for the row; with a date, one commit dated then (its derived
+# last activity); with `live`, a `claude` pane in it (`tmux list-panes -a`), which keeps its hook word.
+_owned() {
+    local dir="${BATS_TEST_TMPDIR}/p/$1"
+    mkdir -p "$dir"
+    if [ -n "${2:-}" ]; then
+        git -C "$dir" init -q
+        GIT_AUTHOR_DATE="$2" GIT_COMMITTER_DATE="$2" git -C "$dir" commit -q --allow-empty -m "$1"
+    fi
+    [ "${3:-}" != live ] || TMUX_MOCK_PANES+=$'claude\t'"$dir"$'\n'
+    export TMUX_MOCK_PANES
+    printf '%s' "$dir"
+}
+
+# Status and last activity are DERIVED (derive-dont-store S1, borg_core/link/facts.py): the registry carries no
+# date, and `_owned` gives each row the commit and pane that own them.
 _write_registry() {
     local extra="$1"
+    TMUX_MOCK_PANES=""
+    _owned wait-new "2026-10-04T10:00:00Z" live > /dev/null
+    _owned wait-old "2026-09-01T10:00:00Z" live > /dev/null
+    _owned act "2026-10-05T10:00:00Z" live > /dev/null
+    _owned idle "2026-10-05T11:00:00Z" > /dev/null
+    _owned never > /dev/null
+    _owned arch-pin "2026-10-05T12:00:00Z" > /dev/null
+    local p="${BATS_TEST_TMPDIR}/p"
     cat > "$BORG_REGISTRY" <<JSON
 {"repositories": {
-  "wait-new": {"path":null,"status":"waiting","tmux_window":"w-new","last_activity":"2026-10-04T10:00:00Z"},
-  "wait-old": {"path":null,"status":"waiting","tmux_window":"w-old","last_activity":"2026-09-01T10:00:00Z"},
-  "act":      {"path":null,"status":"active","tmux_window":"w-act","last_activity":"2026-10-05T10:00:00Z"},
-  "idle":     {"path":null,"status":"idle","tmux_window":"w-idle","last_activity":"2026-10-05T11:00:00Z"},
-  "never":    {"path":null,"status":"idle"},
-  "arch-pin": {"path":null,"status":"archived","pinned":true,"tmux_window":"w-pin","last_activity":"2026-10-05T12:00:00Z"}
+  "wait-new": {"path":"$p/wait-new","status":"waiting","tmux_window":"w-new"},
+  "wait-old": {"path":"$p/wait-old","status":"waiting","tmux_window":"w-old"},
+  "act":      {"path":"$p/act","status":"active","tmux_window":"w-act"},
+  "idle":     {"path":"$p/idle","status":"idle","tmux_window":"w-idle"},
+  "never":    {"path":"$p/never","status":"idle"},
+  "arch-pin": {"path":"$p/arch-pin","status":"archived","pinned":true,"tmux_window":"w-pin"}
   $extra
 }}
 JSON
 }
 
-@test "next --switch: tied top scores go to the OLDEST last_activity; archived pin is excluded" {
+@test "next --switch: tied top scores go to the NEWEST last_activity; archived pin is excluded" {
     _write_registry ""
     run zsh "$BORG" next --switch
     [ "$status" -eq 0 ]
-    [ "$(_selected)" = "w-old" ]
+    [ "$(_selected)" = "w-new" ]
 }
 
 @test "next --switch: a pinned repository outranks a waiting tie" {
@@ -84,9 +110,9 @@ _last_row() {
     _write_registry ""
     run zsh "$BORG" next --pick 1
     [ "$status" -eq 0 ]
-    [ "$(_selected)" = "w-old" ]
+    [ "$(_selected)" = "w-new" ]
     _last_row | jq -e '.chooser == true and .scripted == true and .switch == false and .shown == false
-        and .rec == "wait-old" and .opened == "wait-old" and .opened_after_s == 0
+        and .rec == "wait-new" and .opened == "wait-new" and .opened_after_s == 0
         and (.top3 | length) == 3 and (.ts | type) == "string" and has("session") and has("active")'
 }
 
@@ -94,8 +120,8 @@ _last_row() {
     _write_registry ""
     run zsh "$BORG" next --pick 2
     [ "$status" -eq 0 ]
-    [ "$(_selected)" = "w-new" ]
-    _last_row | jq -e '.rec == "wait-old" and .opened == "wait-new"'
+    [ "$(_selected)" = "w-old" ]
+    _last_row | jq -e '.rec == "wait-new" and .opened == "wait-old"'
 }
 
 @test "next --pick 99: out of range dies non-zero and switches nothing" {
@@ -124,7 +150,7 @@ _last_row() {
     _write_registry ""
     run zsh "$BORG" next < /dev/null
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Next up: wait-old"* ]]
+    [[ "$output" == *"Next up: wait-new"* ]]
     _last_row | jq -e '.chooser == false and .switch == false and .rec == null and .opened == null'
 }
 
@@ -158,17 +184,17 @@ _chooser() {
     _chooser $'\n'
     [ "$status" -eq 0 ]
     [[ "$output" == *"WHERE COULD YOUR FOCUS GO?"* ]]
-    [ "$(_selected)" = "w-old" ]
+    [ "$(_selected)" = "w-new" ]
     _last_row | jq -e '.chooser == true and .scripted == false and .switch == false and .shown == false
-        and .rec == "wait-old" and .opened == "wait-old" and (.opened_after_s | type) == "number"'
+        and .rec == "wait-new" and .opened == "wait-new" and (.opened_after_s | type) == "number"'
 }
 
 @test "chooser (forced tty): 2 opens the second row, rec stays the top" {
     _write_registry ""
     _chooser "2"
     [ "$status" -eq 0 ]
-    [ "$(_selected)" = "w-new" ]
-    _last_row | jq -e '.scripted == false and .rec == "wait-old" and .opened == "wait-new"'
+    [ "$(_selected)" = "w-old" ]
+    _last_row | jq -e '.scripted == false and .rec == "wait-new" and .opened == "wait-old"'
 }
 
 @test "chooser (forced tty): q quits with no switch and a null opened" {
@@ -177,7 +203,7 @@ _chooser() {
     [ "$status" -eq 0 ]
     [ -z "$(_selected)" ]
     _last_row | jq -e '.chooser == true and .scripted == false and .opened == null
-        and .opened_after_s == null and .rec == "wait-old"'
+        and .opened_after_s == null and .rec == "wait-new"'
 }
 
 @test "chooser (forced tty): two out-of-range keys quit without switching" {
@@ -192,7 +218,7 @@ _chooser() {
     _write_registry ""
     BORG_NEXT_FORCE_TTY=1 run zsh "$BORG" next --pick 1 < /dev/null
     [[ "$output" != *"WHERE COULD YOUR FOCUS GO?"* ]]
-    [ "$(_selected)" = "w-old" ]
+    [ "$(_selected)" = "w-new" ]
 }
 
 _break_rows_call() {
@@ -211,7 +237,7 @@ PYEOF
     _break_rows_call
     run bash -c 'printf "" | BORG_NEXT_FORCE_TTY=1 zsh "$1" next --local' _ "$BORG"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Next up: wait-old"* ]]
+    [[ "$output" == *"Next up: wait-new"* ]]
     [[ "$output" != *"All clear"* ]]
     _last_row | jq -e '.chooser == false and .switch == false and .opened == null'
 }
@@ -245,7 +271,7 @@ _log_count() {
     _write_registry ""
     run bash -c "zsh \"$BORG\" next --rows --json --local --all 2>/dev/null"
     [ "$status" -eq 0 ]
-    printf "%s" "$output" | jq -e "(.rows | length) == 2 and .rec == \"wait-old\" and .suggestion == null
+    printf "%s" "$output" | jq -e "(.rows | length) == 2 and .rec == \"wait-new\" and .suggestion == null
         and .quiet == [\"act\",\"idle\",\"never\"] and .degraded == null
         and (.rows[0] | keys | sort) == [\"age\",\"card\",\"item\",\"n\",\"next_step\",\"owner\",\"project\",\"ready\",\"ref\",\"status\",\"url\",\"waiting_reason\"]
         and (.rows[0] | .next_step == \"reply to session\" and .owner == \"YOU\" and (.ready | startswith(\"✔\")))"
@@ -255,12 +281,12 @@ _log_count() {
 
 @test "next --open p --chosen: switches and logs an unscripted chooser row" {
     _write_registry ""
-    run zsh "$BORG" next --open wait-new --chosen
+    run zsh "$BORG" next --open wait-old --chosen
     [ "$status" -eq 0 ]
-    [ "$(_selected)" = "w-new" ]
+    [ "$(_selected)" = "w-old" ]
     [ "$(_log_count)" = "1" ]
-    _last_row | jq -e ".chooser == true and .scripted == false and .opened == \"wait-new\"
-        and .rec == \"wait-old\" and .shown == false and .opened_after_s == null and .switch == false"
+    _last_row | jq -e ".chooser == true and .scripted == false and .opened == \"wait-old\"
+        and .rec == \"wait-new\" and .shown == false and .opened_after_s == null and .switch == false"
 }
 
 @test "next --open p --chosen --shown: shown is true" {
@@ -299,7 +325,7 @@ _log_count() {
     [ "$status" -eq 0 ]
     [ -z "$(_selected)" ]
     [ "$(_log_count)" = "1" ]
-    _last_row | jq -e ".chooser == true and .scripted == false and .opened == null and .rec == \"wait-old\"
+    _last_row | jq -e ".chooser == true and .scripted == false and .opened == null and .rec == \"wait-new\"
         and .shown == false"
 }
 
@@ -370,11 +396,11 @@ GHEOF
     _chooser $'\n'
     [ "$status" -eq 0 ]
     [[ "$output" == *"repository · item"*"next step"*"owner"*"ready"* ]]
-    [[ "$output" == *"wait-old · session"*"reply to session"*"YOU"*"✔"* ]]
+    [[ "$output" == *"wait-new · session"*"reply to session"*"YOU"*"✔"* ]]
     [[ "$output" == *"+3 quiet: act, idle, never"* ]]
-    [ "$(_selected)" = "w-old" ]
+    [ "$(_selected)" = "w-new" ]
     _chooser "2"
-    [ "$(_selected | tail -n 1)" = "w-new" ]
+    [ "$(_selected | tail -n 1)" = "w-old" ]
 }
 
 @test "next --rows --json: carries hidden counts, and --all zeroes them" {
@@ -393,24 +419,26 @@ GHEOF
 # ONE STATE OVERLAY. `borg link` and `borg next` used to read the registry through two implementations (the
 # Python overlay vs the zsh borg_registry_with_state), so "what waits on me" could differ between them. Both now
 # consume borg_core.link.overlay. The fixture is the shape the two readers were supposed to agree on: the REGISTRY
-# says idle and a fresh state.json says waiting, one repository per liveness path (live window, window under the
-# short name, dead window with a recent timestamp is kept by age).
+# says idle and a fresh state.json says waiting. RE-POINTED in derive-dont-store S1: liveness is a live agent pane
+# in the directory, not a window, so there is one repository per form of the agent-pane predicate (`claude`,
+# `cortex`, and Claude Code's semver process name, the last in a subdirectory) and no window matches any of them.
 @test "link's waiting rows and next --rows --json rows are the same rows, session rows included" {
-    local now
+    local now p="${BATS_TEST_TMPDIR}/p"
     now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    mkdir -p "${BATS_TEST_TMPDIR}/p/live/.borg" "${BATS_TEST_TMPDIR}/p/short/.borg" "${BATS_TEST_TMPDIR}/p/fresh/.borg"
+    mkdir -p "$p/live/.borg" "$p/short/.borg" "$p/fresh/.borg" "$p/fresh/src"
     for n in live short fresh; do
         printf '{"status":"waiting","last_activity":"%s","waiting_reason":"needs you"}' "$now" \
-            > "${BATS_TEST_TMPDIR}/p/$n/.borg/state.json"
+            > "$p/$n/.borg/state.json"
     done
     cat > "$BORG_REGISTRY" <<JSON
 {"repositories": {
-  "live":  {"path":"${BATS_TEST_TMPDIR}/p/live","status":"idle"},
-  "short": {"path":"${BATS_TEST_TMPDIR}/p/short","status":"idle","tmux_window":"s-win"},
-  "fresh": {"path":"${BATS_TEST_TMPDIR}/p/fresh","status":"idle","tmux_window":"gone"}
+  "live":  {"path":"$p/live","status":"idle"},
+  "short": {"path":"$p/short","status":"idle","tmux_window":"s-win"},
+  "fresh": {"path":"$p/fresh","status":"idle","tmux_window":"gone"}
 }}
 JSON
-    export TMUX_MOCK_WINDOWS="live s-win"
+    export TMUX_MOCK_WINDOWS="unrelated"
+    export TMUX_MOCK_PANES=$'claude\t'"$p/live"$'\ncortex\t'"$p/short"$'\n2.1.300\t'"$p/fresh/src"
     run bash -c "zsh \"$BORG\" next --rows --json --local 2>/dev/null"
     [ "$status" -eq 0 ]
     local next_rows="$output"

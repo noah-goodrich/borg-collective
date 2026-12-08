@@ -1,0 +1,5 @@
+{"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "what is open?"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": {"questions": []}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "ok"}]}}
+{"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Asked you above.\n\n## Needs Noah\n- #97, close or restate scope\n"}]}}

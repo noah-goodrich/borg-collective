@@ -444,6 +444,26 @@ if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-precompact-checkpoint.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-precompact-checkpoint.sh"
 fi
 
+# borg-decision-gate.sh (Stop) is a thin wrapper like the two above: it finds borg_core, is copied WITHOUT the
+# "borg on PATH" guard, and is silent and fail-open on any miss. It blocks a final message that asks Noah to decide
+# as plain text when the turn made no AskUserQuestion call (once, never twice in a row), and passes a /borg-link
+# paint's own Waits on you block inside a fence (the rest of the reply is judged). Fires in every session.
+# tests/decision_gate.bats.
+_copy_if_changed "$HOOKS_SRC/borg-decision-gate.sh" "$HOOKS_DST/borg-decision-gate.sh" "hooks/borg-decision-gate.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-decision-gate.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-decision-gate.sh"
+fi
+
+# borg-chores-gate.sh (PreToolUse, Bash) is a thin wrapper like the ones above: it finds borg_core, is copied WITHOUT the
+# "borg on PATH" guard, and allows on any miss. For nanoprobes only, in borg repositories only, it denies the first
+# `git push` or `gh pr create` once unless `borg chores run` ran; the retry passes. BORG_CHORES_GATE=0 turns it off and
+# =dry only logs. Cheap bash path first: a main session or a payload with no push/pr/chores exits before python.
+# tests/chores_gate.bats, borg_core/chores/test_gate.py.
+_copy_if_changed "$HOOKS_SRC/borg-chores-gate.sh" "$HOOKS_DST/borg-chores-gate.sh" "hooks/borg-chores-gate.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-chores-gate.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-chores-gate.sh"
+fi
+
 # ── Phase 3: Agent definition ─────────────────────────────────────────────────
 
 _info "Phase 3: Agents"
@@ -541,6 +561,16 @@ HOOKS_JSON='{
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-decision-gate.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Notification": [
@@ -593,6 +623,16 @@ HOOKS_JSON='{
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/pre-commit-remind.sh",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-chores-gate.sh",
+            "timeout": 5
           }
         ]
       },

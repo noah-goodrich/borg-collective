@@ -1,0 +1,21 @@
+# Native names borg depends on. One term per line; blank lines and # comments are ignored.
+# Source: docs/research/2026-12-03-claude-native-vs-bespoke/recommendation.md (Canary list), PR #586.
+# `borg canary` flags a changelog line that names one of these AND is a Removed, Deprecated, Renamed,
+# Unshipped or Changed line. Matching is case-sensitive fixed-string. Add a term when borg starts depending on a native name.
+CronCreate
+SendMessage
+ListAgents
+SubagentHandback
+last_assistant_message
+PreCompact
+PreToolUse
+rate_limits
+--bare
+--max-budget-usd
+--resume
+claude plugin eval
+Workflow tool
+Agent model
+Agent effort
+/simplify
+/code-review

@@ -52,17 +52,13 @@ TSV_EMPTY_SENTINEL = "-"
 # `summary` now comes from the latest checkpoint (PR #329); stays 2: the key was already nullable, nothing narrowed.
 DOCUMENT_VERSION = 2
 
-# The human table's three-key sort (repository_sort_key) ranks status ascending: waiting < active <
-# idle. See repository_sort_key's docstring for the full writeup of all four judgment calls baked in.
-_STATUS_RANK = {"waiting": 0, "active": 1, "idle": 2}
+# The human table's sort (repository_sort_key) ranks status ascending: waiting < active < open < idle
+# (docs/plans/directives/2026-12-02-derive-dont-store.md). `open` is a live agent pane at its prompt.
+_STATUS_RANK = {"waiting": 0, "active": 1, "open": 2, "idle": 3}
 
-# Catches archived rows AND any truly-unknown status -- both fall into jq's `else 3` bucket at
-# borg.zsh:303-310; do not give archived its own rank without re-deriving the whole sort.
-_OTHER_STATUS_RANK = 3
-
-# The third sort key's substitute for a jq-falsy last_activity (missing, JSON null, or false). An
-# empty string is jq-truthy and is therefore NOT replaced -- see repository_sort_key's docstring.
-_NO_ACTIVITY_SENTINEL = "0"
+# Catches archived rows AND any truly-unknown status; do not give archived its own rank without
+# re-deriving the whole sort.
+_OTHER_STATUS_RANK = 4
 
 _HEADING_PREFIX = re.compile(r"^#* *")
 
@@ -425,7 +421,7 @@ def _frontmatter_title(rest: list[str]) -> str:
     `---` or `...`; unclosed, everything is body (never "---"). Then: first `#` line, else `title:`, else first
     non-blank body line, else ""."""
     end = next((i for i, ln in enumerate(rest) if ln.rstrip() in ("---", "...")), None)
-    front, body = ([], rest) if end is None else (rest[:end], rest[end + 1:])
+    front, body = ([], rest) if end is None else (rest[:end], rest[end + 1 :])
     heads = [ln for ln in body if ln.startswith("#")]
     titles = [ln[6:].strip().strip("\"'").strip() for ln in front if ln.startswith("title:")]
     prose = [ln.strip() for ln in body if ln.strip() not in ("", "---", "...")]
@@ -748,28 +744,21 @@ def jq_interp(value: object) -> str:
 format_iso = timefmt.epoch_to_iso
 
 
-def repository_sort_key(entry: dict) -> tuple[int, int, str]:
-    """The human table's three-key sort, ported from the jq at borg.zsh:303-310 (byte-identical text
-    also at :255-262 and :543-550): pinned first, then waiting < active < idle < other, then
-    last_activity ascending as a raw string compare.
+def repository_sort_key(entry: dict) -> tuple[int, int, int, int]:
+    """The human table's sort: pinned first, then waiting < active < open < idle < other, then the
+    newest last touch first, with a row that was never touched (or carries an unparseable time) last.
 
-    Four judgment calls, all deliberate:
-      (a) `pinned` uses `is True`, NOT truthiness -- jq's `.value.pinned == true` treats the STRING
-          "true" and the number 1 as unpinned.
-      (b) All THREE keys are ASCENDING -- never reverse=True, never a negated key. last_activity
-          ascending means OLDEST FIRST, which looks like a bug and is not. cmd_next
-          (borg.zsh:1029-1030) uses a DIFFERENT direction-mixed sort; do not copy it here.
-      (c) last_activity is compared as a RAW STRING (lexicographic ISO), never converted to an
-          epoch -- the "0" sentinel only sorts first because "0" < "2".
-      (d) The sentinel substitutes only for jq-falsy values (JSON null / false / a missing key). An
-          EMPTY STRING is truthy in jq, so "" passes through as "" and sorts before "0".
+    `last_activity` is the DERIVED last touch (link.derive), so newest first is the order a reader
+    scans for "what moved". It used to be ascending, a parity port of the old jq that put the
+    oldest row on top (docs/plans/directives/2026-12-02-derive-dont-store.md, AC3).
+    `pinned` uses `is True`, NOT truthiness: the STRING "true" and the number 1 are unpinned, as
+    jq's `.value.pinned == true` reads them.
     """
     pinned = 0 if entry.get("pinned") is True else 1
     rank = _STATUS_RANK.get(str(entry.get("status")), _OTHER_STATUS_RANK)
     activity = entry.get("last_activity")
-    if activity is None or activity is False:
-        activity = _NO_ACTIVITY_SENTINEL
-    return (pinned, rank, str(activity))
+    epoch = iso_to_epoch(activity) if isinstance(activity, str) else None
+    return (pinned, rank, 1 if epoch is None else 0, -(epoch or 0))
 
 
 def public_entry(entry: dict, now_epoch: int) -> dict:
@@ -808,7 +797,7 @@ def order_repositories(repositories: dict[str, dict]) -> list[str]:
     """The display order for `repositories`, mirroring jq's stable sort_by.
 
     Python's sort is stable, reproducing jq's stable sort_by falling back to registry insertion
-    order on a full three-key tie.
+    order on a full tie.
     """
     return sorted(repositories, key=lambda name: repository_sort_key(repositories[name]))
 

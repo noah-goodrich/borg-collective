@@ -3,10 +3,9 @@
 NO I/O OF ANY KIND -- no filesystem, no subprocess, no network, no clock. Callers pass in the registry
 repositories dict (and timestamps) that someone else read. `test_core.py` pins the purity by AST import walk.
 
-`rank` reproduces borg.zsh's `cmd_next` jq pipeline exactly, including the quirks of jq's `sort_by`:
-it is STABLE, `to_entries` walks object keys in sorted (codepoint) order so equal (score, last_activity)
-pairs fall back to name order, and a null `last_activity` is coerced to "" by `// ""` so it sorts BEFORE
-any real timestamp among equal scores.
+`rank` orders by score, then the newest derived last touch first (AC3 of the derive-dont-store directive). It was
+a port of `cmd_next`'s jq: the sort is STABLE and walks names in sorted (codepoint) order, so equal (score, last
+touch) pairs fall back to name order; a row with no last touch sorts after every dated one.
 """
 
 from __future__ import annotations
@@ -39,6 +38,8 @@ def _score(entry: dict[str, Any]) -> int:
         score += 100
     elif status == "active":
         score += 50
+    elif status == "open":
+        score += 30
     elif status == "idle":
         score += 10
     if entry.get("last_activity") is None:
@@ -75,10 +76,15 @@ def rank(repositories: dict[str, dict[str, Any]], compass: dict[str, Any] | None
                 "repo": _or(entry.get("repo"), ""),
             }
         )
-    items.sort(
-        key=lambda item: (*compass_core.leg_priority(compass, item["name"]), -item["score"], item["last_activity"])
-    )
+    items.sort(key=lambda item: (*compass_core.leg_priority(compass, item["name"]), -item["score"], *_newest(item)))
     return items
+
+
+def _newest(item: dict[str, Any]) -> tuple[int, int]:
+    """Newest derived last touch first, a row never touched last (docs/plans/directives/2026-12-02-derive-dont-store.md
+    AC3). It used to be ascending, cmd_next's jq order, which put the oldest session on top of a tie."""
+    epoch = link_core.iso_to_epoch(item["last_activity"] or None)
+    return (1, 0) if epoch is None else (0, -epoch)
 
 
 # JUSTIFICATION: the row is a flat record of eleven independent facts; keyword-only keeps call sites honest.
@@ -383,8 +389,13 @@ def _plan_rows(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _checkpoint_row(item: dict[str, str]) -> dict[str, Any]:
-    """The row one checkpoint item earns: `next_step` is the text cut to NEXT_STEP_MAX, `detail` is all of it."""
-    return {
+    """The row one checkpoint item earns: `next_step` is the text cut to NEXT_STEP_MAX, `detail` is all of it.
+
+    A decision-card wait (`recon.core._wait_entry`) has a one-line title as its text and adds `decision_card`, the
+    whole card. `detail` stays the one-line title, because the pages and the brief read `detail`; only the chooser
+    preview reads the body, from `decision_card`.
+    """
+    row: dict[str, Any] = {
         "item": "",
         "next_step": _truncate(item["text"]),
         "detail": item["text"],
@@ -392,6 +403,9 @@ def _checkpoint_row(item: dict[str, str]) -> dict[str, Any]:
         "ready": "",
         "ref": None,
     }
+    if item.get("decision_card"):
+        row["decision_card"] = item["decision_card"]
+    return row
 
 
 def _newer(checkpoint_mtime: float | None, plan_mtime: float | None) -> bool:
@@ -416,9 +430,7 @@ def _checkpoint_rows(checkpoint: dict[str, Any], owner: str) -> list[dict[str, A
     return [_checkpoint_row(it) for it in checkpoint.get("items") or [] if it.get("owner") == owner]
 
 
-def _fallback_rows(
-    checkpoint: dict[str, Any], plan: dict[str, Any] | None, now_epoch: int
-) -> list[dict[str, Any]]:
+def _fallback_rows(checkpoint: dict[str, Any], plan: dict[str, Any] | None, now_epoch: int) -> list[dict[str, Any]]:
     """For a repository with no PR row: the plan row, else the checkpoint's AGENT items.
 
     A checkpoint with items that is newer than the plan (`_newer`) replaces the plan row. A checkpoint older than
@@ -512,7 +524,12 @@ def _dedupe_repo_groups(
     for row in rows:
         repo = repo_of.get(row["project"], "")
         if repo and row.get("item") != "session":
-            identity = row.get("ref") or (row.get("item"), row.get("next_step"), row.get("detail"))
+            identity = row.get("ref") or (
+                row.get("item"),
+                row.get("next_step"),
+                row.get("detail"),
+                row.get("decision_card"),
+            )
             key = (repo, str(identity))
             if key in seen:
                 continue
@@ -623,6 +640,7 @@ def numbered_rows(work: list[dict[str, Any]], ranked: list[dict[str, Any]]) -> l
             "status": status.get(row["project"], ""),
             "waiting_reason": row.get("waiting_reason", ""),
             **({"detail": row["detail"]} if "detail" in row else {}),
+            **({"decision_card": row["decision_card"]} if row.get("decision_card") else {}),
         }
         for index, row in enumerate(work)
     ]
@@ -660,6 +678,15 @@ def _wrap(text: str, width: int, max_lines: int, indent: str = "") -> list[str]:
     return lines
 
 
+def _card_text(row: dict[str, Any]) -> str:
+    """The text a preview shows for a row: its next step, or for a decision card the title and the body under it."""
+    card = row.get("decision_card")
+    if not card:
+        return row.get("next_step") or ""
+    title, *body = str(card).splitlines()
+    return " ".join([title, *(re.sub(r"^[-*+]\s+", "", line.strip()) for line in body)])
+
+
 def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     """The preview card `/borg-next` shows beside a row's option: at most `CARD_LINES` lines of `CARD_WIDTH` columns.
 
@@ -675,7 +702,7 @@ def chooser_card(row: dict[str, Any], *, shown: bool = False) -> list[str]:
     room = max(CARD_LINES - len(command_lines), 1)
     label = row["project"] + (f" · {row['item']}" if row.get("item") else "")
     room -= 1
-    step = _wrap(row.get("next_step") or "", CARD_WIDTH, min(2, max(room, 0)))
+    step = _wrap(_card_text(row), CARD_WIDTH, min(2, max(room, 0)))
     room -= len(step)
     ref = row.get("ref")
     meta = [str(ref)] if ref else []

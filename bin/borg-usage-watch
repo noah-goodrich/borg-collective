@@ -80,7 +80,9 @@ BORG_USAGE_UNKNOWN_ALERT_COUNT="${BORG_USAGE_UNKNOWN_ALERT_COUNT:-3}"
 # data-readiness note). The threshold above (BORG_USAGE_CHECKPOINT_PCT) is the config knob; this
 # flag is the master switch.
 BORG_USAGE_SWEEP_ENABLED="${BORG_USAGE_SWEEP_ENABLED:-0}"
-BORG_USAGE_SWEEP_CMD_TEXT="${BORG_USAGE_SWEEP_CMD_TEXT:-/borg-link-up}"
+# `auto` makes /borg-link-up stamp the auto-checkpoint marker, so a sweep's checkpoint is not counted as activity
+# (docs/plans/directives/2026-12-02-derive-dont-store.md, AC5).
+BORG_USAGE_SWEEP_CMD_TEXT="${BORG_USAGE_SWEEP_CMD_TEXT:-/borg-link-up auto}"
 BORG_USAGE_SENDKEYS_DELAY="${BORG_USAGE_SENDKEYS_DELAY:-0.5}"
 
 # Guardian state (sweep-once-per-window idempotence + the consecutive-UNKNOWN streak below).

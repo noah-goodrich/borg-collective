@@ -28,6 +28,7 @@ borg_core/                  Python core the CLI dispatches into (see Architectur
     nextpick/sweeprow.py    Pure: the `borg next` item the eval sweep raises
     launchd/borg.eval-sweep.plist   Weekly sweep agent (opt-in: BORG_EVAL_SWEEP=1)
     handoff/                `borg handoff`: core.py (pure template + lint), shell.py, cli.py, fixtures/
+    chores/                 `borg chores run`: core.py (pure command parser), scan.py (stale mentions), cli.py, gate.py (one-time stop decision)
     registry/               Registry read/write core, shell adapter, CLI entry
     recon/                  Recon fan-out engine: since-mark, adapters, merge (was lib/recon.sh)
     extensions/             Local-extension resolution: layer precedence, prefer-tool, liveness
@@ -59,7 +60,8 @@ hooks/
     borg-nanoprobe-guard.sh PreToolUse (Skill/Write/Edit/Bash) → nanoprobe: skill grant + no borg/extensions access
     borg-resume-hook.sh     Events → borg-resume ledger (append-only)
     notify.sh               Host-side macOS notification on turn completion (skipped in-container)
-    pre-commit-remind.sh    PreToolUse (Bash) → nudge to run /simplify + /borg-assimilate on commit
+    pre-commit-remind.sh    PreToolUse (Bash) → commit/push reminder, any form; nanoprobe: tidy + `borg chores run`, main: /simplify
+    borg-chores-gate.sh     PreToolUse (Bash) → nanoprobe: first push or pr create denied once unless `borg chores run` ran
     tool-count-nudge.sh     PostToolUse → review reminder every 75 tool calls
 skills/ (16)
     adhd-guardrails/        Cognitive load guardrails (always active)
@@ -79,7 +81,7 @@ agents/ (6, ephemeral nanoprobe roster; routing guide is docs/agent-routing.md)
     borg-nanoprobe.md       Default worker: one discrete unit of work, manages its own worktree
     borg-grunt.md           Narrow mechanical task executor
     borg-researcher.md      Read-heavy investigation/research subagent
-    borg-reviewer.md        Independent review/verdict subagent
+    borg-reviewer.md        Blind proposal review (diffs: /code-review)
     borg-scout.md           Lightweight recon/discovery subagent
     borg-verifier.md        Read-only pre-merge evaluator (PASS/FAIL)
 bin/borg-statusline         Statusline script `borg setup --statusline` installs (opt-in): `borg next --line` + model/context

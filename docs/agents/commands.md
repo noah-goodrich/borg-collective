@@ -18,6 +18,14 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          5 minutes: the line plus ` · 37m old`. Older than 12 hours: `borg: board 3d
                          old`. Never `nothing waits` unless a full look found nothing.
 borg claude              Resume the Queen session (continue most recent)
+borg chores run [--base <ref>]
+                         Scan the branch diff for removed names still
+                         mentioned in docs and comments (20 lines max),
+                         print a five-line checklist, append a row to
+                         chores-ledger.jsonl. Always exits 0.
+                         The hook borg-chores-gate.sh denies a
+                         nanoprobe's first push once unless this ran.
+                         BORG_CHORES_GATE=0 is off, =dry only logs.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page
@@ -43,9 +51,13 @@ borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                                      CHECKED HERE" — and test_grid's
                                      test_local_forks_nothing_in_orchestrator_scope_and_only_the_slug_in_repository
                                      asserts the exact argv (verified by mutation: delete the fork
-                                     and it goes red). The `tmux list-windows` every invocation pays
-                                     is unaffected by the flag; it is gated by the reap overlay, not
-                                     by the network. No hot loop is left behind it; the one
+                                     and it goes red). Repository scope also
+                                     forks one `git --no-optional-locks
+                                     status --porcelain` for the dirty count,
+                                     pinned in the same test. The
+                                     `tmux list-panes -a` every invocation
+                                     pays (session status) is unaffected by
+                                     the flag. No hot loop is left behind it; the one
                                      automated caller is skills/borg-switch's
                                      `borg link --local --all --overview`
                            --json / --porcelain  the two machine surfaces
@@ -59,7 +71,7 @@ borg rm <repository>     Unregister
 borg focus               Zoom current pane / repository window
 borg pin / unpin         Pin (or unpin) a repository to the top of borg link
 borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`)
-borg reap / reap-worktrees  Reap stale active/waiting statuses; clean stale nanoprobe worktrees
+borg reap / reap-worktrees  Status is derived, so reap writes none; clean stale nanoprobe worktrees
 borg reap [--drop-missing]  Also list registry entries whose directory is gone; the flag drops them (registry only)
 borg recon --json        Machine surface only: reconciled sweep JSON (bare `recon` retired; use link)
 borg recon --adapters    List the source adapters discovered on this machine
@@ -68,7 +80,10 @@ borg nanoprobe-log <id>  Fetch the transcript/summary for a nanoprobe run
 borg spend               Summarize accurate token spend from ~/.claude/token-spend.jsonl
 borg spend --session <id>  Live cost report for one session read from
                          its transcripts (borg_core/spend): total,
-                         main vs agent, cold rewrites by cause, PRs
+                         main vs agent (agents at any depth under
+                         subagents/, workflow-nested included), active
+                         hours (distinct UTC hours with a main
+                         request), cold rewrites by cause, PRs
                          opened; --since/--until (request start, UTC
                          ISO), --json, --projects-dir, --cross-check
                          (vs gh pr list, only in the repositories the

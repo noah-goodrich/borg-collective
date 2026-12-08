@@ -58,7 +58,8 @@ RESEARCH_CMD_RE = re.compile(
 USE_INSTEAD = (
     "borg-collective:borg-scout (read-only search/locate), borg-collective:borg-grunt (fully-specified "
     "edit/run), borg-collective:borg-nanoprobe (one task, judgment), borg-collective:borg-researcher "
-    "(web research, one track), borg-collective:borg-reviewer (blind review), "
+    "(web research, one track), borg-collective:borg-reviewer (blind proposal review; a code diff goes to "
+    "/code-review), "
     "borg-collective:borg-verifier (verification), claude-code-guide (Claude Code questions)")
 TYPE_HINTS = {
     "general-purpose": "general-purpose inherits the session's Opus xhigh. Use subagent_type "
