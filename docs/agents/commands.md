@@ -211,6 +211,10 @@ drone scaffold --supabase|--supabase-shared <dir>
 drone link                   Alias for borg link (this directory's page)
 ```
 
+### Helper script (not a borg subcommand)
+
+`borg-linkup-all [tmux-session]` (default session `borg`, installed to `~/.claude/bin` by `borg setup`, source `bin/borg-linkup-all`): from the orchestrator, sends each drone's claude pane the instruction to run /borg-link-up, write its checkpoint and then stop. It skips the `orchestrator` and `ducky` windows and windows with no `claude` pane, and exits 1 when the tmux session does not exist.
+
 ### tmux status segment (for the dotfiles repo; serves Claude Code and Cortex alike)
 
 `borg next --line` is one cheap read, so tmux can poll it. Put this in `status-right` (dotfiles `tmux.conf`, not edited here):
