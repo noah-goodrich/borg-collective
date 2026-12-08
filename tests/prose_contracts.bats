@@ -258,7 +258,7 @@ setup() {
     run _borg_child_directives "$d" "2026-01-01-alpha.beta"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]
-    [[ "$output" == *"real.md"* ]]
+    [[ "$output" == *"real.md"* ]] || false
     [[ "$output" != *"decoy.md"* ]]
 }
 

@@ -50,7 +50,7 @@ borg() { zsh "${BATS_TEST_DIRNAME}/../borg.zsh" "$@"; }
     [ "$status" -eq 0 ]
     run borg tidy --migrate-state
     [ "$status" -eq 0 ]
-    [[ "$output" == *"nothing to migrate"* ]]
+    [[ "$output" == *"nothing to migrate"* ]] || false
     [ "$(cat "$NEW/memory-hits.log")" = a ]
 }
 
@@ -58,7 +58,7 @@ borg() { zsh "${BATS_TEST_DIRNAME}/../borg.zsh" "$@"; }
     printf 'a\n' > "$OLD/agents.jsonl"
     run borg tidy --migrate-state --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"would move"*"agents.jsonl"* ]]
+    [[ "$output" == *"would move"*"agents.jsonl"* ]] || false
     [ -e "$OLD/agents.jsonl" ]
     [ ! -e "$NEW/agents.jsonl" ]
     [ ! -e "$NEW/tidy-backups" ]

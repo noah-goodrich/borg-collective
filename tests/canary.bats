@@ -26,7 +26,7 @@ make_claude() {
 @test "clean changelog in range: exit 0, PASS line for the changelog" {
     run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"PASS changelog"* ]]
+    [[ "$output" == *"PASS changelog"* ]] || false
     [[ "$output" != *"FAIL"* ]]
 }
 
@@ -34,8 +34,8 @@ make_claude() {
     export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
     run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"FAIL changelog"* ]]
-    [[ "$output" == *"Removed the \`--bare\` flag"* ]]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"Removed the \`--bare\` flag"* ]] || false
     [[ "$output" == *"Deprecated \`SendMessage\`"* ]]
 }
 
@@ -54,7 +54,7 @@ make_claude() {
     export BORG_CANARY_CHANGELOG_URL="file://${BATS_TEST_TMPDIR}/nope.md"
     run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"FAIL changelog"* ]]
+    [[ "$output" == *"FAIL changelog"* ]] || false
     [[ "$output" == *"unreachable"* ]]
 }
 
@@ -80,8 +80,8 @@ make_claude() {
 @test "live probes print SKIP in CI and do not fail the run" {
     run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"SKIP probe-sessionstart"* ]]
-    [[ "$output" == *"SKIP probe-handback"* ]]
+    [[ "$output" == *"SKIP probe-sessionstart"* ]] || false
+    [[ "$output" == *"SKIP probe-handback"* ]] || false
     [[ "$output" == *"SKIP probe-statusline"* ]]
 }
 
@@ -161,6 +161,6 @@ STUB
     run grep "send-keys" "$TMUX_CALLS"
     [ "$status" -ne 0 ]
     grep -q "kill-session" "$TMUX_CALLS"
-    [[ "$report" == *"FAIL probe-statusline"*"${BORG_CANARY_LOG_DIR}/probe-cwd"* ]]
+    [[ "$report" == *"FAIL probe-statusline"*"${BORG_CANARY_LOG_DIR}/probe-cwd"* ]] || false
     [[ "$report" == *"trust"* ]]
 }
