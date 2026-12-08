@@ -1,0 +1,150 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#553",
+    "title": "decision gate"
+  },
+  "desc": "borg 0.9.15 and 0.9.16: decision gate, chores gate, derived board facts, first mirror since 0.9.14",
+  "program": "2026-12-07-release-0-9-16",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#553",
+      "status": "merged",
+      "why": "Stop hook gate and decision cards"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#572",
+      "status": "merged",
+      "why": "decisions asked through AskUserQuestion"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#594",
+      "status": "merged",
+      "why": "verify merge bar, gate --wait holds empty checks"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#597",
+      "status": "merged",
+      "why": "chores gate and commit note"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#583",
+      "status": "merged",
+      "why": "derive status, last touched, dirty at read time"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#588",
+      "status": "merged",
+      "why": "stop writing derived fields"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#535",
+      "status": "merged",
+      "why": "link draws open stacks"
+    },
+    {
+      "lane": "_default",
+      "order": "8",
+      "ref": "noah-goodrich/borg-collective#551",
+      "status": "merged",
+      "why": "PROJECT_PLAN.md never tracked"
+    },
+    {
+      "lane": "_default",
+      "order": "9",
+      "ref": "noah-goodrich/borg-collective#563",
+      "status": "merged",
+      "why": "borg spend --session"
+    },
+    {
+      "lane": "_default",
+      "order": "10",
+      "ref": "noah-goodrich/borg-collective#543",
+      "status": "merged",
+      "why": "usage parsed by shape, statusline source"
+    },
+    {
+      "lane": "_default",
+      "order": "11",
+      "ref": "noah-goodrich/borg-collective#540",
+      "status": "merged",
+      "why": "resume never relaunches a live pid"
+    },
+    {
+      "lane": "_default",
+      "order": "12",
+      "ref": "noah-goodrich/borg-collective#526",
+      "status": "merged",
+      "why": "output caps, scout rule"
+    },
+    {
+      "lane": "_default",
+      "order": "13",
+      "ref": "noah-goodrich/borg-collective#592",
+      "status": "merged",
+      "why": "borg canary"
+    },
+    {
+      "lane": "_default",
+      "order": "14",
+      "ref": "noah-goodrich/borg-collective#518",
+      "status": "merged",
+      "why": "Cortex hook parity"
+    },
+    {
+      "lane": "_default",
+      "order": "15",
+      "ref": "noah-goodrich/borg-collective#522",
+      "status": "merged",
+      "why": "Cortex checkpoint restore via UserPromptSubmit"
+    },
+    {
+      "lane": "_default",
+      "order": "16",
+      "ref": "noah-goodrich/borg-collective#523",
+      "status": "merged",
+      "why": "eval sweep covers agent-gates and orchestrator-skills"
+    },
+    {
+      "lane": "_default",
+      "order": "17",
+      "ref": "noah-goodrich/borg-collective#550",
+      "status": "merged",
+      "why": "release gate for plugin-content changes"
+    },
+    {
+      "lane": "_default",
+      "order": "18",
+      "ref": "noah-goodrich/borg-collective#603",
+      "status": "merged",
+      "why": "trim the Queen startup context"
+    },
+    {
+      "lane": "_default",
+      "order": "19",
+      "ref": "noah-goodrich/borg-collective#606",
+      "status": "merged",
+      "why": "VERSION 0.9.15, auto notes, no mirror"
+    },
+    {
+      "lane": "_default",
+      "order": "20",
+      "ref": "noah-goodrich/borg-collective#607",
+      "status": "merged",
+      "why": "SessionStart skips finished directives, VERSION 0.9.16"
+    }
+  ]
+}
