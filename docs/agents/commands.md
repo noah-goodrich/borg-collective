@@ -100,7 +100,16 @@ borg spend --session <id>  Live cost report for one session read from
                          backticks, `\` continuations, line by line,
                          a multi-line quoted --body one line, `#`
                          comments dropped) returns its URL. A
-                         call counts at most as many PRs as it holds
+                         Wrappers are a fixed set, frozen by #580:
+                         exec command env { if then elif else do
+                         while until ! time sudo timeout, plus
+                         assignments, dash flags, `-u NAME` after env
+                         or sudo only, and one-word timeout durations.
+                         Shapes outside the set (timeout -k/-s, sudo
+                         -g, env -C, exec -a, nohup, nice, coproc,
+                         redirect targets named sh/bash/zsh) are not
+                         counted, by design; --cross-check carries them.
+                         A call counts at most as many PRs as it holds
                          creates (any number when a loop, function,
                          xargs or find -exec wraps the create; read
                          from command words, never from a comment,
