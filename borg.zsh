@@ -3758,7 +3758,7 @@ cmd_doctor() {
     fi
 
     # borg-resume (S13): watcher, watch.log, probe, guardian, allowlist, installed lib. lib/resume-doctor.sh
-    # emits STATUS<TAB>NAME<TAB>DETAIL<TAB>HINT rows and is read-only. FAIL rows fail doctor; WARN/INFO/OFF do not.
+    # emits STATUS<TAB>NAME<TAB>DETAIL<TAB>HINT rows and is read-only. FAIL rows fail doctor; WARN/INFO/OFF/UNSUPPORTED do not.
     if [[ -f "$BORG_HOME/lib/resume-doctor.sh" ]]; then
         source "$BORG_HOME/lib/resume-doctor.sh"
         printf "${BOLD} %s${NC}\n" "RESUME"
