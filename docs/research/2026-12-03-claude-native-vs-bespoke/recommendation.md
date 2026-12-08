@@ -61,6 +61,8 @@ What to do, in order; each item names the rows that back it. Do now:
 - **Feed `/skill-doctor` into AC4** of the usage-panel directive for the skill listing, and keep `tests/context_budget.bats` as the cap. (T1-11)
 - **Send diff review to `/code-review` in Claude Code.** borg-reviewer keeps proposals and the Cortex side; borg-verifier stays the merge gate. (T1-51)
 
+Status 2026-12-07: all four do-now items shipped on main on 2026-12-03: the canary in [#592](https://github.com/noah-goodrich/borg-collective/pull/592) (with the statusline-probe fix in [#593](https://github.com/noah-goodrich/borg-collective/pull/593)), the guard timing and fail-open pin in [#591](https://github.com/noah-goodrich/borg-collective/pull/591), `/skill-doctor` for AC4 in [#589](https://github.com/noah-goodrich/borg-collective/pull/589), and the `/code-review` routing in [#590](https://github.com/noah-goodrich/borg-collective/pull/590).
+
 Trial next, one at a time, each behind the path it would replace:
 
 1. The inbox socket as vinculum's delivery leg inside a container, instead of `tmux send-keys`. (T1-25)
