@@ -455,6 +455,19 @@ if [[ -d "$DIRECTIVES_DIR" ]]; then
     while IFS= read -r -d '' _dfile; do
         [[ -n "$_inflight" && "$(_borg_phys_path "$_dfile")" == "$_inflight" ]] && continue
         _dname="${_dfile##*/}"
+        # A frontmatter `status:` that marks the directive finished makes it history, not pending work: leave
+        # it out, so a superseded file stops costing every session a line. Trailing `# comments` and quotes go.
+        _dstatus=$(awk '
+            NR == 1 { if ($0 !~ /^---[[:space:]]*$/) exit; next }
+            /^---[[:space:]]*$/ { exit }
+            /^status:/ {
+                sub(/^status:[[:space:]]*/, ""); sub(/[[:space:]]*#.*$/, ""); gsub(/["\047]/, "")
+                print tolower($0); exit
+            }
+        ' "$_dfile" 2>/dev/null || true)
+        case "$_dstatus" in
+            superseded|done|shipped|complete|completed|assimilated|abandoned) continue ;;
+        esac
         # Extract the first non-blank line that is a heading or italic text after the H1;
         # prefer the ## Objective section's first content line as the summary.
         _obj=$(awk '
@@ -463,8 +476,13 @@ if [[ -d "$DIRECTIVES_DIR" ]]; then
             found && /^[[:space:]]*$/ { next }
         ' "$_dfile" 2>/dev/null | head -c 200 || true)
         if [[ -z "$_obj" ]]; then
-            # Fallback: first non-blank non-heading non-italic-meta line
-            _obj=$(grep -m1 '^[^#*[:space:]]' "$_dfile" 2>/dev/null | head -c 200 || true)
+            # Fallback: first non-blank non-heading non-italic-meta line after any frontmatter. Reading from line 1
+            # returned the opening `---` fence as the summary of every frontmatter-led directive.
+            _obj=$(awk '
+                NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+                fm { if ($0 ~ /^---[[:space:]]*$/) fm = 0; next }
+                /^[^#*[:space:]]/ { print; exit }
+            ' "$_dfile" 2>/dev/null | head -c 200 || true)
         fi
         if [[ -n "$_obj" ]]; then
             _directive_lines+="  - ${_dname}: ${_obj}"$'\n'
