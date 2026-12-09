@@ -14,6 +14,9 @@
 #             rejected by the check it targets; a check that passes everything turns this red.
 #   SANITIZE  this repository is public: check.py sanitize must refuse a run that would record an account host, and
 #             must accept the recording itself.
+#   RESEARCH  the guard's research-tools exception on recorded Cortex histories (recorded/research/, issue #485): a
+#             session whose history holds a `skill` tool use of research-tools:research may dispatch
+#             research-tools:research-analyst and the bare research-analyst; one without it is denied both.
 #   FLOORS    a recording that is missing or unscripted is a failure, never a skip.
 #
 # Flags (shared by every harness `make eval` globs; an unknown flag exits 2):
@@ -59,6 +62,18 @@ ok()  { echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP  $1"; SKIPPED=$((SKIPPED+1)); }
 
+# research_case <label> <session-id> <subagent_type> <expected exit>: this checkout's guard on a Cortex Task payload whose
+# transcript_path names `<id>.json` while only the recorded `<id>.history.jsonl` exists.
+research_case() {
+    local label="$1" sid="$2" st="$3" want="$4" tp rc
+    tp="$OUT/research/$sid.json"
+    jq -nc --arg st "$st" --arg tp "$tp" '{hook_event_name:"PreToolUse", tool_name:"Task",
+        tool_input:{subagent_type:$st, model:"opus"}, transcript_path:$tp}' > "$OUT/research/$sid.payload"
+    CORTEX_PROJECT_DIR=/work bash "$REPO/hooks/borg-agent-model-guard.sh" < "$OUT/research/$sid.payload" > /dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq "$want" ]; then ok "research $label (exit $rc)"; else bad "research $label: exit $rc, wanted $want"; fi
+}
+
 # Turn check.py's `CHECK pass|fail|skip <id> <message>` lines into PASS/FAIL/SKIP, prefixed with $1.
 tally() {
     local prefix="$1" file="$2" verdict id msg
@@ -89,6 +104,20 @@ run_cases() {
     rc=$?
     tally replay "$OUT/replay.txt"
     [ "$rc" -eq 3 ] && bad "replay: premise broken -- $(grep '^PREMISE' "$OUT/replay.txt" | head -1)"
+
+    # RESEARCH
+    if [ ! -d "$REC/research" ]; then
+        bad "research: no recording at $REC/research"
+    elif ! command -v jq >/dev/null 2>&1; then
+        skip "research: jq not found, so the research payloads cannot be built here"
+    else
+        mkdir -p "$OUT/research"
+        cp "$REC"/research/*.history.jsonl "$OUT/research/"
+        research_case "skill ran: research-tools:research-analyst allowed" 00000000-0000-4000-8000-000000000031 research-tools:research-analyst 0
+        research_case "skill ran: bare research-analyst allowed" 00000000-0000-4000-8000-000000000031 research-analyst 0
+        research_case "no skill: research-tools:research-analyst denied" 00000000-0000-4000-8000-000000000032 research-tools:research-analyst 2
+        research_case "no skill: bare research-analyst denied" 00000000-0000-4000-8000-000000000032 research-analyst 2
+    fi
 
     # KNOWN-BAD: each mutation must be rejected by its own check, and only a FAIL counts as rejected.
     local kind target
