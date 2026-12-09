@@ -5,7 +5,8 @@
 # borg_usage_parse <text> prints one line "shape|session_pct|week_pct|resets_at" and always returns 0. Shapes:
 #   session-line      "Current session: N% used [· resets T]" present: the session limit. pct is N.
 #   unmetered         "Total cost:" cost summary and no limits: a usage-billed account (no session limit applies).
-#   limits-breakdown  the newer "What's contributing to your limits usage?" page WITHOUT a session line. Its
+#   limits-breakdown  the newer "What's contributing to your [limits] usage?" page (2.1.326 dropped "limits")
+#                     WITHOUT a session line. Its
 #                     percentages are contribution shares, never the session limit, so pct stays empty.
 #   unrecognized      none of the above: a format this parser has never seen. Callers must say so loudly.
 # Every shape has a fixture under tests/fixtures/ (usage-output*.txt), so the next format change fails a test.
@@ -32,7 +33,7 @@ borg_usage_parse() {
             sed -E 's/^Current week \(all models\): ([0-9]+)% used$/\1/')" || _week=""
     elif printf '%s\n' "$_text" | grep -qE '^Total cost:'; then
         _shape=unmetered
-    elif printf '%s\n' "$_text" | grep -qF "What's contributing to your limits usage?"; then
+    elif printf '%s\n' "$_text" | grep -qE "What's contributing to your( limits)? usage\?"; then
         _shape=limits-breakdown
     else
         _shape=unrecognized
