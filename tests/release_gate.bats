@@ -133,7 +133,7 @@ set_base() { # <version> [tag]
     run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED"* ]] || false
-    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
+    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]] || false
     commit_file VERSION 0.9.15
     run gate check main pr ""
     [ "$status" -eq 0 ]

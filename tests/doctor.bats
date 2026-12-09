@@ -651,6 +651,72 @@ EOF
     [[ "$output" == *"resume-probe"*"FAIL"* ]] || false
 }
 
+# #600: a limits-breakdown /usage has no session line, so the session limit comes from the status line. The three
+# states below are derived by doctor from what the REAL bin/borg-statusline leaves on disk (the context record and
+# rate-limits.json); no test writes either file or the verdict itself.
+_install_statusline() {
+    cp "${BATS_TEST_DIRNAME}/../bin/borg-statusline" "$HOME/.claude/borg-statusline.sh"
+    chmod +x "$HOME/.claude/borg-statusline.sh"
+    export XDG_CACHE_HOME="$HOME/.cache"
+    jq --arg c "$HOME/.claude/borg-statusline.sh" '. + {statusLine: {type: "command", command: $c}}' \
+        "$HOME/.claude/settings.json" > "$BATS_TEST_TMPDIR/settings.new"
+    mv "$BATS_TEST_TMPDIR/settings.new" "$HOME/.claude/settings.json"
+}
+
+# Args: the rate_limits JSON member, or nothing for a seat that is sent none.
+_run_statusline() {
+    local rl="${1:+,\"rate_limits\":$1}"
+    printf '{"session_id":"s600","model":{"display_name":"M"},"context_window":{"used_percentage":5}%s}' "$rl" |
+        "$HOME/.claude/borg-statusline.sh" > /dev/null
+}
+
+@test "resume: limits-breakdown, no status line -> FAIL that names borg setup --statusline" {
+    _resume_install
+    export BORG_RESUME_USAGE_CMD="cat ${BATS_TEST_DIRNAME}/fixtures/usage-output-limits-breakdown.txt"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"resume-probe"*"FAIL"* ]] || false
+    [[ "$output" == *"borg setup --statusline"* ]] || false
+    [[ "$output" != *"check BORG_CLAUDE_BIN"* ]] || false
+    [[ "$output" != *"UNSUPPORTED"* ]] || false
+}
+
+@test "resume: limits-breakdown, status line runs but no rate_limits -> UNSUPPORTED, not FAIL, not WARN" {
+    _resume_install
+    _install_statusline
+    _run_statusline
+    [ ! -e "$XDG_STATE_HOME/borg/rate-limits.json" ]
+    export BORG_RESUME_USAGE_CMD="cat ${BATS_TEST_DIRNAME}/fixtures/usage-output-limits-breakdown.txt"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"resume-probe"*"UNSUPPORTED"*"cannot work on this account"*"no rate_limits"* ]] || false
+    [[ "$output" != *"resume-probe"*"FAIL"* ]] || false
+    [[ "$output" != *"resume-probe"*"WARN"* ]] || false
+    [[ "$output" != *"check BORG_CLAUDE_BIN"* ]] || false
+}
+
+@test "resume: limits-breakdown, status line sends rate_limits -> probe OK with the status line's percentage" {
+    _resume_install
+    _install_statusline
+    _run_statusline '{"five_hour":{"used_percentage":37,"resets_at":1900000000}}'
+    export BORG_RESUME_USAGE_CMD="cat ${BATS_TEST_DIRNAME}/fixtures/usage-output-limits-breakdown.txt"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"resume-probe"*"OK"*"37% used"* ]] || false
+    [[ "$output" != *"UNSUPPORTED"* ]] || false
+}
+
+@test "resume: limits-breakdown, status line installed but never ran -> FAIL (not UNSUPPORTED)" {
+    _resume_install
+    _install_statusline
+    export BORG_RESUME_USAGE_CMD="cat ${BATS_TEST_DIRNAME}/fixtures/usage-output-limits-breakdown.txt"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"resume-probe"*"FAIL"* ]] || false
+    [[ "$output" == *"keep a Claude Code session open"* ]] || false
+    [[ "$output" != *"UNSUPPORTED"* ]] || false
+}
+
 @test "resume: a cached good probe does not hide a failing probe" {
     _resume_install
     printf '{"at":%s,"session_pct":5}\n' "$(date +%s)" > "$RESUME_DIR/usage-probe.json"

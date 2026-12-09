@@ -187,7 +187,7 @@ _payload() { # <hook_event_name> [extra jq object]
     [ "$status" -eq 0 ]
     [ -z "$output" ]
     run bash -c "cat '$BORG_RESUME_DIR/hook.log'"
-    [[ "$output" == *"stop_failure"* ]]
+    [[ "$output" == *"stop_failure"* ]] || false
     [[ "$output" == *"rc=7"* ]]
 }
 
@@ -244,8 +244,8 @@ _payload() { # <hook_event_name> [extra jq object]
     run _fire SessionStart "$(_payload SessionStart '{"source":"startup"}')"
     [ "$status" -eq 0 ]
     run cat "$TMUX_LOG"
-    [[ "$output" == *"display"* ]]
-    [[ "$output" == *"@borg_sid $SID"* ]]
+    [[ "$output" == *"display"* ]] || false
+    [[ "$output" == *"@borg_sid $SID"* ]] || false
     run jq -e '.tmux.pane_id == "%12"' "$REG"
     [ "$status" -eq 0 ]
 }

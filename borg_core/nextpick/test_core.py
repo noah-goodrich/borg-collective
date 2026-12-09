@@ -374,6 +374,25 @@ def _one(pr):
     return rows[0]
 
 
+def test_parked_label_hands_a_draft_or_conflicting_pr_to_the_human():
+    for extra in (
+        {"draft": True},
+        {"mergeable": "CONFLICTING"},
+        {"draft": True, "mergeable": "CONFLICTING", "checks": "fail"},
+    ):
+        row = _one(_pr(7, parked=True, **extra))
+        assert (row["next_step"], row["owner"], row["ready"], row["ref"]) == ("parked #7", "YOU", "… hold", "o/r#7")
+        assert row["draft"] is False
+
+
+def test_unlabeled_draft_and_conflicting_prs_stay_the_agents():
+    for flag in ({}, {"parked": False}):
+        row = _one(_pr(8, draft=True, **flag))
+        assert (row["next_step"], row["owner"], row["draft"]) == ("finish #8", "AGENT", True)
+        row = _one(_pr(9, mergeable="CONFLICTING", **flag))
+        assert (row["next_step"], row["owner"]) == ("resolve conflicts #9", "AGENT")
+
+
 def test_work_items_pr_rule_precedence():
     assert _one(_pr(1, draft=True, checks="fail", mergeable="CONFLICTING"))["next_step"] == "finish #1"
     row = _one(_pr(2, mergeable="CONFLICTING", checks="fail"))
