@@ -49,7 +49,7 @@ _log_outcomes() {
 @test "the first push is denied with exit 2 and names borg chores run" {
     _call 'git push -u origin feat/x'
     [ "$status" -eq 2 ]
-    [[ "$output" == *"borg chores run"* ]]
+    [[ "$output" == *"borg chores run"* ]] || false
     [ "$(printf '%s\n' "$output" | wc -l)" -le 4 ]
     ! printf '%s' "$output" | grep -Eq '(^|[[:space:]])/[a-z]'
 }
@@ -234,4 +234,35 @@ _burst() {
     done
     [ "$(_burst 49 agent- wt)" = "49" ]
     [ "$(_burst 49 agent- wt)" = "0" ]
+}
+
+# The positive layouts: where borg_core is found, the push IS stopped (#598 item 9). Only the failure paths were
+# pinned before, so a layout that silently went quiet would have passed every test.
+@test "plugin layout: borg_core beside the hooks directory stops the push" {
+    mkdir -p "$BATS_TEST_TMPDIR/plugin/hooks"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/plugin/hooks/borg-chores-gate.sh"
+    cp -R "${BATS_TEST_DIRNAME}/../borg_core" "$BATS_TEST_TMPDIR/plugin/borg_core"
+    run bash -c "printf '%s' \"\$1\" | bash '$BATS_TEST_TMPDIR/plugin/hooks/borg-chores-gate.sh' 2>&1" _ "$(_payload 'git push')"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"borg chores run"* ]]
+}
+
+@test "BORG_ROOT finds borg_core when none sits beside the hook" {
+    mkdir -p "$BATS_TEST_TMPDIR/lone"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/lone/borg-chores-gate.sh"
+    run bash -c "printf '%s' \"\$1\" | BORG_ROOT='${BATS_TEST_DIRNAME}/..' bash '$BATS_TEST_TMPDIR/lone/borg-chores-gate.sh' 2>&1" _ "$(_payload 'git push')"
+    [ "$status" -eq 2 ]
+}
+
+@test "borg on PATH finds borg_core when neither the hook nor BORG_ROOT does" {
+    mkdir -p "$BATS_TEST_TMPDIR/lone" "$BATS_TEST_TMPDIR/bin"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/lone/borg-chores-gate.sh"
+    ln -s "${BATS_TEST_DIRNAME}/../borg.zsh" "$BATS_TEST_TMPDIR/bin/borg"
+    run bash -c "printf '%s' \"\$1\" | PATH='$BATS_TEST_TMPDIR/bin:$PATH' bash '$BATS_TEST_TMPDIR/lone/borg-chores-gate.sh' 2>&1" _ "$(_payload 'git push')"
+    [ "$status" -eq 2 ]
+}
+
+@test "a push before borg chores run in one call is stopped (the chore ran too late)" {
+    _call 'git push -u origin feat/x; borg chores run'
+    [ "$status" -eq 2 ]
 }

@@ -138,7 +138,7 @@ volumes:
   - ~/.config/nvim:/home/vscode/.config/nvim:cached
   - ~/.ssh:/home/vscode/.ssh:cached
   - ~/.gitconfig:/home/vscode/.gitconfig:cached
-  - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+  # No SSH agent socket by default; opt in per repository with `drone up <repository> --ssh`.
 
   # Claude Code (hooks, skills, settings, sessions)
   - ~/.claude:/home/vscode/.claude:cached

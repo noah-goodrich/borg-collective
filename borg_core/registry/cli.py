@@ -237,6 +237,35 @@ def cmd_window_name(args: list[str]) -> int:
     return 0
 
 
+def cmd_ssh_agent(args: list[str]) -> int:
+    """`ssh-agent <repository> [--set on|off]` -- read or write a repository's SSH agent forwarding opt-in (#488).
+
+    No flag prints `on` or `off`. Forwarding is off unless the registry entry carries `ssh_agent: true`; `--set off`
+    removes the key rather than writing false, so an entry that never opted in is byte-identical to one that opted out.
+    """
+    usage = "usage: ssh-agent <repository> [--set on|off]"
+    if not args or args[0].startswith("--"):
+        _die(usage)
+    repository, flags = args[0], args[1:]
+    if flags and (flags[0] != "--set" or len(flags) != 2 or flags[1] not in ("on", "off")):
+        _die(usage)
+    registry = shell.read_registry()
+    repositories = registry.get("repositories") or {}
+    if repository not in repositories:
+        _die(f"repository '{repository}' not in registry")
+    entry = repositories[repository] or {}
+    if not flags:
+        print("on" if entry.get("ssh_agent") is True else "off")
+        return 0
+    if flags[1] == "on":
+        shell.registry_merge(repository, {"ssh_agent": True})
+    else:
+        repositories[repository] = {k: v for k, v in entry.items() if k != "ssh_agent"}
+        shell.write_registry(registry)
+    print(flags[1])
+    return 0
+
+
 def _split_name_flag(rest: list[str]) -> tuple[list[str], str | None]:
     """Pull `--name <n>` / `--name=<n>` out of `add`'s args; everything else stays positional.
 
@@ -280,13 +309,15 @@ def main(argv: list[str] | None = None) -> None:
         rest, name_arg = _split_name_flag(rest)
     value = rest[0] if rest else None
 
-    if command not in ("add", "rm", "backfill-repo", "window-name", "migrate-key"):
+    if command not in ("add", "rm", "backfill-repo", "window-name", "migrate-key", "ssh-agent"):
         _die(
             f"borg: unknown registry command '{command}' "
-            "(expected add, rm, backfill-repo or window-name; also migrate-key)"
+            "(expected add, rm, backfill-repo or window-name; also migrate-key and ssh-agent)"
         )
     if command == "window-name":
         raise SystemExit(cmd_window_name(rest))
+    if command == "ssh-agent":
+        raise SystemExit(cmd_ssh_agent(rest))
 
     handlers: dict[str, Callable[[str | None], int]] = {
         "rm": cmd_rm,

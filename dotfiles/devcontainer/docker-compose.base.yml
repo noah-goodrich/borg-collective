@@ -17,12 +17,12 @@ x-dotfile-volumes: &dotfile-volumes
   # ~/.zshrc and ~/.p10k.zsh must be created in postCreateCommand:
   #   ln -sf ~/.config/dotfiles/zsh/.zshrc ~/.zshrc
   #   ln -sf ~/.config/dotfiles/zsh/.p10k.zsh ~/.p10k.zsh
-  - ~/.config/dotfiles/zsh:/home/dev/.config/dotfiles/zsh:cached
-  - ~/.config/dotfiles/claude:/home/dev/.config/dotfiles/claude:cached
-  - ~/.config/zsh:/home/dev/.config/zsh:cached
+  - ~/.config/dotfiles/zsh:/home/dev/.config/dotfiles/zsh:ro
+  - ~/.config/dotfiles/claude:/home/dev/.config/dotfiles/claude:ro
+  - ~/.config/zsh:/home/dev/.config/zsh:ro
 
   # --- editor ---
-  - ~/.config/nvim:/home/dev/.config/nvim:cached
+  - ~/.config/nvim:/home/dev/.config/nvim:ro
 
   # --- git + ssh ---
   # Do NOT bind-mount ~/.ssh as a directory. Docker Desktop's grpcfuse records
@@ -31,21 +31,24 @@ x-dotfile-volumes: &dotfile-volumes
   # real host dir. That stripped the execute bit from ~/.ssh/agent/, which in
   # turn broke ssh-agent's startup cleanup (agent_cleanup_stale -> EACCES ->
   # exit 255 -> launchd throttles -> host agent stays dead). Mount only the
-  # files the container actually reads, read-only. Signing happens via the
-  # forwarded agent socket; the private key never enters the container.
+  # files the container actually reads, read-only. The private key never enters
+  # the container, and neither does the host's SSH agent socket: forwarding is
+  # opt-in per repository (borg-collective: `drone up <repository> --ssh`).
   - ~/.ssh/config:/home/dev/.ssh/config:ro
   - ~/.ssh/known_hosts:/home/dev/.ssh/known_hosts:ro
-  - ~/.gitconfig:/home/dev/.gitconfig:cached
-  - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+  - ~/.gitconfig:/home/dev/.gitconfig:ro
 
   # --- claude code ---
   - ~/.claude:/home/dev/.claude:cached
   - ~/.config/borg:/home/dev/.config/borg:cached
   # ~/.claude.json is NOT bind-mounted as a file — Claude Code atomically replaces it
   # (write-then-rename), which orphans Docker single-file bind mounts. Instead, mount
-  # the host home dir read-only and copy it fresh in postStartCommand:
-  #   cp /host-home/.claude.json /home/dev/.claude.json 2>/dev/null || true
-  - ~/:/host-home:ro
+  # the per-repository staging dir that `drone up` fills (only ~/.claude.json goes in) and copy it
+  # fresh in postStartCommand:
+  #   cp /run/borg-stage/.claude.json /home/dev/.claude.json 2>/dev/null || true
+  # The whole home dir is deliberately NOT mounted: it exposed every plaintext secret under ~ to the
+  # container (#487). BORG_STAGE_DIR is exported by drone before `docker compose up`.
+  - ${BORG_STAGE_DIR:-${HOME}/.local/state/borg/stage/_unset}:/run/borg-stage:ro
 
 # =============================================================================
 # EXAMPLE — a minimal project docker-compose.yml would look like:
@@ -58,7 +61,5 @@ x-dotfile-volumes: &dotfile-volumes
 #       volumes:
 #         - ..:/workspace:cached
 #         *dotfile-volumes
-#       environment:
-#         SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
 #       command: sleep infinity
 # =============================================================================

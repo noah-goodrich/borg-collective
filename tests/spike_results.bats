@@ -53,7 +53,7 @@ _violations() {
 @test "the pass rule catches a pass entry that carries a gap" {
     jq '(.spikes[] | select(.id == "U7") | .not_run_parts) = ["something not run"]' "$RES" >"$BATS_TEST_TMPDIR/m1.json"
     run _violations "$BATS_TEST_TMPDIR/m1.json"
-    [[ "$output" == *"U7: pass needs"* ]]
+    [[ "$output" == *"U7: pass needs"* ]] || false
     jq '(.spikes[] | select(.id == "U7") | .refuted_parts) = [{"claim":"x","fallback":"y"}]' "$RES" >"$BATS_TEST_TMPDIR/m2.json"
     run _violations "$BATS_TEST_TMPDIR/m2.json"
     [[ "$output" == *"U7: pass needs"* ]]

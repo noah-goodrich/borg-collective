@@ -128,7 +128,7 @@ _last_row() {
     _write_registry ""
     run zsh "$BORG" next --pick 99
     [ "$status" -ne 0 ]
-    [[ "$output" == *"out of range"* ]]
+    [[ "$output" == *"out of range"* ]] || false
     [ -z "$(_selected)" ]
 }
 
@@ -150,7 +150,7 @@ _last_row() {
     _write_registry ""
     run zsh "$BORG" next < /dev/null
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Next up: wait-new"* ]]
+    [[ "$output" == *"Next up: wait-new"* ]] || false
     _last_row | jq -e '.chooser == false and .switch == false and .rec == null and .opened == null'
 }
 
@@ -183,7 +183,7 @@ _chooser() {
     _write_registry ""
     _chooser $'\n'
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WHERE COULD YOUR FOCUS GO?"* ]]
+    [[ "$output" == *"WHERE COULD YOUR FOCUS GO?"* ]] || false
     [ "$(_selected)" = "w-new" ]
     _last_row | jq -e '.chooser == true and .scripted == false and .switch == false and .shown == false
         and .rec == "wait-new" and .opened == "wait-new" and (.opened_after_s | type) == "number"'
@@ -217,7 +217,7 @@ _chooser() {
 @test "chooser: --pick and --switch never draw the chooser even with the seam set" {
     _write_registry ""
     BORG_NEXT_FORCE_TTY=1 run zsh "$BORG" next --pick 1 < /dev/null
-    [[ "$output" != *"WHERE COULD YOUR FOCUS GO?"* ]]
+    [[ "$output" != *"WHERE COULD YOUR FOCUS GO?"* ]] || false
     [ "$(_selected)" = "w-new" ]
 }
 
@@ -237,8 +237,8 @@ PYEOF
     _break_rows_call
     run bash -c 'printf "" | BORG_NEXT_FORCE_TTY=1 zsh "$1" next --local' _ "$BORG"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Next up: wait-new"* ]]
-    [[ "$output" != *"All clear"* ]]
+    [[ "$output" == *"Next up: wait-new"* ]] || false
+    [[ "$output" != *"All clear"* ]] || false
     _last_row | jq -e '.chooser == false and .switch == false and .opened == null'
 }
 
@@ -254,7 +254,7 @@ PYEOF
     _write_registry ""
     _break_rows_call
     run bash -c 'printf "" | BORG_NEXT_FORCE_TTY=1 zsh "$1" next' _ "$BORG"
-    [[ "$output" == *"checking GitHub"* ]]
+    [[ "$output" == *"checking GitHub"* ]] || false
     run bash -c 'printf "" | BORG_NEXT_FORCE_TTY=1 zsh "$1" next --local' _ "$BORG"
     [[ "$output" != *"checking GitHub"* ]]
 }
@@ -395,9 +395,9 @@ GHEOF
     _write_registry ""
     _chooser $'\n'
     [ "$status" -eq 0 ]
-    [[ "$output" == *"repository · item"*"next step"*"owner"*"ready"* ]]
-    [[ "$output" == *"wait-new · session"*"reply to session"*"YOU"*"✔"* ]]
-    [[ "$output" == *"+3 quiet: act, idle, never"* ]]
+    [[ "$output" == *"repository · item"*"next step"*"owner"*"ready"* ]] || false
+    [[ "$output" == *"wait-new · session"*"reply to session"*"YOU"*"✔"* ]] || false
+    [[ "$output" == *"+3 quiet: act, idle, never"* ]] || false
     [ "$(_selected)" = "w-new" ]
     _chooser "2"
     [ "$(_selected | tail -n 1)" = "w-old" ]
