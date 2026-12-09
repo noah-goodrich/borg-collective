@@ -1314,10 +1314,10 @@ cmd_canary() {
     BORG_HOME="$BORG_HOME" "$bin" "$@"
 }
 
-# borg chores run [--base <ref>]: the mechanical chores before a push (stale mentions, tidy checklist, ledger row).
+# borg chores run [--base <ref>] [-C <path>]: the mechanical chores before a push (stale mentions, tidy checklist, ledger row).
 # Thin wrapper over borg_core.chores.cli. ALWAYS exits 0 on `run`: a hook reads the ledger, a failing chore never holds a push.
 cmd_chores() {
-    [[ "${1:-}" == run ]] || die "usage: borg chores run [--base <ref>]"
+    [[ "${1:-}" == run ]] || die "usage: borg chores run [--base <ref>] [-C <path>]"
     _borg_py borg_core.chores.cli "$@" || true
     return 0
 }
@@ -3941,7 +3941,7 @@ cmd_help() {
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
-    chores run [--base <ref>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
+    chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
