@@ -199,6 +199,8 @@ main checkout has. If the container cannot see the worktree, `drone exec` fails 
 missing. Then report "could not verify" with that message. **Never fall back to the host** and never report a
 host run as verification: the host lacks the container's tools and versions, and a pass there is a false pass.
 
+In this repository run `make lint`, `pytest` and the eval bats the same way (`drone exec borg-collective --worktree <worktree> -- make lint`), and never build a `.venv` in the worktree. Two checks stay on the host because they exercise macOS and `borg.zsh` itself: `tests/cli_contract.bats` and other macOS-premised tests. CI is the authority for those.
+
 ## Tidy before push
 
 After your last edit, and before the final verify and push:
@@ -212,7 +214,7 @@ Skip this step for a docs-only change, or when the brief says "fix findings only
 
 Run the repository's verification command and confirm it passes. Common forms:
 
-- `drone exec <repository> -- pytest`
+- `drone exec <repository> --worktree <worktree> -- pytest` (from a worktree; plain `drone exec <repository> -- pytest` otherwise)
 - `drone exec <repository> -- npm test`
 - `drone exec <repository> -- ruff check . && drone exec <repository> -- mypy`
 - Whatever the plan (found as in Read first) specifies under "verification".

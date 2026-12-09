@@ -42,7 +42,7 @@ Before spawning the reviewer, collect:
 
 ## Step 1b: Create the Verify Worktree (orchestrator, not the verifier)
 
-The verifier cannot create a checkout: `hooks/borg-verifier-guard.sh` allows only `git worktree list` and denies `git fetch`, and `drone exec` cannot reach nanoprobe worktrees. So YOU create the checkout, before spawning, with plain commands (no `$( )`):
+The verifier cannot create a checkout: `hooks/borg-verifier-guard.sh` allows only `git worktree list` and denies `git fetch`, so `drone exec` is the only way to run checks. So YOU create the checkout, before spawning, with plain commands (no `$( )`):
 
 1. `git -C <repo-path> fetch -q origin pull/<PR-number>/head`
 2. `git -C <repo-path> worktree add --detach /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number> <head-sha>`
@@ -81,7 +81,7 @@ worktree or branch; the orchestrator made that checkout for you.
 DO the following in order:
 
 1. RE-RUN VERIFICATION (if command is not "none"):
-   Run it inside VERIFY WORKTREE (for example `run-in <VERIFY WORKTREE> <cmd>`), so it tests HEAD SHA.
+   Run it inside VERIFY WORKTREE through the container: `drone exec <REPOSITORY NAME> --worktree <VERIFY WORKTREE> -- <cmd>`, so it tests HEAD SHA. Run `make lint`, `pytest` and the eval bats this way; never build a `.venv` in the worktree. If `drone exec` cannot reach the worktree, report "could not verify" with its message and do not fall back to the host. Host-only: `tests/cli_contract.bats` (it exercises `borg.zsh` on macOS) runs with `run-in <VERIFY WORKTREE> <cmd>`.
    Execute: <verification command>
    Record: ran=true/false, green=true/false. A non-zero exit = green:false.
    Do NOT trust the worker's claim — run it yourself.

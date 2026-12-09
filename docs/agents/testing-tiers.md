@@ -31,6 +31,7 @@ Every test or eval belongs to exactly one tier. Pick the cheapest tier that can 
 - Hermetic: temp dirs, a fixed git identity, no reads of the real `~/.claude` or `~/.config/borg`. See `tests/CLAUDE.md`.
 - Record live sessions, then replay them. A recording is sanitized before it is committed (ids, home paths, hosts rewritten consistently) and the sanitizer refuses to write when anything real survives. `evals/cortex-agents/` is the model.
 - Mutation-check a new test: break the code on purpose and see the test go red. A test that stays green is decoration.
+- **Run checks in the devcontainer.** `make lint`, `pytest` and the eval bats run through `drone exec <repository> --worktree <path> -- <cmd>` from a nanoprobe or verify worktree, never against a host `.venv` in the worktree. `tests/cli_contract.bats` and other macOS-premised tests stay on the host, because they exist to exercise `borg.zsh` on macOS.
 - **Test dependencies.** Stock macOS has no GNU `timeout`. `tests/pretooluse_failopen.bats` uses `timeout`, else `gtimeout`, else no limit, so it passes without coreutils; `brew install coreutils` restores the 10 s hang bound. A test that needs a tool the host may lack falls back or skips with a named reason, never fails with exit 127.
 
 ## Tier 2
