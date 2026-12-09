@@ -161,6 +161,18 @@ _cutoff_registry() {
     [[ "$hint" != *"sierra"* ]] || false
 }
 
+@test "next excerpt: when the character after the cut is a space the last whole word is kept" {
+    _write_registry edgey:idle:1
+    local head="aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa bbbbbbbbbbbbbbbbbbbb"
+    [ "${#head}" -eq 100 ]
+    printf '## Next session\n\n%s tail\n' "$head" > "$BATS_TEST_TMPDIR/ws/edgey/.borg/checkpoints/$(_stamp_days_ago 1).md"
+    _seed_state edgey idle 1
+    _hook_context
+    line=$(printf '%s\n' "$HOOK_CTX" | grep '• edgey ')
+    hint="${line#*next: }"
+    [ "$hint" = "${head}…" ]
+}
+
 @test "next excerpt: a short next action is not clipped" {
     _write_registry shorty:idle:1
     _seed_state shorty idle 1
