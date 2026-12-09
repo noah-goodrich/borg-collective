@@ -5,6 +5,10 @@
 # directory) must allow the call: exit 0. A policy denial (the model and routing guards deny some calls by design,
 # exit 2) is a different thing and is not covered here. Timing lives in docs/evidence/2026-12-03-pretooluse-guard-
 # timings.md, not in CI; the only bound below is a generous 10 s so a hang cannot pass as an allow.
+#
+# That bound needs GNU coreutils: stock macOS ships no `timeout`. _run_guard uses `timeout`, else `gtimeout` (Homebrew
+# coreutils without the gnubin path), else runs with no time limit, so the file passes on a bare Mac and only the hang
+# bound is lost there. See "Test dependencies" in docs/agents/testing-tiers.md.
 
 load test_helper/setup
 
@@ -14,7 +18,8 @@ setup_file() {
     # A PATH holding every command the host has EXCEPT jq / python3, to simulate the dependency being absent.
     export NOJQ_BIN="${BATS_FILE_TMPDIR}/nojq"
     export NOPY_BIN="${BATS_FILE_TMPDIR}/nopy"
-    mkdir -p "$NOJQ_BIN" "$NOPY_BIN"
+    export NOTMO_BIN="${BATS_FILE_TMPDIR}/notmo"
+    mkdir -p "$NOJQ_BIN" "$NOPY_BIN" "$NOTMO_BIN"
     local d f b
     local IFS=:
     for d in $PATH; do
@@ -24,6 +29,7 @@ setup_file() {
             b="${f##*/}"
             [[ "$b" == jq ]] || ln -sf "$f" "$NOJQ_BIN/$b" 2>/dev/null || true
             [[ "$b" == python3* || "$b" == python ]] || ln -sf "$f" "$NOPY_BIN/$b" 2>/dev/null || true
+            [[ "$b" == timeout || "$b" == gtimeout ]] || ln -sf "$f" "$NOTMO_BIN/$b" 2>/dev/null || true
         done
     done
 }
@@ -38,8 +44,24 @@ setup() {
 _run_guard() {
     local script="$1" payload="$2"
     shift 2
-    run timeout 10 bash -c 'printf %s "$1" | env -i HOME="$2" XDG_CONFIG_HOME="$2/c" XDG_STATE_HOME="$2/s" PATH="$PATH" "${@:4}" /bin/bash "$3" PreToolUse' \
+    local -a tmo=()
+    if command -v timeout >/dev/null 2>&1; then
+        tmo=(timeout 10)
+    elif command -v gtimeout >/dev/null 2>&1; then
+        tmo=(gtimeout 10)
+    fi
+    run ${tmo[@]+"${tmo[@]}"} bash -c 'printf %s "$1" | env -i HOME="$2" XDG_CONFIG_HOME="$2/c" XDG_STATE_HOME="$2/s" PATH="$PATH" "${@:4}" /bin/bash "$3" PreToolUse' \
         _ "$payload" "$SANDBOX" "${HOOKS}/${script}" "$@"
+}
+
+@test "no timeout or gtimeout on PATH: the guard still runs and allows (#601)" {
+    PATH="$NOTMO_BIN"
+    run command -v timeout
+    [ "$status" -ne 0 ]
+    run command -v gtimeout
+    [ "$status" -ne 0 ]
+    _run_guard borg-supabase-guard.sh '{not json'
+    [ "$status" -eq 0 ]
 }
 
 BASH_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/tmp"}'
