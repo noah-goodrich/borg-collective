@@ -10,7 +10,7 @@
 #   drone down [repository]      Stop container + remove tmux window
 #   drone claude [repository]    Launch Claude Code in repository window
 #   drone sh [repository]        Shell into repository container
-#   drone exec [repository] -- ...  Run non-interactive command inside container
+#   drone exec [repository] [--worktree <path>] -- ...  Run non-interactive command inside container
 #   drone restart [repository]   Restart containers + re-exec panes
 #   drone rebuild [repository]   Rebuild images (no cache) + restart
 #   drone fix [repository|--all]    Restore standard 2-pane layout
@@ -383,6 +383,104 @@ _save_devcontainer_hash() {
     echo "$_dc_hash" > "$_dc_hash_file"
 }
 
+# ── nanoprobe worktrees, git hooks and dependency drift (#520) ────────────────
+
+# Root that holds nanoprobe worktrees: <root>/<repo-basename>/<slug>. Same expression as lib/reaper.sh.
+_drone_worktree_root() {
+    printf '%s\n' "${BORG_WORKTREE_STATE_DIR:-$(_borg_state_root)/worktrees}"
+}
+
+# Create the host side of the worktree bind mount. A missing bind source is created by Docker as root, which a
+# nanoprobe could not then `git worktree add` into.
+_drone_ensure_worktree_dir() {
+    mkdir -p "$(_drone_worktree_root)/${1##*/}" 2>/dev/null || true
+}
+
+# Resolve a path to its physical absolute form (symlinks followed). Prints nothing and fails when it does not exist.
+_drone_abs_path() {
+    [[ -e "$1" ]] || return 1
+    printf '%s\n' "${1:A}"
+}
+
+# Lockfiles that pin what the container's dependency install produces, repository root only.
+typeset -ga _DRONE_LOCKFILES
+_DRONE_LOCKFILES=(poetry.lock uv.lock Pipfile.lock package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml
+    bun.lockb Cargo.lock go.sum Gemfile.lock composer.lock)
+
+# Hash of every lockfile present in <repository_dir>; empty when there is none.
+_lockfile_hash() {
+    local repository_dir="$1" f
+    local -a found=()
+    for f in $_DRONE_LOCKFILES; do
+        [[ -f "$repository_dir/$f" ]] && found+=("$f")
+    done
+    (( ${#found} )) || { echo ""; return 0; }
+    ( cd "$repository_dir" && shasum -- "${found[@]}" ) | shasum | awk '{print $1}'
+}
+
+_lockfile_hash_file() {
+    printf '%s/lockfile-hashes/%s.hash\n' "$(_borg_state_root)" "$1"
+}
+
+# Record the current lockfile hash as the state the container's dependencies were installed from.
+_record_lockfile_hash() {
+    local repository_name="$1" repository_dir="$2" hash file
+    hash=$(_lockfile_hash "$repository_dir")
+    [[ -n "$hash" ]] || return 0
+    file=$(_lockfile_hash_file "$repository_name")
+    mkdir -p "${file%/*}" && echo "$hash" > "$file"
+}
+
+# Re-sync dependencies when a lockfile changed since the last recorded sync, exactly once per change.
+# Runs devcontainer.json's updateContentCommand in the workspace. A repository seen for the first time only gets a
+# baseline recorded (nothing to compare against). A failed sync is fatal and leaves the old hash, so the next exec retries.
+_sync_lockfiles() {
+    local repository_name="$1" repository_dir="$2" compose="$3" service="$4"
+    local hash file saved
+    hash=$(_lockfile_hash "$repository_dir")
+    [[ -n "$hash" ]] || return 0
+    file=$(_lockfile_hash_file "$repository_name")
+    saved=$(cat "$file" 2>/dev/null) || saved=""
+    if [[ -z "$saved" ]]; then
+        dbg "_sync_lockfiles: no baseline for $repository_name, recording"
+        _record_lockfile_hash "$repository_name" "$repository_dir"
+        return 0
+    fi
+    [[ "$saved" == "$hash" ]] && return 0
+    local update_cmd
+    update_cmd=$(_read_devcontainer_field "$repository_dir" \
+        'updateContentCommand | if type == "string" then . elif type == "array" then map(@sh) | join(" ") else empty end') \
+        || update_cmd=""
+    if [[ -z "$update_cmd" ]]; then
+        warn "$repository_name: lockfile changed but devcontainer.json has no updateContentCommand; dependencies in the container may be stale"
+        _record_lockfile_hash "$repository_name" "$repository_dir"
+        return 0
+    fi
+    info "$repository_name: lockfile changed, running updateContentCommand"
+    local -a user_args=()
+    [[ -n "$_dc_user" ]] && user_args=(-u "$_dc_user")
+    if ! docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" -w "$_dc_workspace" "$service" \
+        sh -c "$update_cmd" >&2; then
+        die "$repository_name: updateContentCommand failed after a lockfile change; container dependencies are stale"
+    fi
+    _record_lockfile_hash "$repository_name" "$repository_dir"
+}
+
+# core.hooksPath from the host's global git config, ~ expanded, when it names an existing directory.
+_host_hooks_path() {
+    local p
+    p=$(git config --global --path --get core.hooksPath 2>/dev/null) || return 0
+    [[ -n "$p" && -d "$p" ]] && printf '%s\n' "$p"
+    return 0
+}
+
+# Where the container's git will look for hooks: the mounted ~/.gitconfig is read with HOME=/home/dev, so a path under
+# the host HOME maps to the same relative path under /home/dev; any other absolute path is mounted unchanged.
+_container_hooks_path() {
+    local p="$1"
+    if [[ "$p" == "$HOME"/* ]]; then printf '/home/dev%s\n' "${p#$HOME}"; else printf '%s\n' "$p"; fi
+}
+
 run_initialize_command() {
     local repository_dir="$1"
     local init_cmd
@@ -411,6 +509,7 @@ run_post_create_command() {
         dbg "run_post_create_command: $post_cmd"
         docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" -w "$_dc_workspace" "$service" sh -c "$post_cmd"
         docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" "$service" sh -c "touch $sentinel"
+        _record_lockfile_hash "$repository_name" "$repository_dir"
     else
         dbg "run_post_create_command: sentinel exists, skipping"
     fi
@@ -967,22 +1066,45 @@ cmd_sh() {
 # ── drone exec ────────────────────────────────────────────────────────────────
 
 # Run a non-interactive command inside the repository's devcontainer.
-# Usage: drone exec [repository] -- <cmd> [args...]
+# Usage: drone exec [repository] [--worktree <path>] -- <cmd> [args...]
+#
+# --worktree (or a cwd under the nanoprobe worktree root) runs the command in that worktree instead of the workspace.
+# The worktree and the main checkout are mounted at their host paths, so the worktree's .git link resolves.
+# Lockfile changes since the last sync re-run updateContentCommand once before the command.
 #
 # Container-down behavior is fail-loud-and-self-heal: if the container is not
 # running, prints a clear message, brings the container up (no tmux work), and
 # retries the command exactly once. Exit code passes through.
 cmd_exec() {
-    local repository_arg=""
-    if [[ "${1:-}" == "--" ]]; then
-        :
-    elif [[ -n "${1:-}" ]]; then
-        repository_arg="$1"
-        shift
-    fi
-    [[ "${1:-}" == "--" ]] || die "Usage: drone exec [repository] -- <cmd> [args...]"
+    local repository_arg="" worktree_arg=""
+    local usage="Usage: drone exec [repository] [--worktree <path>] -- <cmd> [args...]"
+    while [[ $# -gt 0 && "$1" != "--" ]]; do
+        case "$1" in
+            --worktree) [[ -n "${2:-}" ]] || die "$usage"; worktree_arg="$2"; shift 2 ;;
+            --worktree=*) worktree_arg="${1#--worktree=}"; shift ;;
+            -*) die "Unknown option: $1. $usage" ;;
+            *) [[ -z "$repository_arg" ]] || die "$usage"; repository_arg="$1"; shift ;;
+        esac
+    done
+    [[ "${1:-}" == "--" ]] || die "$usage"
     shift
-    [[ $# -gt 0 ]] || die "Usage: drone exec [repository] -- <cmd> [args...]"
+    [[ $# -gt 0 ]] || die "$usage"
+
+    # A worktree is explicit (--worktree) or implied by a caller cwd under the worktree root. It must sit under the
+    # root: that is the one place the generated compose mounts at its host path.
+    local worktree="" wt_root
+    wt_root=$(_drone_abs_path "$(_drone_worktree_root)") || wt_root=""
+    if [[ -n "$worktree_arg" ]]; then
+        worktree=$(_drone_abs_path "$worktree_arg") || die "--worktree: no such directory: $worktree_arg"
+        [[ -n "$wt_root" && "$worktree" == "$wt_root"/*/* ]] \
+            || die "--worktree: $worktree is not under $(_drone_worktree_root)/<repository>/<slug>"
+    elif [[ -n "$wt_root" && "${PWD:A}" == "$wt_root"/*/* ]]; then
+        worktree="${PWD:A}"
+    fi
+    if [[ -n "$worktree" && -z "$repository_arg" ]]; then
+        local rel="${worktree#$wt_root/}"
+        repository_arg="${rel%%/*}"
+    fi
 
     _drone_resolve "$repository_arg"
     local repository_name="$_proj_name"
@@ -1011,7 +1133,19 @@ cmd_exec() {
     service=$(get_service_name "$repository_name")
     [[ -n "$service" ]] || die "$repository_name: no app service found"
 
-    docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" -w "$_dc_workspace" "$service" "$@"
+    _sync_lockfiles "$repository_name" "$repository_dir" "$compose" "$service"
+
+    local workdir="$_dc_workspace"
+    if [[ -n "$worktree" ]]; then
+        # Fail loud: the worktree and the main .git it links to must both exist at their host paths in the container.
+        if ! docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" "$service" \
+            sh -c 'test -d "$1" && test -e "$2/.git"' sh "$worktree" "${repository_dir:A}"; then
+            die "$repository_name: $worktree is not visible in the container. Its compose must mount the main checkout and the worktree root at their host paths (see docs/agents/nanoprobes.md, 'drone exec in a worktree'), then run: drone down $repository_name && drone up $repository_name"
+        fi
+        workdir="$worktree"
+    fi
+
+    docker compose -p "$repository_name" -f "$compose" exec -T "${user_args[@]}" -w "$workdir" "$service" "$@"
 }
 
 # ── drone fix ─────────────────────────────────────────────────────────────────
@@ -1449,6 +1583,24 @@ DOCKERFILE
     # drone sets COMPOSE_PROFILES=borg automatically; Cursor/team users start
     # ${repository_name}-app by default and get a fully working container without
     # requiring host borg/claude config to be present.
+    # Borg-service-only mounts (#520). The main checkout and the nanoprobe worktree root are mounted at their HOST paths
+    # (spelled with ${HOME} so the file is not tied to one login) so a worktree's .git link, an absolute host path,
+    # resolves unchanged. core.hooksPath from the host's global git config is mounted where the container's git expands it.
+    local home_ref='${HOME}' state_ref='${XDG_STATE_HOME:-${HOME}/.local/state}'
+    local main_ref="$repository_dir" hooks_host hooks_src
+    [[ "$main_ref" == "$HOME"/* ]] && main_ref="${home_ref}${main_ref#$HOME}"
+    local borg_extra="      # nanoprobe worktrees: same host paths inside and out, so \`drone exec --worktree\` and git links work
+      - ..:${main_ref}:cached
+      - ${state_ref}/borg/worktrees/${repository_name}:${state_ref}/borg/worktrees/${repository_name}"
+    hooks_host=$(_host_hooks_path)
+    if [[ -n "$hooks_host" ]]; then
+        hooks_src="$hooks_host"
+        [[ "$hooks_src" == "$HOME"/* ]] && hooks_src="${home_ref}${hooks_src#$HOME}"
+        borg_extra+="
+      # core.hooksPath from the host ~/.gitconfig, mounted where the container's git expands it
+      - ${hooks_src}:$(_container_hooks_path "$hooks_host"):ro"
+    fi
+
     cat > "$dc_dir/docker-compose.yml" <<COMPOSE
 services:
   # ── Base service — team-portable, no borg mounts ──────────────────────────
@@ -1490,6 +1642,7 @@ services:
       - ~/.config/borg:/home/dev/.config/borg:cached
       # borg-resume ledger (append-only events from in-container hooks). Only this dir, never ~/.claude.
       - ~/.local/state/borg/resume:/home/dev/.local/state/borg/resume
+${borg_extra}
     profiles:
       - borg
 
@@ -1523,6 +1676,12 @@ SSHCOMPOSE
         python) post_create="$post_create; pip install -e '.[dev]'" ;;
         node)   post_create="$post_create; npm install" ;;
     esac
+    # Re-run on a lockfile change by `drone exec` (#520): only the dependency install, not the shell setup.
+    local update_line=""
+    case "$lang" in
+        python) update_line='  "updateContentCommand": "pip install -e '"'"'.[dev]'"'"'",' ;;
+        node)   update_line='  "updateContentCommand": "npm install",' ;;
+    esac
 
     local ws_symlink
     ws_symlink=$(_ws_symlink_snippet "$workspace")
@@ -1535,7 +1694,8 @@ SSHCOMPOSE
   "workspaceFolder": "${workspace}",
   "features": {},
   "postCreateCommand": "${post_create}",
-  "postStartCommand": "sudo mkdir -p /Users && sudo ln -sfn /home/dev /Users/noah; ln -sf /home/dev/.config/dotfiles/zsh/.zshrc /home/dev/.zshrc; ln -sf /home/dev/.config/dotfiles/zsh/.p10k.zsh /home/dev/.p10k.zsh${ws_symlink}",
+${update_line:+$update_line
+}  "postStartCommand": "sudo mkdir -p /Users && sudo ln -sfn /home/dev /Users/noah; ln -sf /home/dev/.config/dotfiles/zsh/.zshrc /home/dev/.zshrc; ln -sf /home/dev/.config/dotfiles/zsh/.p10k.zsh /home/dev/.p10k.zsh${ws_symlink}",
   "shutdownAction": "stopCompose",
   "remoteUser": "dev",
   "updateRemoteUserUID": true
@@ -1577,7 +1737,7 @@ cmd_help() {
     claude [repository]  Launch Claude Code in repository window (runs drone up if needed)
     cortex [repository]  Launch Cortex Code in repository window (runs drone up if needed)
     sh [repository]      Shell into repository container (interactive)
-    exec [repository] -- <cmd>
+    exec [repository] [--worktree <path>] -- <cmd>
                          Run a non-interactive command inside the devcontainer
                          (fail-loud-and-self-heal if container is down)
     restart [repository] Restart containers + re-exec all panes
