@@ -210,9 +210,11 @@ drone down [repository]      Stop container + remove window
 drone claude [repository]    Launch Claude in repository window
 drone cortex [repository]    Launch Cortex Code in repository window
 drone sh [repository]        Shell into container
-drone exec [repository] -- <cmd>
+drone exec [repository] [--worktree <path>] -- <cmd>
                              Run a command inside the devcontainer
-                             (never on host)
+                             (never on host); --worktree or a cwd
+                             under the nanoprobe worktree root runs
+                             it in that worktree
 drone restart [repository]   Restart container
 drone rebuild [repository]   Rebuild + restart container
 drone fix [repository]       Repair a broken container/window state

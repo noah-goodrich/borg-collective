@@ -72,6 +72,7 @@ _drone_ssh_grant() {
 # Usage: _drone_compose_up <repository> <repository-dir> [extra up flags...]
 _drone_compose_up() {
     local repository="$1" dir="$2"; shift 2
+    _drone_ensure_worktree_dir "$dir"
     _drone_compose_files "$repository" "$dir"
     docker compose -p "$repository" "${_DRONE_COMPOSE_FILES[@]}" up -d "$@" || return $?
     _drone_ssh_grant "$repository" "$dir"
