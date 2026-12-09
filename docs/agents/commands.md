@@ -17,6 +17,12 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          runs it). Missing cache: `borg: not looked yet`. Older than
                          5 minutes: the line plus ` · 37m old`. Older than 12 hours: `borg: board 3d
                          old`. Never `nothing waits` unless a full look found nothing.
+                         The `parked` label: an open PR carrying a GitHub label named `parked` is
+                         the human's, shown as `parked #N` with owner YOU, whatever its draft,
+                         conflict, CI or review state. Without it a draft is `finish #N` and a
+                         conflicting PR `resolve conflicts #N`, both AGENT. The label holds no
+                         reason, so the row shows only the word. Create it once with
+                         `gh label create parked -R <owner>/<repo>`.
 borg claude              Resume the Queen session (continue most recent)
 borg chores run [--base <ref>]
                          Scan the branch diff for removed names still
