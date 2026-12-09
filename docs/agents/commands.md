@@ -17,6 +17,12 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          runs it). Missing cache: `borg: not looked yet`. Older than
                          5 minutes: the line plus ` · 37m old`. Older than 12 hours: `borg: board 3d
                          old`. Never `nothing waits` unless a full look found nothing.
+                         The `parked` label: an open PR carrying a GitHub label named `parked` is
+                         the human's, shown as `parked #N` with owner YOU, whatever its draft,
+                         conflict, CI or review state. Without it a draft is `finish #N` and a
+                         conflicting PR `resolve conflicts #N`, both AGENT. The label holds no
+                         reason, so the row shows only the word. Create it once with
+                         `gh label create parked -R <owner>/<repo>`.
 borg claude              Resume the Queen session (continue most recent)
 borg chores run [--base <ref>]
                          Scan the branch diff for removed names still
@@ -100,7 +106,16 @@ borg spend --session <id>  Live cost report for one session read from
                          backticks, `\` continuations, line by line,
                          a multi-line quoted --body one line, `#`
                          comments dropped) returns its URL. A
-                         call counts at most as many PRs as it holds
+                         Wrappers are a fixed set, frozen by #580:
+                         exec command env { if then elif else do
+                         while until ! time sudo timeout, plus
+                         assignments, dash flags, `-u NAME` after env
+                         or sudo only, and one-word timeout durations.
+                         Shapes outside the set (timeout -k/-s, sudo
+                         -g, env -C, exec -a, nohup, nice, coproc,
+                         redirect targets named sh/bash/zsh) are not
+                         counted, by design; --cross-check carries them.
+                         A call counts at most as many PRs as it holds
                          creates (any number when a loop, function,
                          xargs or find -exec wraps the create; read
                          from command words, never from a comment,
