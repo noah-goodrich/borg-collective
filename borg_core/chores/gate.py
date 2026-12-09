@@ -234,6 +234,9 @@ def _stop(repo: Repo, key: str, mode: str) -> Decision:
             state = "delivered"
         return Decision(BLOCKED_UNDELIVERED if state == "pending" else ALLOWED_AFTER_BLOCK)
     if not _claim_slot(repo):
+        # Nothing was denied, so nothing is undelivered: without this the agent's next push would log as
+        # blocked-undelivered.
+        _mark_delivered(marker)
         return Decision(BACKSTOP_ALLOWED)
     return Decision(BLOCKED, DENY_TEXT, marker)
 
@@ -260,14 +263,27 @@ def _evaluate(payload: dict, mode: str) -> tuple[Decision, Repo | None, str]:
     key = _digest(agent) if isinstance(agent, str) and agent else _digest(repo.toplevel, repo.branch)
     kinds = {i.kind for i in relevant}
     kind = core.PUSH if core.PUSH in kinds else core.PR_CREATE if core.PR_CREATE in kinds else core.CHORES_RUN
-    if core.CHORES_RUN in kinds:
+    # `borg chores run` counts for a push only when it comes first: `git push; borg chores run` ran the chore too late.
+    order = [i.kind for i in relevant]
+    ran_first = core.CHORES_RUN in kinds and order.index(core.CHORES_RUN) < min(
+        (order.index(k) for k in (core.PUSH, core.PR_CREATE) if k in kinds), default=len(order)
+    )
+    if ran_first or kinds == {core.CHORES_RUN}:
         _record_ran(key)
         return Decision(SATISFIED), repo, kind
+    decision = _judge(repo, key, mode)
+    if core.CHORES_RUN in kinds and not decision.deny:
+        _record_ran(key)
+    return decision, repo, kind
+
+
+def _judge(repo: Repo, key: str, mode: str) -> Decision:
+    """A push or `gh pr create` with no chore ahead of it in the call: satisfied, exempt, or stopped once."""
     if _ran(key) or ledger_has(repo):
-        return Decision(SATISFIED), repo, kind
+        return Decision(SATISFIED)
     if docs_only(repo):
-        return Decision(EXEMPT_DOCS_ONLY), repo, kind
-    return _stop(repo, key, mode), repo, kind
+        return Decision(EXEMPT_DOCS_ONLY)
+    return _stop(repo, key, mode)
 
 
 def decide(payload: object, mode: str) -> Decision:
@@ -289,10 +305,14 @@ def decide(payload: object, mode: str) -> Decision:
 def confirm_delivery(decision: Decision) -> None:
     """Mark the stop as delivered once the deny text is out. Until then the next push logs blocked-undelivered."""
     if decision.marker is not None:
-        try:
-            decision.marker.write_text("delivered\n", encoding="utf-8")
-        except OSError:
-            pass
+        _mark_delivered(decision.marker)
+
+
+def _mark_delivered(marker: Path) -> None:
+    try:
+        marker.write_text("delivered\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def mode_from(value: str | None) -> str:

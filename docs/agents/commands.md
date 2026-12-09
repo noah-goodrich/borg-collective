@@ -24,11 +24,13 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          reason, so the row shows only the word. Create it once with
                          `gh label create parked -R <owner>/<repo>`.
 borg claude              Resume the Queen session (continue most recent)
-borg chores run [--base <ref>]
+borg chores run [--base <ref>] [-C <path>]
                          Scan the branch diff for removed names still
                          mentioned in docs and comments (20 lines max),
                          print a five-line checklist, append a row to
-                         chores-ledger.jsonl. Always exits 0.
+                         chores-ledger.jsonl. Always exits 0. -C scans that repository
+                         instead of the current directory; an unknown
+                         option is named and ignored.
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.
@@ -200,6 +202,9 @@ borg version             Print BORG_VERSION
 borg help                Full command reference
 
 drone up [repository]        Start container + tmux window
+                             --ssh / --no-ssh switch SSH agent
+                             forwarding on / off for this repository
+                             (off by default; registry ssh_agent)
 drone down [repository]      Stop container + remove window
 drone claude [repository]    Launch Claude in repository window
 drone cortex [repository]    Launch Cortex Code in repository window
@@ -224,8 +229,13 @@ drone scaffold --supabase|--supabase-shared <dir>
                              Generate a devcontainer + borg-hooks for
                              Supabase
 drone doctor                 Flag registered composes that mount the
-                             whole home dir (/host-home) or ~/.config/gh;
-                             exit 1 on a /host-home mount
+                             whole home dir (/host-home), ~/.config/gh,
+                             or host config (gitconfig, zsh, nvim,
+                             dotfiles claude) without :ro; exit 1 on a
+                             /host-home mount, or on a read-write config
+                             mount when DRONE_DOCTOR_STRICT=1. Also
+                             lists compose lines that still mount the
+                             SSH agent socket or set SSH_AUTH_SOCK
 drone link                   Alias for borg link (this directory's page)
 ```
 
