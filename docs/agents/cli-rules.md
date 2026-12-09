@@ -12,9 +12,15 @@ Rules moved verbatim from the top-level CLAUDE.md. They guard root files, which 
   it and borg looks it up by it. Valid means non-empty, no `.` or `:` (tmux target syntax), not the tmux
   session name, and not another repository's name or `tmux_window` (`validate_window_name`). Derivation
   (`derive_window_name`, run by `drone up` when `needs_derivation` says the field was never customized) is
-  deterministic: names up to 6 chars stay, 3+ segments on `-`/`_` become initials, otherwise the first 6 chars,
-  lengthening on collision. `borg-collective` therefore becomes `borg-c`, because `borg` is the session name
-  and may not be a window. `borg window <repository> [short]` reads or sets it; an explicit name survives
+  deterministic: names up to 10 chars stay; 3+ segments ending in a generic suffix become the first segment
+  plus the initials of the rest when that fits (`product-design-system` -> `product-ds`); 3+ segments
+  otherwise become initials; else the most distinctive segment wins (generic suffixes `site data api app docs
+  test system` and platform words such as `snowflake` and `claude` lose, then segments other registered
+  repositories also use lose, then the earlier segment wins), so `snowflake-tabletop` becomes `tabletop`. When
+  no candidate is valid it lengthens to prefixes of 11+ chars. `borg-collective` therefore becomes
+  `collective`, because `borg` is the session name and may not be a window. Names already derived or set are
+  stored in `tmux_window` and never re-derived, so existing windows keep their names. `borg window
+  <repository> [short]` reads or sets it; an explicit name survives
   re-derivation and survives `borg add`. **Lookups accept either form**: a live window under the registry
   name OR the repository name is the repository's window, so windows opened before short names existed keep
   working. That rule has three statements: `_drone_find_window` (drone.zsh), `borg_tmux_find_window`

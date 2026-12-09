@@ -28,7 +28,7 @@ setup() {
 @test "census: state 1 — written by code, absent from the census, FAILS" {
     run "${GATE[@]}" "${FIXTURES}/undeclared"
     [ "$status" -eq 1 ]
-    [[ "$output" == *".borg/orphan"* ]]
+    [[ "$output" == *".borg/orphan"* ]] || false
     [[ "$output" == *"absent from the census"* ]]
 }
 
@@ -63,14 +63,14 @@ setup() {
     # failure. Here `lib/other.sh` exists and simply does not read the store.
     run "${GATE[@]}" "${FIXTURES}/stale-reader"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"stale"* ]]
+    [[ "$output" == *"stale"* ]] || false
     [[ "$output" != *"does not exist"* ]]
 }
 
 @test "census: a reader that does not exist FAILS, and says so distinctly" {
     run "${GATE[@]}" "${FIXTURES}/missing-reader"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"does not exist"* ]]
+    [[ "$output" == *"does not exist"* ]] || false
     [[ "$output" != *"never mentions"* ]]
 }
 
@@ -88,8 +88,8 @@ setup() {
     # went red against a correct file.
     run bash -c "grep -m1 'Prior decisions live in' '${REPO_ROOT}/CLAUDE.md'"
     [ "$status" -eq 0 ]
-    [[ "$output" == *".borg/checkpoints"* ]]
-    [[ "$output" == *"docs/plans/assimilated"* ]]
+    [[ "$output" == *".borg/checkpoints"* ]] || false
+    [[ "$output" == *"docs/plans/assimilated"* ]] || false
     [[ "$output" != *".borg/knowledge"* ]]
 }
 

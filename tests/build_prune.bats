@@ -26,7 +26,7 @@ setup() {
 @test "dry-run reports the prune but leaves the stale file in place" {
     run bash "$BUILD_PLUGIN" --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"STALE.md"* ]]
+    [[ "$output" == *"STALE.md"* ]] || false
     [ -e "$PLUGIN_DIR_OVERRIDE/agents/STALE.md" ]
 }
 
@@ -61,7 +61,7 @@ _sandbox_repo() {
     _sandbox_repo
     run bash "$SB/scripts/build-plugin.sh" --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"would sync skill file: fixture/references/x.md"* ]]
+    [[ "$output" == *"would sync skill file: fixture/references/x.md"* ]] || false
     [ ! -e "$PLUGIN_DIR_OVERRIDE/skills/fixture/references/x.md" ]
 }
 
@@ -71,7 +71,7 @@ _sandbox_repo() {
     [ "$status" -eq 0 ]
     rm "$SB/skills/fixture/references/x.md"
     run bash "$SB/scripts/build-plugin.sh" --dry-run
-    [[ "$output" == *"would remove skill file: fixture/references/x.md"* ]]
+    [[ "$output" == *"would remove skill file: fixture/references/x.md"* ]] || false
     [ -e "$PLUGIN_DIR_OVERRIDE/skills/fixture/references/x.md" ]
     run bash "$SB/scripts/build-plugin.sh"
     [ "$status" -eq 0 ]
@@ -107,7 +107,7 @@ _sandbox_repo() {
     echo old > "$PLUGIN_DIR_OVERRIDE/skills/borg-recon/references/x.md"
     run bash "$SB/scripts/build-plugin.sh"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"pruned stale skill dir: borg-recon"* ]]
+    [[ "$output" == *"pruned stale skill dir: borg-recon"* ]] || false
     [ ! -e "$PLUGIN_DIR_OVERRIDE/skills/borg-recon" ]
     [ -f "$PLUGIN_DIR_OVERRIDE/skills/fixture/SKILL.md" ]
 }
@@ -118,6 +118,6 @@ _sandbox_repo() {
     echo old > "$PLUGIN_DIR_OVERRIDE/skills/fable-reviewer/SKILL.md"
     run bash "$SB/scripts/build-plugin.sh" --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"would prune stale skill dir: fable-reviewer"* ]]
+    [[ "$output" == *"would prune stale skill dir: fable-reviewer"* ]] || false
     [ -e "$PLUGIN_DIR_OVERRIDE/skills/fable-reviewer/SKILL.md" ]
 }

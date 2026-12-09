@@ -614,9 +614,10 @@ def test_owned_items_wrapped_one_liner_with_numbered_continuation_keeps_all_its_
     ]
 
 
-def test_the_skill_files_own_inline_example_parses_into_a_card_and_a_one_liner():
-    found = re.search(r"```markdown\n(Waits on you:\n(?:(?:- |  ).*\n)+)```", _SKILL.read_text(encoding="utf-8"))
-    assert found, "borg-link-up/SKILL.md no longer carries a fenced `Waits on you:` example"
+def test_the_decision_card_reference_example_parses_into_a_card_and_a_one_liner():
+    reference = (_SKILL.parent / "references" / "decision-card.md").read_text(encoding="utf-8")
+    found = re.search(r"```markdown\n(Waits on you:\n(?:(?:- |  ).*\n)+)```", reference)
+    assert found, "borg-link-up/references/decision-card.md no longer carries a fenced `Waits on you:` example"
     body = f"## 4. Blockers\n\n{found[1]}\n## 5. Next Session\n\n1. go\n"
     items = core.checkpoint_owned_items(body)
     assert [item["owner"] for item in items] == ["YOU", "YOU", "AGENT"]

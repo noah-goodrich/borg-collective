@@ -5,13 +5,15 @@
 #
 #   borg_resume_doctor_rows <resume_label>
 #       prints one TAB-separated record per check:  STATUS <TAB> NAME <TAB> DETAIL <TAB> HINT
-#       STATUS is OK | WARN | FAIL | INFO | OFF  (OFF = disabled on purpose by BORG_RESUME_WATCH=0)
+#       STATUS is OK | WARN | FAIL | INFO | OFF | UNSUPPORTED  (OFF = disabled on purpose by BORG_RESUME_WATCH=0;
+#       UNSUPPORTED = this account cannot support the check at all, not a failure and not a warning)
 #
 # Nothing installed (no bin, no hook, no watcher plist, no lib dir) is a single INFO row, not a failure: a machine
 # that never ran `borg setup` for borg-resume is not broken, it is just not using it.
 
 BORG_RESUME_DOCTOR_LOG_MAX_AGE="${BORG_RESUME_DOCTOR_LOG_MAX_AGE:-120}"
 BORG_RESUME_DOCTOR_GUARDIAN_MAX_AGE="${BORG_RESUME_DOCTOR_GUARDIAN_MAX_AGE:-86400}"
+BORG_RESUME_DOCTOR_STATUSLINE_MAX_AGE="${BORG_RESUME_DOCTOR_STATUSLINE_MAX_AGE:-86400}"
 
 _rd_row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}"; }
 
@@ -171,9 +173,68 @@ _rd_probe() {
     elif [ "$_rc" -eq 0 ]; then
         _rd_row OK resume-probe "usage probe works under the launchd environment (${_out}% used)"
     else
-        _rd_row FAIL resume-probe "usage probe failed under the launchd environment: ${_out:-exit $_rc}" \
-            "limit-class resumes fail closed until this works; check BORG_CLAUDE_BIN in the watcher plist"
+        _rd_probe_failed "$_out" "$_rc"
     fi
+}
+
+# The limits-breakdown /usage page has no session line, so the session limit can only come from the status line's
+# rate_limits.five_hour (#600). Derive which of three states this machine is in; nothing here is read from the probe's
+# verdict except that it failed on that shape:
+#   no-statusline   borg's status line is not installed: `borg setup --statusline` is the fix
+#   no-rate-limits  it is installed and ran lately (a context record is fresh) yet rate-limits.json was never written:
+#                   Claude Code sends this account no rate_limits, so nothing can fix it
+#   no-reading      installed, but the reading is missing or stale: keep a session open
+_rd_statusline_state() {
+    local _s="$HOME/.claude/settings.json" _cmd _rl _dir _f _t _now _max="$BORG_RESUME_DOCTOR_STATUSLINE_MAX_AGE"
+    _cmd=""
+    [ ! -r "$_s" ] || _cmd="$(jq -r '.statusLine | if type == "object" then (.command // "" | tostring)
+        elif type == "string" then . else "" end' "$_s" 2>/dev/null)"
+    case "$_cmd" in
+        */borg-statusline.sh) [ -f "$_cmd" ] || { printf 'no-statusline\n'; return 0; } ;;
+        *) printf 'no-statusline\n'; return 0 ;;
+    esac
+    _rl="${BORG_USAGE_RATELIMITS_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/borg/rate-limits.json}"
+    if [ -e "$_rl" ]; then
+        printf 'no-reading\n'
+        return 0
+    fi
+    _dir="${XDG_CACHE_HOME:-$HOME/.cache}/borg/context"
+    _now="$(_rd_now)"
+    # find, not a glob: zsh (which sources this file) aborts the caller on an unmatched glob.
+    find "$_dir" -maxdepth 1 -name '*.json' -type f 2>/dev/null | while IFS= read -r _f; do
+        _t="$(_rd_mtime "$_f")"
+        case "$_t" in "" | *[!0-9]*) continue ;; esac
+        if [ $((_now - _t)) -le "$_max" ]; then
+            printf 'no-rate-limits\n'
+            break
+        fi
+    done | head -1 | grep . || printf 'no-reading\n'
+}
+
+_rd_probe_failed() {
+    local _out="$1" _rc="$2"
+    case "$_out" in
+        *"limits-breakdown shape"*)
+            case "$(_rd_statusline_state)" in
+                no-statusline)
+                    _rd_row FAIL resume-probe "usage probe failed under the launchd environment: ${_out}" \
+                        "limit-class resumes fail closed until the status line feeds the session limit: run 'borg setup --statusline' and keep a session open"
+                    ;;
+                no-rate-limits)
+                    _rd_row UNSUPPORTED resume-probe "the usage guardian cannot work on this account: Claude Code sends no rate_limits to the status line" \
+                        "limit-class resumes fail closed here and nothing borg can install changes that"
+                    ;;
+                *)
+                    _rd_row FAIL resume-probe "usage probe failed under the launchd environment: ${_out}" \
+                        "the status line is installed but its session reading is missing or stale: keep a Claude Code session open"
+                    ;;
+            esac
+            ;;
+        *)
+            _rd_row FAIL resume-probe "usage probe failed under the launchd environment: ${_out:-exit $_rc}" \
+                "limit-class resumes fail closed until this works; check BORG_CLAUDE_BIN in the watcher plist"
+            ;;
+    esac
 }
 
 _rd_guardian() {

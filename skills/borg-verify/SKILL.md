@@ -38,6 +38,17 @@ Before spawning the reviewer, collect:
 3. **Verification command** — from the plan ("verification" line) or from `CLAUDE.md`
    (devcontainer pattern: `drone exec <repository> -- <cmd>`). If absent, note "unverifiable".
 4. **Repository name** — registry name for `drone exec` calls.
+5. **Head SHA** — `gh pr view <PR-number> --json headRefOid -q .headRefOid`. This is the commit the verifier tests; never a branch name or a local ref.
+
+## Step 1b: Create the Verify Worktree (orchestrator, not the verifier)
+
+The verifier cannot create a checkout: `hooks/borg-verifier-guard.sh` allows only `git worktree list` and denies `git fetch`, and `drone exec` cannot reach nanoprobe worktrees. So YOU create the checkout, before spawning, with plain commands (no `$( )`):
+
+1. `git -C <repo-path> fetch -q origin pull/<PR-number>/head`
+2. `git -C <repo-path> worktree add --detach /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number> <head-sha>`
+3. `git -C /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number> rev-parse HEAD` must equal the head SHA from Step 1. If it does not, remove the worktree and stop: do not verify a different commit.
+
+`<repo-basename>` is the last path segment of `<repo-path>`. The path is under the standard worktree root so `borg reap-worktrees` can clean it if you never reach Step 4. Detached-worktree safety (reaping, branch checks) is tracked in #570.
 
 ## Step 2: Spawn ONE Independent Reviewer
 
@@ -47,6 +58,7 @@ Spawn a single fresh subagent with `subagent_type: "borg-collective:borg-verifie
 - The ACs list (or "none").
 - The verification command (or "none").
 - The repository name (for `drone exec`).
+- The verify worktree path and the head SHA from Step 1b.
 - The reviewer prompt below (inline).
 
 **Reviewer prompt (pass verbatim as the subagent's task):**
@@ -60,10 +72,16 @@ INPUTS supplied by the orchestrator:
   ACCEPTANCE CRITERIA: <ACs or "none">
   VERIFICATION COMMAND: <cmd or "none">
   REPOSITORY NAME: <name>
+  VERIFY WORKTREE: <absolute path of the detached checkout at HEAD SHA>
+  HEAD SHA: <sha>
+
+You only read and run tests inside VERIFY WORKTREE. Never create, fetch, check out, or remove a
+worktree or branch; the orchestrator made that checkout for you.
 
 DO the following in order:
 
 1. RE-RUN VERIFICATION (if command is not "none"):
+   Run it inside VERIFY WORKTREE (for example `run-in <VERIFY WORKTREE> <cmd>`), so it tests HEAD SHA.
    Execute: <verification command>
    Record: ran=true/false, green=true/false. A non-zero exit = green:false.
    Do NOT trust the worker's claim — run it yourself.
@@ -125,6 +143,10 @@ Read the reviewer's JSON output. Apply the gate:
 - **No automatic fix rounds.** Do not spawn a fixer or re-run /borg-verify on your own. Send the findings to the human as merge / park / close; "another round" is never the default option:
   "borg-verify: FAIL on <branch>. Findings: <findings list>. Branch is NOT merged."
 - Never debate the verdict with the reviewer. Never ask for a softer verdict.
+
+## Step 4: Remove the Verify Worktree (always, whatever the verdict)
+
+After the verdict is parsed, including FAIL, run `git -C <repo-path> worktree remove --force /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number>` with the literal absolute path (never `$PWD` or a variable), then `git -C <repo-path> worktree prune`. If the verifier errored or timed out, still remove it. The done state is: no `verify-<PR-number>` entry in `git -C <repo-path> worktree list`.
 
 ## The merge bar
 
