@@ -258,7 +258,7 @@ setup() {
     run _borg_child_directives "$d" "2026-01-01-alpha.beta"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]
-    [[ "$output" == *"real.md"* ]]
+    [[ "$output" == *"real.md"* ]] || false
     [[ "$output" != *"decoy.md"* ]]
 }
 
@@ -498,6 +498,15 @@ _names_foreign_skill() {
     grep -o -E '(^|[^a-zA-Z0-9._-])[a-z][a-z0-9-]*:[a-z][a-z0-9-]*' "$1" \
         | sed -E 's/^[^a-z]//' \
         | grep -v -x -E 'path:line|file:line|borg-collective:[a-z0-9-]+'
+}
+
+@test "nanoprobe: an optional step is refused, never skipped silently (#546)" {
+    local g
+    g=$(_nanoprobe_scope_gate)
+    [[ "$g" != *'Skip them silently'* ]] || { echo "the gate still says to skip an optional step silently"; false; }
+    [[ "$g" == *'never dropped quietly'* ]] || { echo "the gate does not forbid dropping an optional step"; false; }
+    [[ "$g" == *'Your whole reply is the `SCOPE-EXCEEDED:` line'* ]] \
+        || { echo "the gate does not make the refusal the whole reply"; false; }
 }
 
 @test "nanoprobe: Skill is on the tools: line" {
@@ -770,4 +779,60 @@ _assimilate_section() {
 
 @test "assimilate: Step 0.75 says 'no plan found' when --plan-path found none" {
     grep -q 'no plan found' "${REPO_ROOT}/skills/borg-assimilate/SKILL.md"
+}
+
+# ── borg-verify: the ORCHESTRATOR makes and removes the verify worktree (issue 564, option 1) ─────
+# The verifier guard allows only `git worktree list` and denies `git fetch`, so a verifier that is
+# asked to test the PR head has no way to check it out. The skill must say who does, in order:
+# fetch + detached add before the spawn, removal after the verdict. Sections are read with
+# whitespace squeezed so re-wrapping stays green and rewording a rule goes red.
+verify_section() {
+    awk -v pat="$1" '/^## / { p = ($0 ~ pat) } p' "${REPO_ROOT}/skills/borg-verify/SKILL.md" | tr -s ' \n' ' '
+}
+
+@test "borg-verify skill: the orchestrator fetches and adds a detached worktree before spawning" {
+    local s
+    s="$(verify_section '^## Step 1b')"
+    [[ "$s" == *'git -C <repo-path> fetch -q origin pull/<PR-number>/head'* ]] || { echo "no fetch of the PR head"; false; }
+    [[ "$s" == *'worktree add --detach /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number> <head-sha>'* ]] \
+        || { echo "no detached add at the gh-read sha"; false; }
+    [[ "$s" == *'rev-parse HEAD'* ]] || { echo "no check that the checkout is the verified sha"; false; }
+    local f="${REPO_ROOT}/skills/borg-verify/SKILL.md" a b
+    a="$(grep -n '^## Step 1b' "$f" | head -1 | cut -d: -f1)"
+    b="$(grep -n '^## Step 2' "$f" | head -1 | cut -d: -f1)"
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
+}
+
+@test "borg-verify skill: the head sha is read from gh and the path and sha reach the verifier" {
+    local f="${REPO_ROOT}/skills/borg-verify/SKILL.md" s
+    grep -q 'gh pr view <PR-number> --json headRefOid' "$f"
+    s="$(verify_section '^## Step 2')"
+    [[ "$s" == *'The verify worktree path and the head SHA'* ]] || { echo "path not passed to the verifier"; false; }
+    [[ "$s" == *'VERIFY WORKTREE: <absolute path'* ]] || { echo "reviewer prompt has no worktree input"; false; }
+    [[ "$s" == *'Never create, fetch, check out, or remove a worktree'* ]] || { echo "verifier not told to leave worktrees alone"; false; }
+}
+
+@test "borg-verify skill: the worktree is removed by literal path after the verdict, whatever it is" {
+    local s
+    s="$(verify_section '^## Step 4')"
+    [[ "$s" == *'worktree remove --force /Users/noah/.local/state/borg/worktrees/<repo-basename>/verify-<PR-number>'* ]] \
+        || { echo "no removal by explicit path"; false; }
+    [[ "$s" == *'never `$PWD`'* ]] || { echo "PWD hazard not named"; false; }
+    [[ "$s" == *'including FAIL'* ]] || { echo "removal not unconditional"; false; }
+    local f="${REPO_ROOT}/skills/borg-verify/SKILL.md" a b
+    a="$(grep -n '^## Step 3' "$f" | head -1 | cut -d: -f1)"
+    b="$(grep -n '^## Step 4' "$f" | head -1 | cut -d: -f1)"
+    [ "$a" -lt "$b" ]
+}
+
+@test "borg-verify: the guard still allows what the verifier does in the worktree and still denies creating one" {
+    local g="${REPO_ROOT}/hooks/borg-verifier-guard.sh" w="/Users/noah/.local/state/borg/worktrees/r/verify-1" cmd
+    for cmd in "git -C $w diff HEAD~1" "git -C $w rev-parse HEAD" "run-in $w make test"; do
+        run bash -c 'jq -nc --arg c "$1" "{agent_type:\"borg-collective:borg-verifier\",tool_name:\"Bash\",tool_input:{command:\$c}}" | bash "$2"' _ "$cmd" "$g"
+        [ "$status" -eq 0 ] || { echo "guard denied: $cmd: $output"; false; }
+    done
+    for cmd in "git -C /r fetch origin pull/1/head" "git -C /r worktree add --detach $w abc"; do
+        run bash -c 'jq -nc --arg c "$1" "{agent_type:\"borg-collective:borg-verifier\",tool_name:\"Bash\",tool_input:{command:\$c}}" | bash "$2"' _ "$cmd" "$g"
+        [ "$status" -eq 2 ] || { echo "guard allowed: $cmd"; false; }
+    done
 }

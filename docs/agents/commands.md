@@ -17,12 +17,20 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          runs it). Missing cache: `borg: not looked yet`. Older than
                          5 minutes: the line plus ` · 37m old`. Older than 12 hours: `borg: board 3d
                          old`. Never `nothing waits` unless a full look found nothing.
+                         The `parked` label: an open PR carrying a GitHub label named `parked` is
+                         the human's, shown as `parked #N` with owner YOU, whatever its draft,
+                         conflict, CI or review state. Without it a draft is `finish #N` and a
+                         conflicting PR `resolve conflicts #N`, both AGENT. The label holds no
+                         reason, so the row shows only the word. Create it once with
+                         `gh label create parked -R <owner>/<repo>`.
 borg claude              Resume the Queen session (continue most recent)
-borg chores run [--base <ref>]
+borg chores run [--base <ref>] [-C <path>]
                          Scan the branch diff for removed names still
                          mentioned in docs and comments (20 lines max),
                          print a five-line checklist, append a row to
-                         chores-ledger.jsonl. Always exits 0.
+                         chores-ledger.jsonl. Always exits 0. -C scans that repository
+                         instead of the current directory; an unknown
+                         option is named and ignored.
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.
@@ -71,7 +79,7 @@ borg add [path] [--name <n>]  Register a repository (a re-add keeps an existing 
 borg rm <repository>     Unregister
 borg focus               Zoom current pane / repository window
 borg pin / unpin         Pin (or unpin) a repository to the top of borg link
-borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`)
+borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`; derived <= 10 chars from the most distinctive segment, see cli-rules.md)
 borg reap / reap-worktrees  Status is derived, so reap writes none; clean stale nanoprobe worktrees
 borg reap [--drop-missing]  Also list registry entries whose directory is gone; the flag drops them (registry only)
 borg recon --json        Machine surface only: reconciled sweep JSON (bare `recon` retired; use link)
@@ -101,7 +109,16 @@ borg spend --session <id>  Live cost report for one session read from
                          backticks, `\` continuations, line by line,
                          a multi-line quoted --body one line, `#`
                          comments dropped) returns its URL. A
-                         call counts at most as many PRs as it holds
+                         Wrappers are a fixed set, frozen by #580:
+                         exec command env { if then elif else do
+                         while until ! time sudo timeout, plus
+                         assignments, dash flags, `-u NAME` after env
+                         or sudo only, and one-word timeout durations.
+                         Shapes outside the set (timeout -k/-s, sudo
+                         -g, env -C, exec -a, nohup, nice, coproc,
+                         redirect targets named sh/bash/zsh) are not
+                         counted, by design; --cross-check carries them.
+                         A call counts at most as many PRs as it holds
                          creates (any number when a loop, function,
                          xargs or find -exec wraps the create; read
                          from command words, never from a comment,
@@ -186,6 +203,9 @@ borg version             Print BORG_VERSION
 borg help                Full command reference
 
 drone up [repository]        Start container + tmux window
+                             --ssh / --no-ssh switch SSH agent
+                             forwarding on / off for this repository
+                             (off by default; registry ssh_agent)
 drone down [repository]      Stop container + remove window
 drone claude [repository]    Launch Claude in repository window
 drone cortex [repository]    Launch Cortex Code in repository window
@@ -209,8 +229,20 @@ drone pane <direction>       Split the calling pane
 drone scaffold --supabase|--supabase-shared <dir>
                              Generate a devcontainer + borg-hooks for
                              Supabase
+drone doctor                 Flag registered composes that mount the
+                             whole home dir (/host-home), ~/.config/gh,
+                             or host config (gitconfig, zsh, nvim,
+                             dotfiles claude) without :ro; exit 1 on a
+                             /host-home mount, or on a read-write config
+                             mount when DRONE_DOCTOR_STRICT=1. Also
+                             lists compose lines that still mount the
+                             SSH agent socket or set SSH_AUTH_SOCK
 drone link                   Alias for borg link (this directory's page)
 ```
+
+### Helper script (not a borg subcommand)
+
+`borg-linkup-all [tmux-session]` (default session `borg`, installed to `~/.claude/bin` by `borg setup`, source `bin/borg-linkup-all`): from the orchestrator, sends each drone's claude pane the instruction to run /borg-link-up, write its checkpoint and then stop. It skips the `orchestrator` and `ducky` windows and windows with no `claude` pane, and exits 1 when the tmux session does not exist.
 
 ### tmux status segment (for the dotfiles repo; serves Claude Code and Cortex alike)
 

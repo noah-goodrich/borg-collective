@@ -9,8 +9,8 @@ setup() {
 @test "borg.zsh orchestration prompt uses the namespaced nanoprobe, no background: true" {
     run awk '/== ORCHESTRATION MODEL ==/{f=1} f{print} f&&/borg nanoprobe-log/{exit}' "${REPO_ROOT}/borg.zsh"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"borg-collective:borg-nanoprobe"* ]]
-    [[ "$output" != *"background: true"* ]]
+    [[ "$output" == *"borg-collective:borg-nanoprobe"* ]] || false
+    [[ "$output" != *"background: true"* ]] || false
     [[ "$output" == *"model, effort or background"* ]]
 }
 

@@ -196,3 +196,46 @@ def test_runs_in_a_few_seconds(repo: Path, monkeypatch: pytest.MonkeyPatch) -> N
     start = time.perf_counter()
     _run(repo, monkeypatch)
     assert time.perf_counter() - start < 5
+
+
+def test_a_mention_in_a_changelog_does_not_clear_the_candidate(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "CHANGELOG.md", "- compute_totals was added\n")
+    _write(repo, "notes/old.md", "compute_totals again\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "notes")
+    _git(repo, "checkout", "-q", "feat/x")
+    _git(repo, "rebase", "-q", "main")
+    _remove_function(repo)
+    out = _run(repo, monkeypatch)
+    assert "docs/guide.md:1  compute_totals" in out
+
+
+def test_dash_c_points_the_chore_at_another_repository(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _remove_function(repo)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    cli.main(["run", "-C", str(repo)])
+    out = capsys.readouterr().out
+    assert "docs/guide.md:1  compute_totals" in out
+    row = json.loads(cli.ledger_path().read_text(encoding="utf-8").splitlines()[-1])
+    assert row["repository"] == str(repo.resolve())
+
+
+def test_an_unknown_option_is_named_and_the_chore_still_runs(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(repo)
+    cli.main(["run", "--cwd", str(repo)])
+    out = capsys.readouterr().out
+    assert "unknown option --cwd" in out
+    assert "tidy checklist:" in out
+    assert len(cli.ledger_path().read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_parse_args_reads_base_and_directory() -> None:
+    assert cli.parse_args(["run", "--base", "origin/dev", "-C", "/w/p"]) == ("origin/dev", "/w/p", [])
+    assert cli.parse_args(["run", "-C"])[2] == ["chores: -C needs a value; ignored"]

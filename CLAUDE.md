@@ -26,6 +26,7 @@ Two independent tools that compose:
 
 Nested CLAUDE.md files load when you read a file in their directory. The `docs/agents/` files load only if you Read them, so the lines below say when.
 
+- Before editing `hooks/pre-commit-remind.sh`, `hooks/borg-chores-gate.sh` or `borg_core/chores/`, read `docs/agents/chores-hooks.md`: the commit reminder, the one-time push stop and `borg chores run`.
 - `hooks/CLAUDE.md`: hook language rule, Queen vs repository sessions, log retention, plan promotion, hook test-isolation lessons.
 - Before editing `launchd/` or `install.sh`, read `docs/agents/launchd.md`: launchd labels and extension agents.
 - `borg_core/link/CLAUDE.md`: the `borg link` renderer, picture purity and width, checkpoint union reads, parity harness.

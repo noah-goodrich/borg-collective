@@ -961,9 +961,9 @@ fi
 # claude-plugins/check-version-bumps.sh catches this too, but only once the stale copy is already
 # committed there — one hop downstream, after the fact. Here we can catch it before it lands.
 #
-# Advisory by design: the build has already written correct FILES, and failing hard would leave the
-# tree half-updated with no way to finish. Bumping VERSION is a judgment call (is this a patch or a
-# minor?), so we state the problem and let the author decide.
+# Fails hard (#521, the second fix from #466): DRIFT exits 1. The build has already written correct FILES,
+# so nothing is left half-updated; the author bumps VERSION (a judgment call: patch or minor?) and re-runs.
+# A warning was not enough: #466 (0.9.12) and #521 (0.9.14) both shipped a mirror that served stale content.
 
 _info "Phase 7: version-vs-content drift check"
 
@@ -987,6 +987,8 @@ else
             _warn "  Committed at this version, the change ships to NOBODY: 'claude plugin update'"
             _warn "  compares version strings, so every install keeps serving the cached copy."
             _warn "  Fix: bump $VERSION_FILE, then re-run this script."
+            echo "▸ ERROR: version-vs-content drift; refusing to report a clean build." >&2
+            exit 1
         else
             _info "  version moves $_committed_version -> $_now_version — drift covered"
         fi

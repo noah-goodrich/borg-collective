@@ -404,6 +404,25 @@ _seed_probe_dir() {
     grep -q "already fired for window" "$BORG_USAGE_LOG"
 }
 
+@test "idempotence: an EMPTY window key (no resets label) fires ONE sweep across two polls, loudly" {
+    _write_mock_sendkeys
+    _panes_env paneA
+    _write_mock_claude "echo 'Current session: 90% used'; echo 'Current week (all models): 40% used'"
+    export BORG_USAGE_SWEEP_ENABLED=1
+    run "$SCRIPT" --once
+    [ "$status" -eq 0 ]
+    [ "$(_row_field '.resets_at')" = "" ]
+    _advance_epoch
+    run "$SCRIPT" --once
+    [ "$status" -eq 0 ]
+    run grep -c . "$SENDKEYS_SINK"
+    [ "$output" = "2" ]
+    grep -q "WARNING: sweep: no reset window" "$BORG_USAGE_LOG"
+    grep -q "already fired for window" "$BORG_USAGE_LOG"
+    run jq -r '.blind_reason' "$BORG_USAGE_GUARDIAN_STATE"
+    [ "$output" = "sweep_window_key_missing" ]
+}
+
 @test "idempotence: a new window (changed resets_at) re-arms and sweeps again" {
     _write_mock_sendkeys
     _panes_env paneA

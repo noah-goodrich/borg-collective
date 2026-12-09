@@ -5,6 +5,8 @@
 
 Filed as a directive because `PROJECT_PLAN.md` holds another plan; see Promotion Trigger. One slice, one PR (issue 429). It ships in 0.9.9.
 
+> **Superseded in part (issue 603):** the 30-day idle fold in AC3 and the multi-repository "Latest checkpoints" excerpts in AC1 were replaced by a 7-day fold (`BORG_QUEEN_IDLE_DAYS`, default 7) and a trimmed startup context. This file is kept as history.
+
 ## Objective
 
 A Queen session starts at about 42.5k of its 200k-token window, measured with `/context` on 2026-10-16. Part of that comes from this repository and is waste: the full repository roster loads twice, every `borg-collective` skill description is longer than its trigger needs, the built-in `simplify` and a borg `simplify` both load, and the "Latest checkpoints" excerpts come from whichever repositories sit first in the registry rather than the ones that need attention (on that day, a 27-day-old checkpoint and one from 2026-07-21). The Queen should start with each repository named once, excerpts from the repositories touched most recently, and descriptions that cost what a trigger costs.

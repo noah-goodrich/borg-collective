@@ -453,8 +453,8 @@ def test_window_name_set_rejects_session_name_from_environment(isolated_env, mon
 def test_window_name_derive_writes_for_legacy_and_default_session_is_borg(isolated_env, capsys):
     _seed({"borg-collective": {"tmux_window": "borg-collective"}})
     assert cli.cmd_window_name(["borg-collective", "--derive"]) == 0
-    assert capsys.readouterr().out.strip() == "borg-c"
-    assert _window("borg-collective") == "borg-c"
+    assert capsys.readouterr().out.strip() == "collective"
+    assert _window("borg-collective") == "collective"
 
 
 def test_window_name_derive_leaves_explicit_choice_alone(isolated_env, capsys):
@@ -478,6 +478,36 @@ def test_main_dispatches_window_name(isolated_env, capsys):
         cli.main(["window-name", "me", "--set", "m"])
     assert exc.value.code == 0
     assert _window("me") == "m"
+
+
+# ── ssh-agent (#488) ───────────────────────────────────────────────────────────
+
+
+def test_ssh_agent_defaults_off_and_set_on_off_round_trips(isolated_env, capsys):
+    _seed({"widget": {"path": "/p"}})
+    assert cli.cmd_ssh_agent(["widget"]) == 0
+    assert cli.cmd_ssh_agent(["widget", "--set", "on"]) == 0
+    assert shell.read_registry()["repositories"]["widget"] == {"path": "/p", "ssh_agent": True}
+    assert cli.cmd_ssh_agent(["widget"]) == 0
+    assert cli.cmd_ssh_agent(["widget", "--set", "off"]) == 0
+    assert shell.read_registry()["repositories"]["widget"] == {"path": "/p"}
+    assert capsys.readouterr().out.split() == ["off", "on", "on", "off"]
+
+
+def test_ssh_agent_rejects_unknown_repository_and_bad_args(isolated_env):
+    _seed({"me": {}})
+    for argv in (["ghost"], [], ["me", "--bogus"], ["me", "--set"], ["me", "--set", "maybe"]):
+        with pytest.raises(SystemExit) as exc:
+            cli.cmd_ssh_agent(argv)
+        assert exc.value.code == 1
+
+
+def test_main_dispatches_ssh_agent(isolated_env):
+    _seed({"me": {}})
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["ssh-agent", "me", "--set", "on"])
+    assert exc.value.code == 0
+    assert shell.read_registry()["repositories"]["me"]["ssh_agent"] is True
 
 
 # ── borg add --name / the path-already-registered check ────────────────────────
