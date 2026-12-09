@@ -223,6 +223,9 @@ drone pane <direction>       Split the calling pane
 drone scaffold --supabase|--supabase-shared <dir>
                              Generate a devcontainer + borg-hooks for
                              Supabase
+drone doctor                 Flag registered composes that mount the
+                             whole home dir (/host-home) or ~/.config/gh;
+                             exit 1 on a /host-home mount
 drone link                   Alias for borg link (this directory's page)
 ```
 

@@ -16,6 +16,7 @@ lib/
     colors.zsh              tmux window color helpers (registry → hash fallback)
     secrets.zsh             `borg store-secret` idempotent secrets.zsh patcher
     drone-hooks.zsh         Host-side pre-up/post-down borg-hooks runner for drone
+    drone-stage.zsh         ~/.claude.json staging mount for drone up; drone doctor scan
     reaper.sh               Shared staleness predicate (portable sh, hooks + zsh CLI)
     recon/adapters/         Recon adapter scripts (e.g. recon-adapter-github)
     borg-hooks.sh           Shared bash helpers for hook scripts (sync, session-mode classifier)
