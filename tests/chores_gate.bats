@@ -49,7 +49,7 @@ _log_outcomes() {
 @test "the first push is denied with exit 2 and names borg chores run" {
     _call 'git push -u origin feat/x'
     [ "$status" -eq 2 ]
-    [[ "$output" == *"borg chores run"* ]]
+    [[ "$output" == *"borg chores run"* ]] || false
     [ "$(printf '%s\n' "$output" | wc -l)" -le 4 ]
     ! printf '%s' "$output" | grep -Eq '(^|[[:space:]])/[a-z]'
 }

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# borg-linkup-all — orchestrator-run: tell every drone to run /borg-link-up as its next action (flush its session
+# state to a checkpoint) and then STOP.
+#
+# Fans a plain-English instruction into each drone's live Claude pane via tmux send-keys. Busy drones queue it behind
+# their current turn; wedged drones (input dead) are best-effort and flagged. Non-drone windows (orchestrator, ducky)
+# and windows with no pane running `claude` are skipped.
+#
+# Usage:  borg-linkup-all [tmux-session]   (default session: borg)
+# Env:    BORG_LINKUP_PAUSE  seconds between send-keys calls (default 0.3; tests set 0)
+set -uo pipefail
+
+SESSION="${1:-borg}"
+SKIP="orchestrator ducky"
+PAUSE="${BORG_LINKUP_PAUSE:-0.3}"
+MSG="[Orchestrator broadcast — collective link-up] Run /borg-link-up NOW to flush your current session state to a checkpoint. Write the checkpoint, then STOP: do not continue the task you were on and do not start new work until the orchestrator tells you to."
+
+if ! tmux has-session -t "$SESSION" 2>/dev/null; then
+  echo "borg-linkup-all: no tmux session '$SESSION'" >&2
+  exit 1
+fi
+
+echo "borg-linkup-all → fanning /borg-link-up to drones in session '$SESSION'"
+pinged=0
+skipped=0
+
+# window index + clean name (no tmux flags)
+while read -r idx name; do
+  case " $SKIP " in
+    *" $name "*) echo "  · skip   $name (non-drone)"; skipped=$((skipped+1)); continue ;;
+  esac
+  # find the pane running claude in this window
+  pane=$(tmux list-panes -t "$SESSION:$idx" -F '#P #{pane_current_command}' 2>/dev/null \
+           | awk '$2=="claude"{print $1; exit}')
+  if [ -z "$pane" ]; then
+    echo "  · skip   $name (no claude pane)"; skipped=$((skipped+1)); continue
+  fi
+  tgt="$SESSION:$idx.$pane"
+  # send the instruction, then submit (two Enters: the composer occasionally swallows the first when a turn is
+  # mid-flight — the second lands it). Text and Enter are separate calls, each with an explicit -t target.
+  tmux send-keys -t "$tgt" "$MSG"
+  sleep "$PAUSE"
+  tmux send-keys -t "$tgt" Enter
+  sleep "$PAUSE"
+  tmux send-keys -t "$tgt" Enter
+  echo "  ✓ pinged $name ($tgt)"
+  pinged=$((pinged+1))
+done < <(tmux list-windows -t "$SESSION" -F '#I #W' 2>/dev/null)
+
+echo "borg-linkup-all: pinged $pinged drone(s), skipped $skipped window(s)."
+echo "Note: verify each drone actually started /borg-link-up; a wedged session"
+echo "(input dead) won't respond — restart it (drone down/up) and re-run."

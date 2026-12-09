@@ -1,0 +1,20 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#611",
+    "title": "safety guards enforce without borg on PATH"
+  },
+  "desc": "borg 0.9.17: guard hooks no longer exit when borg is off PATH, plus doctor, spend, next, reaper and test fixes",
+  "program": "2026-12-08-release-0-9-17",
+  "rows": [
+    {"lane": "_default", "order": "1", "ref": "noah-goodrich/borg-collective#611", "status": "merged", "why": "safety guard hooks drop the borg-on-PATH exit"},
+    {"lane": "_default", "order": "2", "ref": "noah-goodrich/borg-collective#610", "status": "merged", "why": "reaper judges detached worktrees by their own commit"},
+    {"lane": "_default", "order": "3", "ref": "noah-goodrich/borg-collective#608", "status": "merged", "why": "usage parse matches the stable heading part"},
+    {"lane": "_default", "order": "4", "ref": "noah-goodrich/borg-collective#612", "status": "merged", "why": "pretooluse_failopen runs without GNU timeout"},
+    {"lane": "_default", "order": "5", "ref": "noah-goodrich/borg-collective#613", "status": "merged", "why": "a parked PR is the human's"},
+    {"lane": "_default", "order": "6", "ref": "noah-goodrich/borg-collective#614", "status": "merged", "why": "spend wrapper list frozen"},
+    {"lane": "_default", "order": "7", "ref": "noah-goodrich/borg-collective#615", "status": "merged", "why": "break-glass declines global-class rules"},
+    {"lane": "_default", "order": "8", "ref": "noah-goodrich/borg-collective#616", "status": "merged", "why": "doctor reports UNSUPPORTED seat"},
+    {"lane": "_default", "order": "9", "ref": "noah-goodrich/borg-collective#617", "status": "merged", "why": "borg-verify worktree owned by orchestrator"},
+    {"lane": "_default", "order": "10", "ref": "noah-goodrich/borg-collective#619", "status": "merged", "why": "bats under bash 5, lint non-final [[ ]]"}
+  ]
+}

@@ -19,7 +19,8 @@
 #        command -v borg >/dev/null 2>&1 || exit 0
 #      The lifecycle hooks (borg-link-down/up, borg-notify, borg-nanoprobe-log)
 #      also carry this guard because they write to ~/.config/borg/ which only
-#      exists when borg is installed.
+#      exists when borg is installed. Safety guard hooks (the trailing 0 argument, needs_borg) never
+#      carry it: a guard that exits 0 when borg is missing enforces nothing (#571).
 #
 # Usage:
 #   ./scripts/build-plugin.sh [--dry-run] [-h | --help]
@@ -261,9 +262,10 @@ echo ""
 #   2. Inserting the borg guard + PATH setup (if the hook uses borg state).
 #   3. Inlining the lib helpers where the 'source ...' line was.
 #
-# Usage: _build_self_contained_hook <src_hook> <dst_hook> <needs_lib: 0|1>
+# Usage: _build_self_contained_hook <src_hook> <dst_hook> <needs_lib: 0|1> [needs_borg: 0|1, default 1]
+# needs_borg=0 is for safety guards: no 'command -v borg' early exit (see the guard block below).
 _build_self_contained_hook() {
-    local src="$1" dst="$2" needs_lib="${3:-1}"
+    local src="$1" dst="$2" needs_lib="${3:-1}" needs_borg="${4:-1}"
     local label="${dst##*/}"
 
     if [[ ! -f "$src" ]]; then
@@ -278,12 +280,15 @@ _build_self_contained_hook() {
     head -1 "$src" > "$tmp"
 
     # ── Borg guard: hooks that write to ~/.config/borg/ need borg installed ──
-    # All lifecycle hooks (link-down, link-up, notify, nanoprobe-log) depend on
-    # the borg registry/state infrastructure. Guard them so they are no-ops on
-    # machines without borg installed.
+    # Lifecycle hooks (link-down, link-up, notify, nanoprobe-log) depend on the borg registry/state
+    # infrastructure, so they are no-ops on machines without borg (needs_borg=1). A safety guard hook
+    # (needs_borg=0) must NEVER get this line: it would exit 0 before checking anything and turn the
+    # enforcement off wherever borg is not on PATH (#571).
     {
         printf '# Built by scripts/build-plugin.sh — self-contained, no external source deps.\n'
-        printf 'command -v borg >/dev/null 2>&1 || exit 0\n'
+        if [[ "$needs_borg" -eq 1 ]]; then
+            printf 'command -v borg >/dev/null 2>&1 || exit 0\n'
+        fi
         printf '\n'
     } >> "$tmp"
 
@@ -370,7 +375,7 @@ _build_self_contained_hook() {
 }
 
 # Hooks that are already self-contained (no lib source): copy as-is with guard.
-_build_self_contained_hook "$HOOKS_SRC/bash-guard.sh"        "$HOOKS_DST/bash-guard.sh"        0
+_build_self_contained_hook "$HOOKS_SRC/bash-guard.sh"        "$HOOKS_DST/bash-guard.sh"        0 0
 _build_self_contained_hook "$HOOKS_SRC/pre-commit-remind.sh" "$HOOKS_DST/pre-commit-remind.sh" 0
 _build_self_contained_hook "$HOOKS_SRC/tool-count-nudge.sh"  "$HOOKS_DST/tool-count-nudge.sh"  0
 _build_self_contained_hook "$HOOKS_SRC/notify.sh"            "$HOOKS_DST/notify.sh"            1
@@ -386,22 +391,22 @@ _build_self_contained_hook "$HOOKS_SRC/borg-plan-promote.sh" "$HOOKS_DST/borg-pl
 # starts for them.
 _build_self_contained_hook "$HOOKS_SRC/borg-nanoprobe-log.sh" "$HOOKS_DST/borg-nanoprobe-log.sh" 0
 # borg-dispatch-guard.sh is self-contained (reads samples file only) — copy as-is with guard.
-_build_self_contained_hook "$HOOKS_SRC/borg-dispatch-guard.sh" "$HOOKS_DST/borg-dispatch-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/borg-dispatch-guard.sh" "$HOOKS_DST/borg-dispatch-guard.sh" 0 0
 # borg-supabase-guard.sh is self-contained (parses stdin JSON only) — copy as-is with guard.
 # borg-workflow-model-guard.sh is self-contained (python3; fails closed on unparseable scripts) — copy as-is.
-_build_self_contained_hook "$HOOKS_SRC/borg-workflow-model-guard.sh" "$HOOKS_DST/borg-workflow-model-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/borg-workflow-model-guard.sh" "$HOOKS_DST/borg-workflow-model-guard.sh" 0 0
 # borg-agent-model-guard.sh is self-contained (python3, stdin JSON + transcript only) — copy as-is.
-_build_self_contained_hook "$HOOKS_SRC/borg-agent-model-guard.sh" "$HOOKS_DST/borg-agent-model-guard.sh" 0
-_build_self_contained_hook "$HOOKS_SRC/borg-supabase-guard.sh" "$HOOKS_DST/borg-supabase-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/borg-agent-model-guard.sh" "$HOOKS_DST/borg-agent-model-guard.sh" 0 0
+_build_self_contained_hook "$HOOKS_SRC/borg-supabase-guard.sh" "$HOOKS_DST/borg-supabase-guard.sh" 0 0
 # borg-verifier-guard.sh is self-contained (python3, stdin JSON only) — copy as-is. agents/borg-verifier.md
 # grants Bash, and this hook is what makes that grant read-only; tests/verifier_guard.bats pins the pair.
-_build_self_contained_hook "$HOOKS_SRC/borg-verifier-guard.sh" "$HOOKS_DST/borg-verifier-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/borg-verifier-guard.sh" "$HOOKS_DST/borg-verifier-guard.sh" 0 0
 # scout-readonly-guard.sh is self-contained (python3, stdin JSON only) — copy as-is. agents/borg-scout.md grants
 # Bash, and this hook is what makes that grant read-only; tests/scout_readonly_guard.bats pins the pair.
-_build_self_contained_hook "$HOOKS_SRC/scout-readonly-guard.sh" "$HOOKS_DST/scout-readonly-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/scout-readonly-guard.sh" "$HOOKS_DST/scout-readonly-guard.sh" 0 0
 # borg-nanoprobe-guard.sh is self-contained (python3, stdin JSON plus the machine-layer brief) — copy as-is.
 # It gates the nanoprobe's Skill calls and its writes under borg/extensions/; tests/nanoprobe_guard.bats.
-_build_self_contained_hook "$HOOKS_SRC/borg-nanoprobe-guard.sh" "$HOOKS_DST/borg-nanoprobe-guard.sh" 0
+_build_self_contained_hook "$HOOKS_SRC/borg-nanoprobe-guard.sh" "$HOOKS_DST/borg-nanoprobe-guard.sh" 0 0
 # borg-memory-read-log.sh is self-contained (parses stdin JSON only) — copy as-is with guard.
 _build_self_contained_hook "$HOOKS_SRC/borg-memory-read-log.sh" "$HOOKS_DST/borg-memory-read-log.sh" 0
 # borg-prefer-tool-log.sh is NOT self-contained: it delegates to borg_core.extensions.cli rather

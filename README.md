@@ -204,14 +204,16 @@ volumes:
   - ~/.claude:/home/dev/.claude:cached
   - ~/.config/borg:/home/dev/.config/borg:cached
   - ~/.config/dotfiles/claude:/home/dev/.config/dotfiles/claude:cached
-  - ~/:/host-home:ro   # postStartCommand copies .claude.json fresh on each start
+  - ${BORG_STAGE_DIR}:/run/borg-stage:ro   # staged ~/.claude.json
 ```
 
 And in `devcontainer.json`:
 
 ```json
-"postStartCommand": "ln -sf /home/dev/.config/dotfiles/claude/code/CLAUDE.md /home/dev/.claude/CLAUDE.md; cp /host-home/.claude.json /home/dev/.claude.json 2>/dev/null || true"
+"postStartCommand": "ln -sf /home/dev/.config/dotfiles/claude/code/CLAUDE.md /home/dev/.claude/CLAUDE.md; cp /run/borg-stage/.claude.json /home/dev/.claude.json 2>/dev/null || true"
 ```
+
+`drone up` exports `BORG_STAGE_DIR` and copies only `~/.claude.json` into it before `docker compose up`. A compose that still mounts the whole home dir at `/host-home` keeps working, but exposes every plaintext secret under `~` to the container: `drone doctor` lists those mounts (and `~/.config/gh` mounts) in registered repositories.
 
 The CLAUDE.md symlink must be recreated on each start because the host-absolute symlink path does not
 resolve inside the container. See `drone scaffold` to generate this automatically for new repositories.

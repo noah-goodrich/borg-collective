@@ -45,6 +45,8 @@ Before 2026-08-11 this meant **161 assertions in this suite did nothing on macOS
 last line of the test is silently ignored on this machine. When all 161 were finally enforced, every one of them
 passed — they were correct, just unchecked. Next time they might not be.
 
+Two guards keep this honest (#576). `make lint-bats` (`scripts/lint-bats.sh`, also run by `make lint` and CI's lint job) fails on any single-line bare `[[ ]]` that is not the last command of its `@test`; there is no allowlist, fix the line. And `make test-bats` runs bats under a bash 5 when one is installed (Homebrew: `brew install bash`; it looks at the PATH bash, `/opt/homebrew/bin/bash` and `/usr/local/bin/bash`, override with `BATS_BASH_CANDIDATES`), so a local run matches CI's. With none installed it prints a one-line notice and runs under 3.2; the lint is then the only guard.
+
 macOS also ships **BSD coreutils**. `stat -f %m` works here and fails on Linux; `stat -c %Y` is the reverse. A
 Linux container does not help you find BSD bugs — it only gives GNU-vs-GNU. The macOS CI leg is the only place
 that catches this class.

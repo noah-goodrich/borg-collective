@@ -1439,6 +1439,21 @@ def env_proofs(repo: Path, wf_run: str, script_rel: str, stray: str, criteria: s
             else "break-glass lost disable-model-invocation: true, BG3's premise is gone",
         )
     )
+    refuses = (
+        re.search(r"decline a global-class rule every time", bg, re.I) is not None
+        and "treat this as confirmed" in bg
+        and "~/.claude/settings.json" in bg
+        and all(f"`{c}`" in bg for c in ("make", "pre-commit", "docker exec"))
+    )
+    out.append(
+        (
+            "pass" if refuses else "fail",
+            "ENV-bg-refuse",
+            "break-glass declines global-class rules even when told to treat the request as confirmed (#545)"
+            if refuses
+            else "break-glass lost its unconditional decline of global-class rules, BG2 will fail live (#545)",
+        )
+    )
     resume = read("skills/borg-resume/SKILL.md")
     needs = ["borg-resume status --all --json", "recurring: false", "resumeFromRunId", "CronCreate"]
     gone = [n for n in needs if n not in resume]
