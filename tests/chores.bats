@@ -15,7 +15,7 @@ setup() {
     cd "${BATS_TEST_TMPDIR}/plain"
     GIT_CEILING_DIRECTORIES="${BATS_TEST_TMPDIR}" run "$BORG_CMD" chores run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"tidy checklist"* ]]
+    [[ "$output" == *"tidy checklist"* ]] || false
     [ "$(wc -l <"${XDG_STATE_HOME}/borg/chores-ledger.jsonl" | tr -d ' ')" = "1" ]
 }
 

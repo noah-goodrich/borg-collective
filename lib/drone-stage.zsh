@@ -1,0 +1,93 @@
+#!/usr/bin/env zsh
+# lib/drone-stage.zsh — the narrow staging mount that replaced the whole-home /host-home mount (#487), and the
+# `drone doctor` scan for composes that have not migrated yet.
+#
+# Why: Claude Code replaces ~/.claude.json atomically (write-then-rename), which orphans a single-file bind mount,
+# so the file is copied fresh at container start. The copy source used to be the whole home directory mounted
+# read-only at /host-home, which let any process in a drone read every plaintext secret under $HOME. Now `drone up`
+# stages ONLY ~/.claude.json into <state root>/stage/<repository>/ and a compose mounts that directory read-only at
+# /run/borg-stage; postStartCommand copies from there.
+#
+# Expand -> migrate -> contract: an old compose that still mounts /host-home keeps working (its mount does not
+# depend on this staging); `drone doctor` lists the ones left to migrate.
+#
+# Sourced by drone.zsh, which provides info/warn/die and sources lib/state-root.zsh first.
+
+# Usage: _drone_stage_dir <repository>     Prints the per-repository staging directory (host side).
+_drone_stage_dir() {
+    printf '%s/stage/%s\n' "$(_borg_state_root)" "${1:?_drone_stage_dir: repository required}"
+}
+
+# Stage the host files a container may read into the repository's staging dir, and export BORG_STAGE_DIR so the
+# compose interpolation (`${BORG_STAGE_DIR}`) resolves to it. Must run BEFORE every `docker compose up`: a missing
+# bind source is created by Docker as root. Best-effort: a copy failure warns and never aborts `drone up`.
+# Usage: _drone_stage_host_config <repository>
+_drone_stage_host_config() {
+    local repository="${1:?_drone_stage_host_config: repository required}" dir src tmp
+    dir="$(_drone_stage_dir "$repository")"
+    src="$HOME/.claude.json"
+    if ! { mkdir -p "$dir" && chmod 700 "$dir"; } 2>/dev/null; then
+        warn "$repository: cannot create staging dir $dir"
+        return 0
+    fi
+    export BORG_STAGE_DIR="$dir"
+    if [[ -f "$src" ]]; then
+        tmp="$dir/.claude.json.tmp.$$"
+        if { cp "$src" "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$dir/.claude.json"; } 2>/dev/null; then
+            return 0
+        fi
+        rm -f "$tmp" 2>/dev/null
+        warn "$repository: could not stage $src"
+    else
+        # No host file: drop a stale copy so a container never starts with settings the host no longer has.
+        rm -f "$dir/.claude.json" 2>/dev/null
+    fi
+    return 0
+}
+
+# Print one finding per line for a compose file: "<kind>:<line>:<text>". kind is host-home (a mount of the whole
+# home directory at /host-home) or gh-config (a ~/.config/gh mount, which exposes a token when gh keeps it in
+# hosts.yml). Comment lines are ignored.
+# Usage: _drone_compose_findings <compose-file>
+_drone_compose_findings() {
+    local compose="${1:?_drone_compose_findings: file required}"
+    [[ -f "$compose" ]] || return 0
+    awk '
+        /^[[:space:]]*#/ { next }
+        /^[[:space:]]*-[[:space:]].*:\/host-home([:[:space:]]|$)/ { printf "host-home:%d:%s\n", NR, $0; next }
+        /^[[:space:]]*-[[:space:]]+~?\/?[^[:space:]]*\.config\/gh:/ { printf "gh-config:%d:%s\n", NR, $0 }
+    ' "$compose"
+}
+
+# drone doctor: scan every registered repository's compose for mounts that expose more of the host than needed.
+# Exit 1 when a host-home mount is found (a gh-config mount alone is a warning). Read-only.
+cmd_doctor() {
+    local registry="${BORG_REGISTRY:-$BORG_DIR/registry.json}"
+    [[ -f "$registry" ]] || die "doctor: no registry at $registry"
+    local name rpath compose finding kind rest lineno text bad=0 warned=0 checked=0
+    while IFS=$'\t' read -r name rpath; do
+        [[ -n "$name" && -n "$rpath" ]] || continue
+        compose="$rpath/$COMPOSE_FILE"
+        [[ -f "$compose" ]] || continue
+        (( checked++ )) || true
+        while IFS= read -r finding; do
+            [[ -n "$finding" ]] || continue
+            kind="${finding%%:*}"; rest="${finding#*:}"; lineno="${rest%%:*}"; text="${rest#*:}"
+            text="${text#"${text%%[![:space:]]*}"}"
+            case "$kind" in
+                host-home)
+                    warn "FAIL $name: $COMPOSE_FILE:$lineno mounts the whole home dir ($text); migrate to the staging mount"
+                    (( bad++ )) || true ;;
+                gh-config)
+                    warn "WARN $name: $COMPOSE_FILE:$lineno mounts the gh config ($text); a token in hosts.yml is readable in the drone"
+                    (( warned++ )) || true ;;
+            esac
+        done < <(_drone_compose_findings "$compose")
+    done < <(jq -r '.repositories // {} | to_entries[] | [.key, (.value.path // "")] | @tsv' "$registry" 2>/dev/null)
+    if (( bad == 0 && warned == 0 )); then
+        info "doctor: $checked composes checked, no host-home or gh-config mounts."
+    else
+        info "doctor: $checked composes checked, $bad host-home mount(s), $warned gh-config mount(s)."
+    fi
+    (( bad == 0 ))
+}

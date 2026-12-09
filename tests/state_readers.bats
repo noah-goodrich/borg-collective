@@ -86,7 +86,7 @@ _bash_read() { bash -c 'source "$1/lib/borg-hooks.sh" && _borg_state_read "$2" $
     plain="$BATS_TEST_TMPDIR/plain"
     mkdir -p "$plain"
     forked="$(bash -c 'source "$1/lib/borg-hooks.sh" && _borg_repository_state_file "$2"' _ "$ROOT" "$plain")"
-    [[ "$forked" == */projects/local-*/state.json ]]
+    [[ "$forked" == */projects/local-*/state.json ]] || false
     fast_b="$(bash -c 'source "$1/lib/borg-hooks.sh" && _borg_repository_state_file "$2" ""' _ "$ROOT" "$plain")"
     fast_z="$(zsh -c 'source "$1/lib/state-root.zsh" && _borg_repository_state_file "$2" ""' _ "$ROOT" "$plain")"
     fast_p="$(PYTHONPATH="$ROOT" python3 -c 'import sys; from borg_core.paths import repository_state_file as f; print(f(sys.argv[1], None))' "$plain")"
@@ -201,10 +201,10 @@ _orch_overview() {
     printf '{"repositories":{"nopath":{"path":""},"proj":{"path":"%s","repo":"%s"}}}\n' "$PROJ" "$COMMON" > "$BORG_REGISTRY"
     _new '{"status":"active"}'
     out="$(_orch_overview)"
-    [[ "$out" == *"proj [active]"* ]]
+    [[ "$out" == *"proj [active]"* ]] || false
     # A repository with no path has never been active, so the overview counts it instead of listing it; the
     # count proves the row was read whole (a shifted column would drop it or its neighbour).
-    [[ "$out" == *"+ 1 idle 7+ days (borg link for all)"* ]]
+    [[ "$out" == *"+ 1 idle 7+ days (borg link for all)"* ]] || false
     [[ "$out" == *"(2 repositories)"* ]]
 }
 

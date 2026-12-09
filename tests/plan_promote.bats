@@ -562,7 +562,7 @@ _cortex_accepted() {
     _run_hook "$(_cortex_exit_payload "$FAKE_REPO" "$CORTEX_PLAN" "$resp")"
 
     [ "$status" -eq 0 ]
-    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/2026-10-22-widgets-discount-[0-9]{6}\.md$ ]]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/2026-10-22-widgets-discount-[0-9]{6}\.md$ ]] || false
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-10-22-widgets-discount.md")" = "agent wrote this" ]
     grep -q "Add a discount" "${FAKE_REPO}/$(readlink "$PLAN_PRIMARY")"
     grep -q "2026-10-22-widgets-discount" "${FAKE_REPO}/.cortex/plans/plan-task42.md"
@@ -729,7 +729,7 @@ _cortex_accepted() {
     _run_hook "$(_make_edit_input "$SESSION_ID" "$FAKE_REPO" "${FAKE_REPO}/src/main.py")"
 
     [ "$status" -eq 0 ]
-    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]]
+    [[ "$(readlink "$PLAN_PRIMARY")" =~ ^docs/plans/directives/[0-9]{4}-[0-9]{2}-[0-9]{2}-session-plan\.md$ ]] || false
     [ ! -e "${FAKE_REPO}/escape.md" ]
 }
 
@@ -744,7 +744,7 @@ _cortex_accepted() {
     [ "$(cat "${FAKE_REPO}/docs/plans/directives/2026-11-25-widgets.md")" = "older plan" ]
     local linked
     linked="$(readlink "$PLAN_PRIMARY")"
-    [[ "$linked" =~ ^docs/plans/directives/2026-11-25-widgets-[0-9]{6}\.md$ ]]
+    [[ "$linked" =~ ^docs/plans/directives/2026-11-25-widgets-[0-9]{6}\.md$ ]] || false
     grep -q "APPROVED TEXT" "${FAKE_REPO}/${linked}"
     git -C "$FAKE_REPO" check-ignore -q PROJECT_PLAN.md
     local msg
@@ -1050,6 +1050,6 @@ _cortex_accepted() {
 
     [ "$status" -eq 0 ]
     [ "$(ls "${FAKE_REPO}/docs/plans/directives" | wc -l)" -eq 2 ]
-    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]]
+    [[ "$(readlink "$PLAN_PRIMARY")" == *session-plan.md ]] || false
     [ "$(cat "$older")" = $'# Plan\n\nOlder work.' ]
 }

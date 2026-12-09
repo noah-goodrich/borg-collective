@@ -73,9 +73,9 @@ start_stub() { # <mode>
 @test "smoke: the stub answers 429 / 404 / 400 with x-should-retry false and never succeeds" {
     start_stub 429
     run curl -s -i -X POST -H 'x-api-key: secret-key-value' -d '{}' "$URL/v1/messages"
-    [[ "$output" == *"429"* ]]
-    [[ "$output" == *"rate_limit_error"* ]]
-    [[ "$output" == *"x-should-retry: false"* ]]
+    [[ "$output" == *"429"* ]] || false
+    [[ "$output" == *"rate_limit_error"* ]] || false
+    [[ "$output" == *"x-should-retry: false"* ]] || false
     printf '404model' >"$BATS_TEST_TMPDIR/mode"
     run curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$URL/v1/messages"
     [ "$output" = 404 ]
@@ -95,7 +95,7 @@ start_stub() { # <mode>
     start_stub 429
     run lsof -nP -a -p "$STUB_PID" -iTCP -sTCP:LISTEN
     [ "$status" -eq 0 ] || skip "lsof cannot list the stub's listening socket here"
-    [[ "$output" == *"127.0.0.1:"* ]]
+    [[ "$output" == *"127.0.0.1:"* ]] || false
     [[ "$output" != *"*:"* ]]
 }
 
