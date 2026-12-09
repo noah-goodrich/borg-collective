@@ -106,15 +106,17 @@ run_cases() {
     [ "$rc" -eq 3 ] && bad "replay: premise broken -- $(grep '^PREMISE' "$OUT/replay.txt" | head -1)"
 
     # RESEARCH
-    if command -v jq >/dev/null 2>&1 && [ -d "$REC/research" ]; then
+    if [ ! -d "$REC/research" ]; then
+        bad "research: no recording at $REC/research"
+    elif ! command -v jq >/dev/null 2>&1; then
+        skip "research: jq not found, so the research payloads cannot be built here"
+    else
         mkdir -p "$OUT/research"
         cp "$REC"/research/*.history.jsonl "$OUT/research/"
         research_case "skill ran: research-tools:research-analyst allowed" 00000000-0000-4000-8000-000000000031 research-tools:research-analyst 0
         research_case "skill ran: bare research-analyst allowed" 00000000-0000-4000-8000-000000000031 research-analyst 0
         research_case "no skill: research-tools:research-analyst denied" 00000000-0000-4000-8000-000000000032 research-tools:research-analyst 2
         research_case "no skill: bare research-analyst denied" 00000000-0000-4000-8000-000000000032 research-analyst 2
-    else
-        bad "research: jq or $REC/research is missing"
     fi
 
     # KNOWN-BAD: each mutation must be rejected by its own check, and only a FAIL counts as rejected.
