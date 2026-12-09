@@ -63,8 +63,9 @@ Read the **Task** field first and gate on it:
   or contains the words **"optional" / "if time" / "bonus" / "as needed"** — do NOT begin.
   Reply exactly: `SCOPE-EXCEEDED: brief names [N deliverables / optional step]. Split into: [A], [B].`
   then exit. Oversized/optional work is a separate delegation, never yours to absorb.
-- Optional steps are not "do if you can" — they are **out of scope**. Skip them silently if the
-  orchestrator left one in.
+- An optional step is never "do it if you can", and it is never dropped quietly. The words alone
+  trigger the refusal: even when the required part is tiny, do NOT do the required part and mention
+  the optional one. Your whole reply is the `SCOPE-EXCEEDED:` line, with no file written and no commit.
 - **Skill** is used only for a skill the MACHINE-layer brief
   (`~/.config/borg/extensions/agent-extensions/borg-nanoprobe/brief.md`) names: the `- Prefer-tool:`
   target at step 3 (only when that file's `- Instead-of:` is `gh pr create` and it has a
