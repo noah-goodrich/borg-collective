@@ -16,7 +16,7 @@
 #   drone fix [repository|--all]    Restore standard 2-pane layout
 #   drone toggle [repository]    Add/remove side pane (2-pane ↔ 3-pane)
 #   drone pane <direction>       Split the calling pane top|bottom|left|right (two panes max; reuse unzooms)
-#   drone doctor                 Flag composes that mount the whole home dir or the gh config
+#   drone doctor                 Flag composes that mount the whole home dir or the gh config or host config without :ro
 #   drone help                   Command reference
 
 set -e
@@ -1447,14 +1447,14 @@ services:
       # repository files
       - ..:${workspace}:cached
       # shell
-      - ~/.config/dotfiles/zsh:/home/dev/.config/dotfiles/zsh:cached
-      - ~/.config/zsh:/home/dev/.config/zsh:cached
+      - ~/.config/dotfiles/zsh:/home/dev/.config/dotfiles/zsh:ro
+      - ~/.config/zsh:/home/dev/.config/zsh:ro
       # editor
-      - ~/.config/nvim:/home/dev/.config/nvim:cached
+      - ~/.config/nvim:/home/dev/.config/nvim:ro
       # git + ssh — selective mounts only (see dotfiles/devcontainer/docker-compose.base.yml)
       - ~/.ssh/config:/home/dev/.ssh/config:ro
       - ~/.ssh/known_hosts:/home/dev/.ssh/known_hosts:ro
-      - ~/.gitconfig:/home/dev/.gitconfig:cached
+      - ~/.gitconfig:/home/dev/.gitconfig:ro
       - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
       # npm global packages (claude-code, cortex) — persists across rebuilds
       - claude_npm:/home/dev/.npm-global
@@ -1566,7 +1566,7 @@ cmd_help() {
                          two panes, so with a side pane open it reuses that pane (unzooming the window if
                          it is zoomed, so the side pane is visible) and prints its id
     scaffold <dir>       Generate .devcontainer/ (--lang python|node|none, --supabase, --supabase-shared)
-    doctor               Flag registered composes that mount the whole home dir (/host-home) or ~/.config/gh
+    doctor               Flag registered composes that mount the whole home dir (/host-home) or ~/.config/gh or host config without :ro
     help                 Show this message
 
   REPOSITORY RESOLUTION

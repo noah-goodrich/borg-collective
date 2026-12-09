@@ -45,26 +45,38 @@ _drone_stage_host_config() {
     return 0
 }
 
+# Container-side paths of host config that holds code the host later runs (#486): git config, shell, editor and the
+# dotfiles claude dir. A compose must mount them read-only, or a process in the drone can plant code the host runs.
+# Usage: _drone_config_targets     Prints an awk alternation (no anchors) of those container paths.
+_drone_config_targets() {
+    printf '%s' '/home/dev/([.]gitconfig|[.]zshrc|[.]p10k[.]zsh|[.]config/(zsh|nvim|dotfiles/(zsh|claude)))'
+}
+
 # Print one finding per line for a compose file: "<kind>:<line>:<text>". kind is host-home (a mount of the whole
-# home directory at /host-home) or gh-config (a ~/.config/gh mount, which exposes a token when gh keeps it in
-# hosts.yml). Comment lines are ignored.
+# home directory at /host-home), gh-config (a ~/.config/gh mount, which exposes a token when gh keeps it in
+# hosts.yml) or config-rw (a host config mount from _drone_config_targets without :ro). Comment lines are ignored.
 # Usage: _drone_compose_findings <compose-file>
 _drone_compose_findings() {
     local compose="${1:?_drone_compose_findings: file required}"
     [[ -f "$compose" ]] || return 0
-    awk '
+    awk -v targets="^[[:space:]]*-[[:space:]]+[^[:space:]:]+:$(_drone_config_targets)(:[A-Za-z,]+)?[[:space:]]*$" '
         /^[[:space:]]*#/ { next }
         /^[[:space:]]*-[[:space:]].*:\/host-home([:[:space:]]|$)/ { printf "host-home:%d:%s\n", NR, $0; next }
-        /^[[:space:]]*-[[:space:]]+~?\/?[^[:space:]]*\.config\/gh:/ { printf "gh-config:%d:%s\n", NR, $0 }
+        /^[[:space:]]*-[[:space:]]+~?\/?[^[:space:]]*\.config\/gh:/ { printf "gh-config:%d:%s\n", NR, $0; next }
+        $0 ~ targets {
+            n = split($0, part, ":")
+            if (n < 3 || ("," part[n] ",") !~ /,ro,/) printf "config-rw:%d:%s\n", NR, $0
+        }
     ' "$compose"
 }
 
 # drone doctor: scan every registered repository's compose for mounts that expose more of the host than needed.
-# Exit 1 when a host-home mount is found (a gh-config mount alone is a warning). Read-only.
+# Exit 1 when a host-home mount is found (a gh-config or config-rw mount alone is a warning). DRONE_DOCTOR_STRICT=1
+# also fails on config-rw: set it once every registered compose has migrated (#486, the contract step). Read-only.
 cmd_doctor() {
     local registry="${BORG_REGISTRY:-$BORG_DIR/registry.json}"
     [[ -f "$registry" ]] || die "doctor: no registry at $registry"
-    local name rpath compose finding kind rest lineno text bad=0 warned=0 checked=0
+    local name rpath compose finding kind rest lineno text bad=0 warned=0 rw=0 checked=0
     while IFS=$'\t' read -r name rpath; do
         [[ -n "$name" && -n "$rpath" ]] || continue
         compose="$rpath/$COMPOSE_FILE"
@@ -81,13 +93,18 @@ cmd_doctor() {
                 gh-config)
                     warn "WARN $name: $COMPOSE_FILE:$lineno mounts the gh config ($text); a token in hosts.yml is readable in the drone"
                     (( warned++ )) || true ;;
+                config-rw)
+                    warn "WARN $name: $COMPOSE_FILE:$lineno mounts host config read-write ($text); add :ro so a drone cannot plant code the host runs"
+                    (( rw++ )) || true ;;
             esac
         done < <(_drone_compose_findings "$compose")
     done < <(jq -r '.repositories // {} | to_entries[] | [.key, (.value.path // "")] | @tsv' "$registry" 2>/dev/null)
-    if (( bad == 0 && warned == 0 )); then
-        info "doctor: $checked composes checked, no host-home or gh-config mounts."
+    if (( bad == 0 && warned == 0 && rw == 0 )); then
+        info "doctor: $checked composes checked, no host-home, gh-config or read-write config mounts."
     else
-        info "doctor: $checked composes checked, $bad host-home mount(s), $warned gh-config mount(s)."
+        info "doctor: $checked composes checked, $bad host-home mount(s), $warned gh-config mount(s), $rw read-write config mount(s)."
     fi
-    (( bad == 0 ))
+    (( bad == 0 )) || return 1
+    [[ "${DRONE_DOCTOR_STRICT:-}" == 1 ]] && (( rw > 0 )) && return 1
+    return 0
 }
