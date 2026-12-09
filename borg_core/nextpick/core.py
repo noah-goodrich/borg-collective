@@ -340,7 +340,12 @@ def _pr_row(item: dict[str, Any], parent: int | None = None) -> dict[str, Any]:
     feature branch, so it waits below the rules that are still its own work (draft, conflicts, CI, review changes).
     """
     number = _pr_number(item)
-    if item.get("draft"):
+    parked = bool(item.get("parked"))
+    if parked:
+        # The human parked it (the `parked` label): the next move is theirs, and no draft or conflict rule may hand it
+        # back to the agent. The label carries no reason text, so the row says the one word it knows.
+        step, owner, ready = f"parked #{number}", "YOU", "… hold"
+    elif item.get("draft"):
         step, owner, ready = f"finish #{number}", "AGENT", "◌"
     elif item.get("mergeable") == "CONFLICTING":
         step, owner, ready = f"resolve conflicts #{number}", "AGENT", "✗"
@@ -364,7 +369,7 @@ def _pr_row(item: dict[str, Any], parent: int | None = None) -> dict[str, Any]:
         "ready": ready,
         "ref": item.get("ref"),
         "url": str(item.get("url") or ""),
-        "draft": bool(item.get("draft")),
+        "draft": bool(item.get("draft")) and not parked,
         "changed": str(item.get("changed") or ""),
     }
 
