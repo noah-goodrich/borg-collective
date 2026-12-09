@@ -236,7 +236,7 @@ MOCK
     touch "$HOME/Library/LaunchAgents/com.stillpoint-labs.borg.notifyd.plist"
     run _run_retire notifyd com.stillpoint-labs.borg.notifyd "com.stillpoint-labs.borg.notifyd"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"LEGACY_BOOTED_OUT=0"* ]]
+    [[ "$output" == *"LEGACY_BOOTED_OUT=0"* ]] || false
     [ -f "$HOME/Library/LaunchAgents/com.stillpoint-labs.borg.notifyd.plist" ]
     ! grep -q 'bootout' "${BATS_TEST_TMPDIR}/launchctl.log"
 }
@@ -359,7 +359,7 @@ MOCK
     run _run_install_extensions
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | grep -c .)" -eq 1 ]
-    [[ "$output" == *"No extension launchd templates"* ]]
+    [[ "$output" == *"No extension launchd templates"* ]] || false
     [ ! -s "${BATS_TEST_TMPDIR}/launchctl.log" ]
 }
 
@@ -367,7 +367,7 @@ MOCK
     mkdir -p "$(_ext_dir)"
     run _run_install_extensions
     [ "$status" -eq 0 ]
-    [[ "$output" == *"No extension launchd templates"* ]]
+    [[ "$output" == *"No extension launchd templates"* ]] || false
     [ ! -s "${BATS_TEST_TMPDIR}/launchctl.log" ]
 }
 
@@ -415,7 +415,7 @@ MOCK
     _write_ext_template zzz-good good
     run _run_install_extensions
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WARN"*"aaa-broken"*"plutil -lint"*"skipped"* ]]
+    [[ "$output" == *"WARN"*"aaa-broken"*"plutil -lint"*"skipped"* ]] || false
     [ ! -e "$HOME/Library/LaunchAgents/local.aaa-broken.plist" ]
     ! grep -q 'local.aaa-broken' "${BATS_TEST_TMPDIR}/launchctl.log"
     [ -f "$HOME/Library/LaunchAgents/local.zzz-good.plist" ]

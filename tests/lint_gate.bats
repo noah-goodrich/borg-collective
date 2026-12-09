@@ -35,6 +35,9 @@ scratch() {
     cp "$MAKEFILE" "$SCRATCH/Makefile"
     mkdir -p "$SCRATCH/hooks" "$SCRATCH/lib" "$SCRATCH/evals/x" "$SCRATCH/bin"
     touch "$SCRATCH/hooks/a.sh" "$SCRATCH/lib/a.sh" "$SCRATCH/evals/x/run.sh"
+    mkdir -p "$SCRATCH/scripts" "$SCRATCH/tests"
+    cp "$ROOT/scripts/lint-bats.sh" "$SCRATCH/scripts/lint-bats.sh"
+    touch "$SCRATCH/tests/a.bats"
     MAKE_BIN="$(command -v make)"
 }
 

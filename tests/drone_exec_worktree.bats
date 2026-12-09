@@ -101,8 +101,8 @@ _exec_lines() { grep '^EXEC' "$TRACE" || true; }
     _make_worktree
     HIDE_WORKTREE=1 run "$DRONE" exec amber-fox-labs --worktree "$WT" -- git rev-parse HEAD
     [ "$status" -ne 0 ]
-    [[ "$output" == *"not visible in the container"* ]]
-    [[ "$output" == *"drone down amber-fox-labs"* ]]
+    [[ "$output" == *"not visible in the container"* ]] || false
+    [[ "$output" == *"drone down amber-fox-labs"* ]] || false
     ! _exec_lines | grep -q 'git rev-parse'
 }
 
@@ -110,7 +110,7 @@ _exec_lines() { grep '^EXEC' "$TRACE" || true; }
     mkdir -p "$BATS_TEST_TMPDIR/elsewhere/feature-y"
     run "$DRONE" exec amber-fox-labs --worktree "$BATS_TEST_TMPDIR/elsewhere/feature-y" -- true
     [ "$status" -ne 0 ]
-    [[ "$output" == *"is not under"* ]]
+    [[ "$output" == *"is not under"* ]] || false
     run "$DRONE" exec amber-fox-labs --worktree "$BATS_TEST_TMPDIR/nope" -- true
     [ "$status" -ne 0 ]
     [[ "$output" == *"no such directory"* ]]
@@ -231,8 +231,8 @@ _lock_setup() {
     echo "pins v2" > "$PROJ/poetry.lock"
     run "$DRONE" exec amber-fox-labs -- echo ran-the-command
     [ "$status" -ne 0 ]
-    [[ "$output" == *"updateContentCommand failed"* ]]
-    [[ "$output" != *"ran-the-command"* ]]
+    [[ "$output" == *"updateContentCommand failed"* ]] || false
+    [[ "$output" != *"ran-the-command"* ]] || false
     jq --arg c "echo synced >> $SYNCLOG" '.updateContentCommand = $c' "$PROJ/.devcontainer/devcontainer.json" \
         > "$PROJ/.devcontainer/devcontainer.json.n"
     mv "$PROJ/.devcontainer/devcontainer.json.n" "$PROJ/.devcontainer/devcontainer.json"
@@ -247,7 +247,7 @@ _lock_setup() {
     echo "pins v2" > "$PROJ/poetry.lock"
     run "$DRONE" exec amber-fox-labs -- true
     [ "$status" -eq 0 ]
-    [[ "$output" == *"no updateContentCommand"* ]]
+    [[ "$output" == *"no updateContentCommand"* ]] || false
     run "$DRONE" exec amber-fox-labs -- true
     [[ "$output" != *"no updateContentCommand"* ]]
 }

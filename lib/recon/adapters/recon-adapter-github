@@ -196,7 +196,7 @@ trap 'rm -f "$REPOS_FILE"; rm -rf "$WORKDIR"' EXIT
 # repository. Aliases are numbered across the WHOLE registry (r0..rN), not per chunk, so ALIAS_MAP
 # resolves any chunk's response unchanged.
 PR_FIELDS='number title state isDraft updatedAt url headRefName baseRefName author { login }'
-PR_FIELDS_OPEN="$PR_FIELDS mergeable reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+PR_FIELDS_OPEN="$PR_FIELDS mergeable reviewDecision labels(first: 20) { nodes { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
 IDX=0
 NCHUNKS=0
 QUERY=""
@@ -371,6 +371,7 @@ while [ "$C" -lt "$NCHUNKS" ]; do
                                elif ($c == "FAILURE" or $c == "ERROR") then "fail"
                                elif ($c == "PENDING" or $c == "EXPECTED") then "pending"
                                else "none" end),
+                  parked:          ([(.labels.nodes // [])[].name] | any(. == "parked")),
                   mergeable:       (.mergeable // "UNKNOWN"),
                   review_decision: (.reviewDecision // null)
                 } ]' > "$WORKDIR/items.$C" 2>/dev/null || printf '[]' > "$WORKDIR/items.$C"
