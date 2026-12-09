@@ -46,7 +46,7 @@ if [ "${1:-}" = "--worker" ]; then
         && jq -e 'select(.type == "result" and ((.is_error | not) or .subtype == "error_max_turns"))' "$stream" > /dev/null 2>&1; then
         cached=1
     else
-        BORG_NO_SESSION_HOOKS=1 borg_claude_launch --cwd "$sandbox" "${args[@]}" > "$stream" 2> "$stream.err"
+        BORG_NO_SESSION_HOOKS=1 BORG_DECISION_GATE=0 borg_claude_launch --cwd "$sandbox" "${args[@]}" > "$stream" 2> "$stream.err"
     fi
     out="$(cli grade --suite "$HERE/$skill.json" --id "$id" --stream "$stream" --mode "$mode" --plugin-dir "$PLUGIN" \
         --verdicts "$OUT/verdicts.jsonl" ${expect[@]+"${expect[@]}"} 2>&1)"

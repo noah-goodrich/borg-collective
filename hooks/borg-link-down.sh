@@ -154,8 +154,9 @@ _orch_clip() {
         printf '%s' "$s"
         return
     fi
+    local next="${s:max:1}"
     s="${s:0:max}"
-    [[ "$s" == *" "* ]] && s="${s% *}"
+    [[ "$next" != " " && "$s" == *" "* ]] && s="${s% *}"
     printf '%s…' "$s"
 }
 

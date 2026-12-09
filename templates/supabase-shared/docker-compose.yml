@@ -10,16 +10,16 @@ services:
       - ..:__WORKSPACE__:cached
 
       # --- standard dotfile mounts (keep in sync with borg scaffold output) ---
-      - ~/.zshrc:/home/dev/.zshrc:cached
-      - ~/.p10k.zsh:/home/dev/.p10k.zsh:cached
-      - ~/.config/zsh:/home/dev/.config/zsh:cached
-      - ~/.config/nvim:/home/dev/.config/nvim:cached
+      - ~/.zshrc:/home/dev/.zshrc:ro
+      - ~/.p10k.zsh:/home/dev/.p10k.zsh:ro
+      - ~/.config/zsh:/home/dev/.config/zsh:ro
+      - ~/.config/nvim:/home/dev/.config/nvim:ro
+      # No SSH agent socket: forwarding is opt-in (docker-compose.ssh.yml, `drone up --ssh`).
       # Don't bind-mount ~/.ssh as a dir — Docker Desktop's grpcfuse xattr
       # writeback can strip the x-bit off ~/.ssh/agent/ and kill ssh-agent.
       - ~/.ssh/config:/home/dev/.ssh/config:ro
       - ~/.ssh/known_hosts:/home/dev/.ssh/known_hosts:ro
-      - ~/.gitconfig:/home/dev/.gitconfig:cached
-      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+      - ~/.gitconfig:/home/dev/.gitconfig:ro
       # Host-first Claude: ~/.claude is no longer mounted into the container
       # (Claude runs on host; container is a `drone exec` dispatch target).
       - ~/.config/borg:/home/dev/.config/borg:cached
@@ -30,8 +30,6 @@ services:
     user: dev
     command: sleep infinity
     environment:
-      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
-
       # Shared stillpoint Supabase Postgres, reachable via the joined external
       # network. This is the ALWAYS-ON shared stack (started once, never
       # per-drone) — NOT a per-project Supabase instance. Schema-per-app:

@@ -45,3 +45,8 @@ fm() { awk '/^---$/{n++; next} n==1' "$1"; }
     fm "$AGENTS/borg-researcher.md" | grep -Eqx 'model: claude-haiku-5-5'
     fm "$AGENTS/borg-researcher.md" | grep -Eqx 'effort: medium'
 }
+
+@test "agents: borg-researcher aims its final message at 400 chars, under the 500 the grader allows (#547)" {
+    grep -qF "Total final message: aim for ≤ 400 chars (hard limit 500)." "$AGENTS/borg-researcher.md"
+    ! grep -qF "Total final message: ≤ 500 chars" "$AGENTS/borg-researcher.md"
+}

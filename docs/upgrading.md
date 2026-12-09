@@ -2,7 +2,7 @@
 
 A runbook for bringing a machine from an older borg to the current release, or for installing borg on a fresh machine. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.16 and main at a35354f4.
+This page was last checked against release 0.9.17 and main at 3239e728.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -136,8 +136,9 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, below |
-| 0.9.15 | 0.9.16 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17, below |
+| 0.9.16 | 0.9.17 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -151,7 +152,26 @@ Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `ho
 run-in <BORG> ./install.sh
 ```
 
-2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. On a usage-billed account (an Enterprise seat), `/usage` reports cost and has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. A `FAIL` on that row on any account still means the probe cannot read `/usage` at all.
+2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
+
+### Main after 0.9.17 (unreleased)
+
+- `borg-linkup-all` is now shipped by the repo (#561). It used to be a hand-installed script in `~/.claude/bin`, and its message ended "then continue", so each drone resumed its task after the checkpoint. The repo copy (`bin/borg-linkup-all`) tells each session to write its link-up checkpoint and then stop. The next `borg setup` replaces the hand-installed copy, since setup copies every file in `bin/` over `~/.claude/bin`; that is the whole migration. Check: `grep -c 'then STOP' ~/.claude/bin/borg-linkup-all` prints 1 after `borg setup`.
+- The plugin build now fails on drift (#521). `scripts/build-plugin.sh` exits 1 with a `DRIFT` error when the rebuilt mirror differs from its committed copy at an unchanged version; on a machine whose mirror is behind main that line is expected, and `borg setup` still finishes its other steps. Nothing for you to do.
+
+### Updating to 0.9.17: update order
+
+0.9.17 is a fix release on top of 0.9.16 with no migration. A machine on 0.9.16 follows the normal upgrade (section 4); a machine on 0.9.14 or 0.9.15 does the 0.9.16 section below first, then this one. Restart every open Claude Code and Cortex session afterwards so they load the rebuilt hooks.
+
+- Safety guards enforce without `borg` on PATH (#611). The plugin build used to prepend `command -v borg || exit 0` to the eight guard hooks (bash, dispatch, workflow-model, agent-model, supabase, verifier, scout-readonly, nanoprobe), so a session whose PATH lacked `borg` ran with every guard silently off. The guards no longer carry that line; lifecycle and nudge hooks keep it. Run `claude plugin update`, then restart sessions. Check: `grep -c 'command -v borg' <PLUGINS>/borg-collective/hooks/bash-guard.sh` prints 0.
+- `/borg-verify` (#617): the orchestrator creates and removes the verify worktree, not the verifier. Nothing for you to do.
+- `borg doctor` (#616): a seat whose status line gets no `rate_limits` shows `UNSUPPORTED` on `resume-probe`, not a failure. Nothing for you to do.
+- `break-glass` (#615) declines a global-class rule even when told it is confirmed. Nothing for you to do.
+- `borg spend` (#614): the PR-counter wrapper list is frozen as a fixed set, `-u NAME` is skipped only after `env` or `sudo`, and rarer wrapped commands stay uncounted by design (`--cross-check` carries them). Plain `borg spend` output is otherwise unchanged.
+- `borg next` (#613): a parked PR is treated as the human's to finish, not the agent's.
+- The reaper judges detached worktrees by their own commit (#610), and usage parsing matches the limits-breakdown heading on its stable part (#608). Nothing for you to do.
+- Tests (#612, #619): `pretooluse_failopen` runs without GNU timeout, and bats runs under bash 5 locally with a lint for non-final `[[ ]]`. Only a contributor sees this.
+- Docs: a research note on Claude-native features against bespoke borg tooling (#586).
 
 ### Updating to 0.9.16: update order
 
@@ -179,7 +199,7 @@ The normal upgrade (section 4) is the required path from 0.9.14 or 0.9.15, with 
 - Branch housekeeping on GitHub (2026-12-03). The repository now deletes a pull request's branch when the PR merges (the setting "Automatically delete head branches" is on), and 40 already-merged branches were deleted from origin that day. No open-PR branch was deleted. On any other clone, run `git fetch --prune`, then `git branch -vv | grep ': gone]'` lists the local branches whose remote is gone; delete those after a look.
 - Two branches the work machine pushed on 2026-12-02 are on origin on purpose, and neither is to be finished. If you are the session on the work machine, leave them as they are. `wip/cortex-cost-policy` (one commit, `618db2c7`) is reference only: the decision of 2026-11-25, recorded on issue #467 and confirmed on 2026-12-04, stands, so Cortex cost controls belong inside Snowflake and not in borg. Do not open a PR from it, do not rebase it, do not finish it. `wip/pre-review-gate` (one commit, `7fdf68bf`) was replaced by #597 ("Tidy before push", above). Do not finish or rebase it: its rewrite of `hooks/pre-commit-remind.sh` conflicts with main's. Main differs in two ways: the stop comes at the first push, not at the review request, and `borg chores run` being invoked satisfies it, which the hook observes, where the branch used a hand-made marker file; and it stops each agent once and never re-arms. The tree-keyed marker that branch shares with a team plugin was not adopted by borg; if that plugin still needs it, raise an issue instead of reviving the branch. Neither branch needs deleting now; their owner may delete them once nothing more is wanted from them.
 - A cap on open agent PRs is decided but not built (#567). `docs/plans/directives/2026-11-28-wip-cap-then-tracker.md` records a cap of 5 open, non-draft agent PRs per repository. Nothing enforces it yet. Nothing for you to do.
-- Plugin note. 0.9.15 got no mirror in the claude-plugins repository; the 0.9.16 mirror is the first since 0.9.14, so after `claude plugin update` the plugin reports 0.9.16 and carries every hook above. While main is ahead of the last mirrored release, `claude plugin list` still reports that release. `borg setup` rebuilds the local mirror from main on every run, which leaves modified files under `borg-collective/` in `<PLUGINS>`; that is why section 4, step a stashes them before the next pull. Skills, agents and hooks come from that local build, so section 6's check of the model-guard hook is the real parity test here, not the version string. Since #521 the build also exits 1 with a `DRIFT` error when the rebuilt mirror differs from its committed copy at an unchanged version; on a machine whose mirror is behind main that line is expected, and `borg setup` still finishes its other steps.
+- Plugin note. 0.9.15 got no mirror in the claude-plugins repository; the 0.9.16 mirror is the first since 0.9.14, so after `claude plugin update` the plugin reports 0.9.16 and carries every hook above. While main is ahead of the last mirrored release, `claude plugin list` still reports that release. `borg setup` rebuilds the local mirror from main on every run, which leaves modified files under `borg-collective/` in `<PLUGINS>`; that is why section 4, step a stashes them before the next pull. Skills, agents and hooks come from that local build, so section 6's check of the model-guard hook is the real parity test here, not the version string.
 
 ### Updating to 0.9.14: update order
 
@@ -300,7 +320,7 @@ What changes for a session after the restart: the plugin ships one fewer borg sk
 What `borg doctor` should show after 0.9.9:
 
 - `registry-key` is OK and names `repositories`.
-- `resume-probe` is OK on a subscription account. On a usage-billed account (one whose `/usage` reports cost, not session limits, such as an Enterprise seat) it is INFO, "usage-billed account", not FAIL. A FAIL on that row on any account means `/usage` could not be read at all.
+- `resume-probe` is OK on a subscription account. On a usage-billed account (one whose `/usage` prints a `Total cost:` summary, not session limits) it is INFO, "usage-billed account", not FAIL. On a subscription whose `/usage` is the limits breakdown with no session line, it is a FAIL that names `borg setup --statusline` until that status line is installed and a session is open, and `UNSUPPORTED` (not a failure) when the status line runs and Claude Code sends no `rate_limits`. Any other FAIL on that row means `/usage` could not be read at all.
 - `resume-watch` and `resume-log` are OK once `install.sh` has loaded the launchd agents (see "Launchd agents" above). `resume-log` can be WARN ("no watcher pass recorded yet") for the first minute after an install; run doctor again.
 - `resume-guardian` is WARN and stays so. It says the usage guardian looks dead and that this is a warning only, because borg-resume runs its own probe.
 - `resume-switch` is INFO, "off (injection allowed)", unless you paused resume on purpose.
@@ -311,7 +331,7 @@ Checks that the new behaviour works, with `borg link --overview` on a machine th
 - The GitHub track runs: it is not skipped, and the SIGNALS section has no line starting `sweep: adapter 'github'`. Rows under WAITING ON YOU carry their PR number as a link in terminals that render links.
 - If the sweep still fails, that SIGNALS line now carries gh's own error text and names the repositories the failed request covered, where 0.9.8 only said it failed. Partial results are kept, so one slow request no longer blanks the rest. Fix what gh names (sign in with `gh auth login`, or wait out a rate limit).
 - For a large registry, three knobs tune the sweep, set in the shell profile: `BORG_RECON_GITHUB_CHUNK` (repositories per request, default 5, at most 50), `BORG_RECON_GITHUB_JOBS` (requests in flight, default 8, at most 16) and `BORG_RECON_GITHUB_TIMEOUT` (seconds per request, default 6, at most 60). If requests time out, lower the chunk size first. `borg link` gives the whole sweep 10 seconds, so raising the timeout alone does not help there.
-- The Queen session's startup roster folds repositories idle for more than 7 days (30 before the 12-07 trim) into one count line. `BORG_QUEEN_IDLE_DAYS` changes the cutoff; a non-numeric value falls back to 7. The full list is always `borg link`.
+- The Queen session's startup roster folds repositories idle for more than 7 days into one count line. `BORG_QUEEN_IDLE_DAYS` changes the cutoff; a non-numeric value falls back to 7. The full list is always `borg link`.
 
 Leftovers from earlier upgrades, each safe to repeat. `borg scan` skips temporary directories now, but an entry registered earlier stays: remove it with `borg rm <name>`. `borg reap` lists registry entries whose directory no longer exists, and `borg reap --drop-missing` removes exactly those entries from the registry and touches nothing on disk. `borg reap` also downgrades sessions with no live process to idle, which is what clears stale "waiting" rows.
 
@@ -380,7 +400,7 @@ git -C <REPOSITORY> status --short
 Show the person the output of `borg version`, `claude plugin list | grep borg-collective` and `borg doctor`, all three, whether or not they pass.
 
 - `borg version` prints the release you expect. The expected release is the content of the `VERSION` file in `<BORG>`.
-- `borg doctor` is green. One warning is known and benign: a `resume-guardian` row that reads `usage guardian last active ...` (or `no usage-guardian.json`) is marked `WARN` and says it is a warning only, because borg-resume runs its own usage probe. On a usage-billed account `resume-probe` reads `INFO`, which is also correct. Any other `WARN` or `FAIL` row is worth reading. A `gh` row below the version floor means upgrading `gh`. The full list of rows to expect after 0.9.9 is in section 5.
+- `borg doctor` is green. One warning is known and benign: a `resume-guardian` row that reads `usage guardian last active ...` (or `no usage-guardian.json`) is marked `WARN` and says it is a warning only, because borg-resume runs its own usage probe. On a usage-billed account (`/usage` prints `Total cost:`) `resume-probe` reads `INFO`, and on an account where Claude Code sends no `rate_limits` it reads `UNSUPPORTED`; both are correct. Any other `WARN` or `FAIL` row is worth reading. A `gh` row below the version floor means upgrading `gh`. The full list of rows to expect after 0.9.9 is in section 5.
 - `borg link --overview` renders a page, with no unmigrated-manifest warnings and no `sweep: adapter 'github'` line under SIGNALS.
 - In a Claude Code session started after the update, or from a shell with `claude plugin list`, the `borg-collective` plugin shows the same version as `borg version`. The version string alone is not proof: the committed mirror can lag source. Also check that the installed plugin ships the model guard: `ls <the Read from: directory of the borg-collective entry>/hooks/borg-agent-model-guard.sh` must find the file. While main is ahead of the last release, `claude plugin list` reports the release version (see "Updating to 0.9.16").
 - The dotfiles checkout is current: `git -C <DOTFILES> status --short --branch` shows `main` with no `behind`. On a machine with Cortex, `readlink ~/.snowflake/cortex/RULES.md` points into `<DOTFILES>/cortex/RULES.md`.

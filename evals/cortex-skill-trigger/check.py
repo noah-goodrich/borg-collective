@@ -10,6 +10,7 @@ usage:
   check.py grade <stream.jsonl> <skill> <should_fire:true|false> [<hooks.jsonl>]
                                                     print `CHECK pass|fail <id> <msg>`; exit 1 on fail
   check.py tokens <stream.jsonl>                    print the run's total tokens (input+cache+output)
+  check.py cases <cases.json>                       print `id skill should_fire` per case, one per line
 """
 
 import json
@@ -83,6 +84,11 @@ def main(argv):
     if len(argv) >= 3 and argv[1] == "fired":
         for name in stream_skills(argv[2]):
             print(name)
+        return 0
+    if len(argv) >= 3 and argv[1] == "cases":
+        with open(argv[2], encoding="utf-8") as fh:
+            for case in json.load(fh):
+                print(case["id"], case["skill"], "true" if case["should_fire"] else "false")
         return 0
     if len(argv) >= 3 and argv[1] == "tokens":
         print(total_tokens(argv[2]))
