@@ -71,7 +71,7 @@ _zone_epoch() { _rc_epoch_in_zone "$1" "$2" "$3"; }
 @test "unknown error kinds fail closed to notify_only and log the raw kind" {
     run bash -c ". \"$LIB\"; resume_classify_error brand_new_error 2>&1 >/dev/null"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"brand_new_error"* ]]
+    [[ "$output" == *"brand_new_error"* ]] || false
     run bash -c ". \"$LIB\"; resume_classify_error brand_new_error 2>/dev/null"
     [ "$output" = "notify_only notify" ]
     run bash -c ". \"$LIB\"; resume_plan brand_new_error '' 0 2>/dev/null"
@@ -473,7 +473,7 @@ _zone_epoch() { _rc_epoch_in_zone "$1" "$2" "$3"; }
     run resume_last_meaningful_with_close "$t"
     [ "$status" -eq 0 ]
     [ "${output%%$'\t'*}" = "false" ]
-    [[ "$output" == *'"uuid":"a2"'* ]]
+    [[ "$output" == *'"uuid":"a2"'* ]] || false
     printf '%s\n' '{"type":"system","subtype":"turn_duration"}' '{"type":"last-prompt"}' >>"$t"
     run resume_last_meaningful_with_close "$t"
     [ "${output%%$'\t'*}" = "true" ]

@@ -32,7 +32,7 @@ install_md() {
     [ -L "$CD/CLAUDE.md" ]
     [ "$(readlink "$CD/CLAUDE.md")" = "$DOT" ]
     [ "$(cat "$DOT")" = "$before" ]
-    [[ "$output" == *"WARN:"*"$IMPORT"* ]]
+    [[ "$output" == *"WARN:"*"$IMPORT"* ]] || false
     [ "${#lines[@]}" -eq 1 ]
 }
 

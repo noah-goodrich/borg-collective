@@ -50,7 +50,7 @@ STUB
     chmod +x "$STUBDIR/hang"
     BORG_RESUME_PROBE_TIMEOUT=1 BORG_CLAUDE_BIN="$STUBDIR/hang" run "$BR" probe
     [ "$status" -ne 0 ]
-    [[ "$output" == *"timed out"* ]]
+    [[ "$output" == *"timed out"* ]] || false
     [ ! -f "$BORG_RESUME_DIR/usage-probe.json" ]
 }
 
@@ -95,7 +95,7 @@ STUB
 @test "unparseable output fails non-zero and is not cached" {
     BORG_RESUME_USAGE_CMD="echo nothing useful" run "$BR" probe
     [ "$status" -ne 0 ]
-    [[ "$output" == *"could not parse"* ]]
+    [[ "$output" == *"could not parse"* ]] || false
     [ ! -f "$BORG_RESUME_DIR/usage-probe.json" ]
 }
 
@@ -134,7 +134,7 @@ STUB
 @test "neither shape (garbage, empty) still fails" {
     BORG_RESUME_USAGE_CMD="echo Total duration of nothing" run "$BR" probe
     [ "$status" -ne 0 ]
-    [[ "$output" == *"could not parse"* ]]
+    [[ "$output" == *"could not parse"* ]] || false
     BORG_RESUME_USAGE_CMD="true" run "$BR" probe
     [ "$status" -ne 0 ]
 }

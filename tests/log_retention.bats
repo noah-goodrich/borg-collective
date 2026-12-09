@@ -146,7 +146,7 @@ _memory_payload() {
     printf '%s\tc\tp2\tM.md\t1\n' "$ts" > "$NEW/memory-hits.log"
     run bash "$BIN/memory-hits-report"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"reads:    3"* ]]
+    [[ "$output" == *"reads:    3"* ]] || false
     [[ "$output" == *"p1"*"2"* ]]
 }
 
@@ -157,8 +157,8 @@ _memory_payload() {
         > "$NEW/agents.jsonl"
     run zsh "${BATS_TEST_DIRNAME}/../borg.zsh" nanoprobes
     [ "$status" -eq 0 ]
-    [[ "${lines[1]}" == *"bbbbbbbb"* ]]
-    [[ "${lines[2]}" == *"aaaaaaaa"* ]]
+    [[ "${lines[1]}" == *"bbbbbbbb"* ]] || false
+    [[ "${lines[2]}" == *"aaaaaaaa"* ]] || false
     run zsh "${BATS_TEST_DIRNAME}/../borg.zsh" nanoprobe-log aaaaaaaa
     [ "$status" -eq 0 ]
     [[ "$output" == *"rotated run"* ]]

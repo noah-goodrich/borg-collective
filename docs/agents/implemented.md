@@ -2,7 +2,7 @@
 
 Reference moved verbatim from the top-level CLAUDE.md.
 
-## Current State (v2, release v0.9.14)
+## Current State (v2, release v0.9.17)
 
 ### Implemented
 - Core borg CLI: init, claude, next, link, switch, scan, add, rm, help, and the
@@ -69,6 +69,13 @@ Reference moved verbatim from the top-level CLAUDE.md.
 - 0.9.14: evals. JSONL run history and `python3 -m borg_core.evals.history --report` (PR 484); the weekly live eval sweep and its launchd agent `borg.eval-sweep`, opt-in with `BORG_EVAL_SWEEP=1 ./install.sh`, paid, personal machine only, `borg doctor` row OK when not installed (PRs 492, 493); `tiers` in the eval ledger (PR 494); `evals/agent-gates` (PR 497); `evals/orchestrator-skills` (PR 499).
 - 0.9.14: agents and hooks. `borg-researcher` runs on Haiku (PR 505). A PostToolUse hook nudges after a tool result over 8000 characters, and the borg-managed rules gain "Narrow reads" (PR 507). `borg-scout` gets read-only Bash behind an `agent_type` guard, the Cortex copy keeps no Bash, and the managed rules say Grep/Glob "where the session has them, otherwise grep/find through Bash" (PR 508). Nanoprobe skill grants: a brief declares `- Skill: <name>`, the Agent guard denies an ungranted one at spawn, grants are `- Grant-skill:` lines in the machine-layer brief, and nanoprobes return `SKILL-NOT-GRANTED` or `SKILL-RAN` (PR 511). The check-in nudge uses context size after `borg setup --statusline` (75-call count otherwise), and a PreCompact hook writes an automatic checkpoint that carries the previous checkpoint's rows forward (PR 509, issue 503).
 - 0.9.14: CLI. `borg handoff write|check`, one PR thread per worker handoff (PR 506). `borg setup` asks `git check-ignore` before appending `.borg/state.json` to a repository's `.gitignore` (PR 495). `scripts/build-plugin.sh --help` prints usage, unknown flags exit 2 (PR 514).
+- 0.9.15: gates. A Stop hook (`hooks/borg-decision-gate.sh`, `BORG_DECISION_GATE=0` disables) blocks once per turn a plain-list decision request and sends the agent to AskUserQuestion; link-up stores decision cards and the managed rules gain a Decisions section (PRs 553, 572). `hooks/borg-chores-gate.sh` denies a nanoprobe's first push once unless `borg chores run` ran (`BORG_CHORES_GATE`), and the commit reminder reaches every form of `git commit` and `git push` (PR 597). `/borg-verify` has one verifier run and no fix loop, and `borg pr gate --wait` holds an empty check list pending (PR 594).
+- 0.9.15: board and state. Status, last touched and dirty are derived at read time and no longer written (PRs 583, 588). `borg link` draws open stacks and has `--stacks` (PR 535). `PROJECT_PLAN.md` is never tracked, a link to the in-flight directive (PR 551).
+- 0.9.15: spend, usage and resume. `borg spend --session <id>` (PRs 563, 574, 582). `/usage` parsed by shape with a status-line rate-limit source (PR 543). `borg-resume` never relaunches a live pid (PR 540). `borg canary` gates Claude Code CLI upgrades (PRs 592, 593). `borg setup` sets output caps (PR 526). The Queen startup context is trimmed (PR 603).
+- 0.9.15: Cortex hook parity (PRs 518, 519), the checkpoint restore through UserPromptSubmit (PR 522), and a skill-trigger probe (PR 542). Evals: sweep covers agent-gates and orchestrator-skills with a $15 then $25 cap (PR 523), trigger suites (PRs 548, 556, 557, 558). CI: parallel bats (PR 527), a VERSION-bump gate for plugin-content changes (PR 550).
+- 0.9.15 was tagged without a plugin mirror; 0.9.16 is the first mirrored release since 0.9.14.
+- 0.9.16: SessionStart skips finished directives and summarises past frontmatter (PR 607).
+- 0.9.17: guards and fixes. The plugin build no longer prepends the borg-on-PATH early exit to the eight safety guard hooks (PR 611). `/borg-verify`: the orchestrator creates and removes the verify worktree (PR 617). `borg doctor` reports a seat with no `rate_limits` as UNSUPPORTED (PR 616). `break-glass` declines global-class rules even when told confirmed (PR 615). `borg spend` freezes the PR-counter wrapper list (PR 614). `borg next` treats a parked PR as the human's (PR 613). The reaper judges detached worktrees by their own commit (PR 610). Usage parsing matches the limits-breakdown heading on its stable part (PR 608). Tests: PRs 612, 619.
 - `borg-sync` (lib/borg-sync.zsh): mtime-based file sync helpers shared by the CLI and hooks
 - Auto-memory read instrumentation: `borg-memory-read-log.sh` (PostToolUse/Read) logs every read
   of a Claude Code project-memory file to `$BORG_DIR/memory-hits.log`; `bin/memory-hits-report`

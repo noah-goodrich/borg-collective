@@ -70,11 +70,11 @@ MD
     [ -f "$file" ]
     run cat "$file"
     for heading in "## 1. Goal" "## 2. Accomplished" "## 3. Ready to Commit" "## 4. Blockers" "## 5. Next Session"; do
-        [[ "$output" == *"$heading"* ]]
+        [[ "$output" == *"$heading"* ]] || false
     done
-    [[ "$output" == *"Branch: feat/x"* ]]
-    [[ "$output" == *"?? dirty.txt"* ]]
-    [[ "$output" == *"> please finish the parser"* ]]
+    [[ "$output" == *"Branch: feat/x"* ]] || false
+    [[ "$output" == *"?? dirty.txt"* ]] || false
+    [[ "$output" == *"> please finish the parser"* ]] || false
     [[ "$output" == *"borg:auto-checkpoint"* ]]
 }
 
@@ -118,10 +118,10 @@ MD
     _link_up_checkpoint
     _fire "$REPO"
     run cat "$STORE/2026-11-02-100000-3b0f70.md"
-    [[ "$output" == *"**tl;dr** — Shipped the chooser. Next: wire the rows."* ]]
-    [[ "$output" == *"Waits on you:"* ]]
-    [[ "$output" == *"- Approve the invented budget in the tracker."* ]]
-    [[ "$output" == *"1. Wire the chooser rows into the board."* ]]
+    [[ "$output" == *"**tl;dr** — Shipped the chooser. Next: wire the rows."* ]] || false
+    [[ "$output" == *"Waits on you:"* ]] || false
+    [[ "$output" == *"- Approve the invented budget in the tracker."* ]] || false
+    [[ "$output" == *"1. Wire the chooser rows into the board."* ]] || false
     [[ "$output" == *"carried-from=2026-10-30-120000-abcdef.md"* ]]
 }
 
