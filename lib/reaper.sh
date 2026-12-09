@@ -87,13 +87,25 @@ _borg_default_ref() {
 #      branch adds nothing. This repo squash-merges every PR, so (1) never fires for it. A conflict or a
 #      different tree means NOT merged (the safe direction); an old git without --write-tree falls through.
 #   3. gh (only when BORG_REAP_GH=1, never from hooks): a merged PR exists for the branch. Any failure = no.
-# A branch whose tip equals the default tip is a fresh branch with no work, never "merged".
+# A branch whose tip equals the default tip is a fresh branch with no work, never "merged"; nor is one whose only
+# reflog entry is its creation (a fresh branch the default branch has since moved past).
 _borg_branch_merged() {
     local repo="$1" branch="$2" dref br_sha d_sha d_tree m_tree
     dref=$(_borg_default_ref "$repo")
     br_sha=$(git -C "$repo" rev-parse "$branch" 2>/dev/null) || return 1
     d_sha=$(git -C "$repo" rev-parse "$dref" 2>/dev/null) || return 1
     [ -n "$br_sha" ] && [ -n "$d_sha" ] && [ "$br_sha" != "$d_sha" ] || return 1
+
+    # A branch that never got a commit of its own is not merged work, however far the default branch has moved on:
+    # its tip is an ancestor of (and its tree adds nothing to) the default ref, so the checks below would read it as
+    # merged and reap a worktree an agent is about to use (#598 item 15). Its reflog is the one record of that: a
+    # single "branch: Created from" entry. A missing or expired reflog falls through to the checks below.
+    local reflog
+    reflog=$(git -C "$repo" reflog show --format=%gs "refs/heads/$branch" 2>/dev/null) || reflog=""
+    case "$reflog" in
+        "branch: Created from "*)
+            [ "$(printf '%s\n' "$reflog" | wc -l | tr -d ' ')" = "1" ] && return 1 ;;
+    esac
 
     if git -C "$repo" merge-base --is-ancestor "$branch" "$dref" 2>/dev/null; then
         printf 'ancestor\n'
