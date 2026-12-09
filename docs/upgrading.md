@@ -2,7 +2,7 @@
 
 A runbook for bringing a machine from an older borg to the current release, or for installing borg on a fresh machine. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.16 and main at a35354f4.
+This page was last checked against release 0.9.17 and main at 3239e728.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -136,8 +136,9 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, below |
-| 0.9.15 | 0.9.16 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17, below |
+| 0.9.16 | 0.9.17 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -152,6 +153,20 @@ run-in <BORG> ./install.sh
 ```
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
+
+### Updating to 0.9.17: update order
+
+0.9.17 is a fix release on top of 0.9.16 with no migration. A machine on 0.9.16 follows the normal upgrade (section 4); a machine on 0.9.14 or 0.9.15 does the 0.9.16 section below first, then this one. Restart every open Claude Code and Cortex session afterwards so they load the rebuilt hooks.
+
+- Safety guards enforce without `borg` on PATH (#611). The plugin build used to prepend `command -v borg || exit 0` to the eight guard hooks (bash, dispatch, workflow-model, agent-model, supabase, verifier, scout-readonly, nanoprobe), so a session whose PATH lacked `borg` ran with every guard silently off. The guards no longer carry that line; lifecycle and nudge hooks keep it. Run `claude plugin update`, then restart sessions. Check: `grep -c 'command -v borg' <PLUGINS>/borg-collective/hooks/bash-guard.sh` prints 0.
+- `/borg-verify` (#617): the orchestrator creates and removes the verify worktree, not the verifier. Nothing for you to do.
+- `borg doctor` (#616): a seat whose status line gets no `rate_limits` shows `UNSUPPORTED` on `resume-probe`, not a failure. Nothing for you to do.
+- `break-glass` (#615) declines a global-class rule even when told it is confirmed. Nothing for you to do.
+- `borg spend` (#614): the PR-counter wrapper list is frozen as a fixed set, `-u NAME` is skipped only after `env` or `sudo`, and rarer wrapped commands stay uncounted by design (`--cross-check` carries them). Plain `borg spend` output is otherwise unchanged.
+- `borg next` (#613): a parked PR is treated as the human's to finish, not the agent's.
+- The reaper judges detached worktrees by their own commit (#610), and usage parsing matches the limits-breakdown heading on its stable part (#608). Nothing for you to do.
+- Tests (#612, #619): `pretooluse_failopen` runs without GNU timeout, and bats runs under bash 5 locally with a lint for non-final `[[ ]]`. Only a contributor sees this.
+- Docs: a research note on Claude-native features against bespoke borg tooling (#586).
 
 ### Updating to 0.9.16: update order
 
