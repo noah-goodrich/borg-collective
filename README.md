@@ -65,7 +65,7 @@ borg init   # launch the Queen: morning briefing + Claude session
 | Command | Description |
 |---------|-------------|
 | `drone feature <repository> <branch>` | Create git worktree + branch, start window, launch Claude |
-| `drone up [repository]` | Start container + create tmux window (resume existing work) |
+| `drone up [repository] [--ssh\|--no-ssh]` | Start container + create tmux window (resume existing work); `--ssh` opts the repository into SSH agent forwarding |
 | `drone down [repository]` | Stop container + remove tmux window |
 | `drone claude [repository]` | Launch Claude Code session in repository window |
 | `drone cortex [repository]` | Launch Cortex Code (CoCo) session in repository window |
@@ -214,6 +214,8 @@ And in `devcontainer.json`:
 ```
 
 `drone up` exports `BORG_STAGE_DIR` and copies only `~/.claude.json` into it before `docker compose up`. A compose that still mounts the whole home dir at `/host-home` keeps working, but exposes every plaintext secret under `~` to the container: `drone doctor` lists those mounts (and `~/.config/gh` mounts) in registered repositories.
+
+SSH agent forwarding is off by default: a drone gets no agent socket and no `SSH_AUTH_SOCK`, because a process holding the socket can sign as you with every key loaded on the host. A repository that needs SSH inside its container (private git dependencies over ssh, pushing from the drone) opts in with `drone up <repository> --ssh` (undo with `--no-ssh`). That sets `ssh_agent: true` in the registry, so `drone restart`, `drone rebuild` and the auto-up inside `drone exec` keep it, and drone then adds `.devcontainer/docker-compose.ssh.yml` (written by `drone scaffold`) as a second compose file and opens the socket for the dev user. Commit signing is unaffected: sessions and commits run on the host. An older compose that still mounts the socket itself keeps working; `drone doctor` lists those lines so you can move them into `docker-compose.ssh.yml`.
 
 The CLAUDE.md symlink must be recreated on each start because the host-absolute symlink path does not
 resolve inside the container. See `drone scaffold` to generate this automatically for new repositories.
