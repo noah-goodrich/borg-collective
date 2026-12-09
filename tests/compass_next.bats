@@ -239,7 +239,7 @@ JSON
     [ "$(_selected)" != "" ]
     run zsh "$BORG" next
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Next up: "* ]]
+    [[ "$output" == *"Next up: "* ]] || false
     [[ "$output" != *"All clear"* ]]
 }
 
@@ -352,7 +352,7 @@ JSON
     _write_registry
     BORG_MAP_DIR="/nonexistent/no-such-map" run zsh "$BORG" link --local --overview
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Compass: no map at /nonexistent/no-such-map"* ]]
+    [[ "$output" == *"Compass: no map at /nonexistent/no-such-map"* ]] || false
     [ "$(printf '%s\n' "$output" | grep -c 'Compass:')" = "1" ]
 }
 
@@ -362,8 +362,8 @@ JSON
     cd "${BATS_TEST_TMPDIR}/p/late"
     BORG_MAP_DIR="$MAP" run zsh "$BORG" link --local
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Compass: Push alpha forward"* ]]
-    [[ "$output" == *"off route: late is not on today's leg"* ]]
+    [[ "$output" == *"Compass: Push alpha forward"* ]] || false
+    [[ "$output" == *"off route: late is not on today's leg"* ]] || false
     [[ "$output" != *"on track 3"* ]]
 }
 
@@ -373,7 +373,7 @@ JSON
     cd "${BATS_TEST_TMPDIR}/p/on-leg"
     BORG_MAP_DIR="$MAP" run zsh "$BORG" link --local
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Compass: Push alpha forward"* ]]
+    [[ "$output" == *"Compass: Push alpha forward"* ]] || false
     [[ "$output" != *"off route"* ]]
 }
 
@@ -427,8 +427,8 @@ _write_parking() {
     _write_parking
     BORG_MAP_DIR="$MAP" run zsh "$BORG" link --local --overview
     [ "$status" -eq 0 ]
-    [[ "$output" == *"parking: revisit the cache design (look again 2000-01-01, seen 3)"* ]]
-    [[ "$output" != *"not yet"* ]]
+    [[ "$output" == *"parking: revisit the cache design (look again 2000-01-01, seen 3)"* ]] || false
+    [[ "$output" != *"not yet"* ]] || false
     [[ "$output" != *"already handled"* ]]
 }
 
@@ -439,7 +439,7 @@ _write_parking() {
     printf '%s\n' '- [ ] not yet | parked: 2026-01-01 | look: 2999-01-01 | seen: 0' > "${MAP}/parking-lot.md"
     BORG_MAP_DIR="$MAP" run zsh "$BORG" link --local --overview
     [ "$status" -eq 0 ]
-    [[ "$output" == *"nothing waits on you"* ]]
+    [[ "$output" == *"nothing waits on you"* ]] || false
     [[ "$output" != *"parking:"* ]]
 }
 
@@ -450,7 +450,7 @@ _write_parking() {
     _write_parking
     BORG_MAP_DIR="$MAP" run zsh "$BORG" link --local --overview
     [ "$status" -eq 0 ]
-    [[ "$output" != *"nothing waits on you"* ]]
+    [[ "$output" != *"nothing waits on you"* ]] || false
     [[ "$output" == *"parking: revisit the cache design"* ]]
 }
 

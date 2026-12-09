@@ -18,7 +18,7 @@ hash -r 2>/dev/null || true
 
 set -e
 
-BORG_VERSION="v0.9.16"
+BORG_VERSION="v0.9.17"
 BORG_HOME="${BORG_HOME:-${0:A:h}}"  # directory containing this script (for lib/, hooks/, skills/)
 BORG_ORCHESTRATOR_ROOT="${BORG_ORCHESTRATOR_ROOT:-$HOME/dev}"  # workspace root where repositories live; orchestrator session runs here
 BORG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/borg"
@@ -3758,7 +3758,7 @@ cmd_doctor() {
     fi
 
     # borg-resume (S13): watcher, watch.log, probe, guardian, allowlist, installed lib. lib/resume-doctor.sh
-    # emits STATUS<TAB>NAME<TAB>DETAIL<TAB>HINT rows and is read-only. FAIL rows fail doctor; WARN/INFO/OFF do not.
+    # emits STATUS<TAB>NAME<TAB>DETAIL<TAB>HINT rows and is read-only. FAIL rows fail doctor; WARN/INFO/OFF/UNSUPPORTED do not.
     if [[ -f "$BORG_HOME/lib/resume-doctor.sh" ]]; then
         source "$BORG_HOME/lib/resume-doctor.sh"
         printf "${BOLD} %s${NC}\n" "RESUME"

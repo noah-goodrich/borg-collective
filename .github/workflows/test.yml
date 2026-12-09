@@ -32,6 +32,8 @@ jobs:
       # reported FAIL for never having run. Verified rc=0 over hooks + lib + evals before landing.
       - name: Lint portable sh (hooks + lib + evals)
         run: make lint-sh
+      - name: Lint bats (no non-final bare [[ ]])
+        run: make lint-bats
 
   test:
     runs-on: ubuntu-latest

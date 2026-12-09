@@ -62,7 +62,7 @@ _main_text() {
 @test "a push by a main session says only the /simplify part" {
     _call 'git push -u origin feat/x'
     _main_text
-    [[ "$(_text)" == *"About to push"* ]]
+    [[ "$(_text)" == *"About to push"* ]] || false
     [[ "$(_text)" != *"/borg-assimilate"* ]]
 }
 
