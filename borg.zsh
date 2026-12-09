@@ -1314,10 +1314,10 @@ cmd_canary() {
     BORG_HOME="$BORG_HOME" "$bin" "$@"
 }
 
-# borg chores run [--base <ref>]: the mechanical chores before a push (stale mentions, tidy checklist, ledger row).
+# borg chores run [--base <ref>] [-C <path>]: the mechanical chores before a push (stale mentions, tidy checklist, ledger row).
 # Thin wrapper over borg_core.chores.cli. ALWAYS exits 0 on `run`: a hook reads the ledger, a failing chore never holds a push.
 cmd_chores() {
-    [[ "${1:-}" == run ]] || die "usage: borg chores run [--base <ref>]"
+    [[ "${1:-}" == run ]] || die "usage: borg chores run [--base <ref>] [-C <path>]"
     _borg_py borg_core.chores.cli "$@" || true
     return 0
 }
@@ -3904,10 +3904,11 @@ cmd_help() {
     link [repository]   The Queen's overview at the workspace root; ONE directory's page anywhere else
                           --overview Force the Queen's cross-repository overview from any directory
                           --full    With --overview: no page budget (every stack, directive, signal)
-                          --stacks  Draw every open stack (with a repository: its stacks); --all adds merged ones
+                          --stacks  Draw every open stack (with a repository: its stacks)
                           --local   Skip the source sweep — registry + manifests only, no network
                           --brief   Same document, same sweep, as prose — falls back to the page
                           --refresh Regenerate summaries
+                          --merged  Add merged stacks (implies --stacks)
                           --all     Include archived repositories
     next [--all|--switch|--pick n|--rows --json|--open p --chosen|--declined]  What needs your attention?
     switch [query]      fzf picker → jump to repository tmux window
@@ -3941,7 +3942,7 @@ cmd_help() {
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
-    chores run [--base <ref>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
+    chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4328,7 +4329,7 @@ _borg_recon_retired() {
 # and cmd_link's own order was porcelain > repository > brief > overview.
 _borg_link_dispatch() {
     typeset _link_json=0 _link_porcelain=0 _link_brief=0 _link_refresh=0 _link_all=0 _link_local=0
-    typeset _link_overview=0 _link_full=0 _link_stacks=0
+    typeset _link_overview=0 _link_full=0 _link_stacks=0 _link_merged=0
     typeset _link_help=0
     typeset _link_repository="" _link_arg
     typeset -a _link_py_args
@@ -4339,6 +4340,7 @@ _borg_link_dispatch() {
             --brief|--llm) _link_brief=1 ;;
             --refresh)     _link_refresh=1 ;;
             --all)         _link_all=1 ;;
+            --merged)      _link_merged=1; _link_stacks=1 ;;
             --local)       _link_local=1 ;;
             --overview)    _link_overview=1 ;;
             --full)        _link_full=1 ;;
@@ -4385,11 +4387,12 @@ _borg_link_dispatch() {
     # cli_contract twin) was re-pointed at `borg link --local` when this arm landed, because an
     # early `return` here means `--help` no longer reaches any dispatch arm to prove alive.
     if (( _link_help )); then
-        echo "usage: borg link [repository] [--local] [--all] [--overview] [--full] [--stacks] [--refresh] [--brief|--llm] [--json] [--porcelain]"
+        echo "usage: borg link [repository] [--local] [--all] [--overview] [--full] [--stacks] [--merged] [--refresh] [--brief|--llm] [--json] [--porcelain]"
         echo "       --local skips the source sweep (registry + manifests only, no network)"
         echo "       --overview shows the Queen's cross-repository view from any directory"
         echo "       --full prints the Queen's view with no page budget (every stack, directive and signal)"
-        echo "       --stacks draws every open stack (borg link --stacks <repository> narrows it); --all adds merged ones"
+        echo "       --stacks draws every open stack (borg link --stacks <repository> narrows it)"
+        echo "       --merged adds merged stacks to --stacks (implies --stacks); --all adds archived repositories"
         return 0
     fi
 
@@ -4449,6 +4452,7 @@ _borg_link_dispatch() {
     if (( _link_stacks )); then
         borg_desktop_scan 2>/dev/null || true
         _link_py_args=(--stacks)
+        (( _link_merged )) && _link_py_args+=(--merged)
         (( _link_all )) && _link_py_args+=(--all)
         (( _link_local )) && _link_py_args+=(--local)
         [[ -n "$_link_repository" ]] && _link_py_args+=(-- "$_link_repository")

@@ -30,7 +30,7 @@
     [2m│[0m
     [2m✔[0m[1;33m?[0mn6   ]8;;https://github.com/acme/warehouse/issues/75\warehouse#75]8;;\
   [2m+1 more open stack[0m  [0;36mborg link --stacks[0m
-  [2m— open stacks in detail:[0m [0;36mborg link --stacks[0m [2m· with merged:[0m [0;36m--stacks --all[0m
+  [2m— open stacks in detail:[0m [0;36mborg link --stacks[0m [2m· with merged:[0m [0;36m--stacks --merged[0m
 
 [1m▸ QUEUED[0m  [2m5 directives[0m
   [2m— every directive, listed:[0m [0;36mborg link --overview --full[0m

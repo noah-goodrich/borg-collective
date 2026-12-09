@@ -36,13 +36,29 @@ if ! command -v "$PYTHON" >/dev/null 2>&1; then
     echo "no case was graded: nothing was verified" >&2
     exit 1
 fi
-if [ ! -s "$REC/stream-fire.jsonl" ] || [ ! -s "$REC/stream-nofire.jsonl" ]; then
+# Replay every case in cases.json that live.sh --record wrote a recording for: $REC/stream-<id>.jsonl graded with
+# $REC/payloads/hooks-<id>.jsonl. A case with no recording is a SKIP naming it, never a PASS.
+GRADED=0
+while read -r id skill want; do
+    if [ ! -s "$REC/stream-$id.jsonl" ]; then
+        echo "  SKIP  $id: no recording at $REC/stream-$id.jsonl"; SKIPPED=$((SKIPPED+1)); continue
+    fi
+    hooks=()
+    [ -f "$REC/payloads/hooks-$id.jsonl" ] && hooks=("$REC/payloads/hooks-$id.jsonl")
+    expect 0 "$id: $skill want-fire=$want, graded on stream and hooks" \
+        grade "$REC/stream-$id.jsonl" "$skill" "$want" ${hooks[@]+"${hooks[@]}"}
+    GRADED=$((GRADED+1))
+done < <("$PYTHON" "$HERE/check.py" cases "$HERE/cases.json")
+if [ "$GRADED" -eq 0 ]; then
     echo "  FAIL  no recording in $REC: run evals/cortex-skill-trigger/live.sh --record $REC"; exit 1
 fi
-expect 0 "should-fire: pane fired in stream and hooks" grade "$REC/stream-fire.jsonl" pane true "$REC/payloads/skill-hooks.jsonl"
-expect 0 "should-not-fire: pane absent from the plain question" grade "$REC/stream-nofire.jsonl" pane false
-expect 1 "known-bad: wrong skill name must fail should-fire" grade "$REC/stream-fire.jsonl" borg-next true
-expect 1 "known-bad: should-not-fire must fail on the fired run" grade "$REC/stream-fire.jsonl" pane false
-expect 1 "known-bad: stream and hooks disagreeing must fail" grade "$REC/stream-nofire.jsonl" pane false "$REC/payloads/skill-hooks.jsonl"
+if [ ! -s "$REC/stream-pane-fire.jsonl" ] || [ ! -s "$REC/stream-pane-nofire.jsonl" ] \
+    || [ ! -f "$REC/payloads/hooks-pane-fire.jsonl" ]; then
+    echo "  FAIL  the known-bad mutations need the pane-fire and pane-nofire recordings in $REC"; exit 1
+fi
+expect 1 "known-bad: wrong skill name must fail should-fire" grade "$REC/stream-pane-fire.jsonl" borg-next true
+expect 1 "known-bad: should-not-fire must fail on the fired run" grade "$REC/stream-pane-fire.jsonl" pane false
+expect 1 "known-bad: stream and hooks disagreeing must fail" \
+    grade "$REC/stream-pane-nofire.jsonl" pane false "$REC/payloads/hooks-pane-fire.jsonl"
 echo; echo "RESULT: $PASS pass, $FAIL fail, $SKIPPED skip"
 [ "$FAIL" -eq 0 ]

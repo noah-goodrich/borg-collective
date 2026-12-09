@@ -24,11 +24,13 @@ borg next --line         ONE line, at most 80 columns, e.g. `▶ merge #440 · b
                          reason, so the row shows only the word. Create it once with
                          `gh label create parked -R <owner>/<repo>`.
 borg claude              Resume the Queen session (continue most recent)
-borg chores run [--base <ref>]
+borg chores run [--base <ref>] [-C <path>]
                          Scan the branch diff for removed names still
                          mentioned in docs and comments (20 lines max),
                          print a five-line checklist, append a row to
-                         chores-ledger.jsonl. Always exits 0.
+                         chores-ledger.jsonl. Always exits 0. -C scans that repository
+                         instead of the current directory; an unknown
+                         option is named and ignored.
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.
@@ -40,7 +42,8 @@ borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                              hint (`borg add`, `borg link --overview`), exit 0
                              — and `--brief`, which prints prose instead
                            --overview Force the Queen view from any directory
-                           --stacks  Draw every open stack (`--all` adds merged ones; with a repository, its stacks)
+                           --stacks  Draw every open stack (with a repository, its stacks)
+                           --merged  Add merged stacks (implies `--stacks`)
                            --full    With the Queen view: no page budget
                                      (default: 43 lines outside the board,
                                      100 columns, QUEUED as a count,
@@ -76,7 +79,7 @@ borg add [path] [--name <n>]  Register a repository (a re-add keeps an existing 
 borg rm <repository>     Unregister
 borg focus               Zoom current pane / repository window
 borg pin / unpin         Pin (or unpin) a repository to the top of borg link
-borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`)
+borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`; derived <= 10 chars from the most distinctive segment, see cli-rules.md)
 borg reap / reap-worktrees  Status is derived, so reap writes none; clean stale nanoprobe worktrees
 borg reap [--drop-missing]  Also list registry entries whose directory is gone; the flag drops them (registry only)
 borg recon --json        Machine surface only: reconciled sweep JSON (bare `recon` retired; use link)

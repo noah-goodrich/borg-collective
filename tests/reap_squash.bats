@@ -182,6 +182,32 @@ _squash_two() {
     [ -d "$WT1" ] && [ -d "$WT2" ]
 }
 
+@test "a fresh worktree with no commits is kept when the default branch moves past it (#598 item 15)" {
+    wt=$(_make_worktree feat-fresh)
+    printf 'other\n' > "$REPO/other.txt"
+    git -C "$REPO" add other.txt
+    git -C "$REPO" commit -q -m "main moves on"
+    git -C "$REPO" push -q origin main
+    _reap "BORG_REAP_DRY_RUN=1"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    _reap ":"
+    [ -d "$wt" ]
+}
+
+@test "a branch that did get commits is still reaped once main holds them (ancestor)" {
+    wt=$(_make_worktree feat-ff)
+    _commit_in "$wt" new.txt hello
+    git -C "$REPO" merge -q --ff-only feat-ff
+    printf 'later\n' > "$REPO/later.txt"
+    git -C "$REPO" add later.txt
+    git -C "$REPO" commit -q -m "main moves on"
+    git -C "$REPO" push -q origin main
+    _reap ":"
+    printf %s "$output" | grep -q "branch merged"
+    [ ! -d "$wt" ]
+}
+
 # ── Detached worktrees (issue 570) ────────────────────────────────────────────
 # A detached HEAD reports the literal ref "HEAD" from `rev-parse --abbrev-ref`; the reaper used to resolve that in
 # the MAIN checkout, so a main checkout lagging origin/main made every detached worktree look merged.

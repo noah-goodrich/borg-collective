@@ -223,3 +223,11 @@ GRADE="${BATS_TEST_DIRNAME}/../evals/decision-cards/grade.py"
     run python3 -I "$GRADE" "${BATS_TEST_DIRNAME}/../evals/decision-cards/traces/good.trace.json"
     [ "$status" -eq 0 ]
 }
+
+@test "every live eval launch of claude turns the gate off, except session-load which counts the Stop hooks" {
+    local root="${BATS_TEST_DIRNAME}/../evals" script
+    for script in agent-gates/live.sh lifecycle-manifests/run.sh orchestrator-skills/live.sh triggers/live.sh link-next/live.sh; do
+        grep -q "BORG_DECISION_GATE=0" "$root/$script" || { echo "$script launches claude with the gate on"; false; }
+    done
+    ! grep -q "BORG_DECISION_GATE" "$root/session-load/run.sh"
+}

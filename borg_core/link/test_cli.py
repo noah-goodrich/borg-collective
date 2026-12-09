@@ -1501,3 +1501,31 @@ def test_waiting_carries_the_queen_checkpoint_on_the_queen_page_and_never_on_a_r
         repositories, {"kind": "repository", "repository": "alpha", "local": True}, True, []
     )
     assert repo_page["rows"] == []
+
+
+def _captured_run(monkeypatch, argv):
+    """Call `main(argv)` with `_run` replaced by a recorder, so only the flag plumbing is under test."""
+    seen = {}
+
+    def fake_run(*args):
+        seen["args"] = args
+        return 0
+
+    monkeypatch.setattr(cli, "_run", fake_run)
+    with pytest.raises(SystemExit):
+        cli.main(argv)
+    return seen["args"]
+
+
+def test_merged_implies_stacks_and_is_not_all(monkeypatch):
+    """#562: `--merged` alone is the stacks page with merged stacks; `--all` is archived repositories only."""
+    # _run(repository, show_all, mode, local, overview, color, full, stacks, merged)
+    alone = _captured_run(monkeypatch, ["--merged"])
+    assert alone[1] is False and alone[7] is True and alone[8] is True
+    both = _captured_run(monkeypatch, ["--stacks", "--all", "--merged"])
+    assert both[1] is True and both[7] is True and both[8] is True
+
+
+def test_all_with_stacks_does_not_draw_merged_stacks(monkeypatch):
+    plain_all = _captured_run(monkeypatch, ["--stacks", "--all"])
+    assert plain_all[1] is True and plain_all[7] is True and plain_all[8] is False
