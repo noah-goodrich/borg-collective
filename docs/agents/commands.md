@@ -224,8 +224,11 @@ drone scaffold --supabase|--supabase-shared <dir>
                              Generate a devcontainer + borg-hooks for
                              Supabase
 drone doctor                 Flag registered composes that mount the
-                             whole home dir (/host-home) or ~/.config/gh;
-                             exit 1 on a /host-home mount
+                             whole home dir (/host-home), ~/.config/gh,
+                             or host config (gitconfig, zsh, nvim,
+                             dotfiles claude) without :ro; exit 1 on a
+                             /host-home mount, or on a read-write config
+                             mount when DRONE_DOCTOR_STRICT=1
 drone link                   Alias for borg link (this directory's page)
 ```
 

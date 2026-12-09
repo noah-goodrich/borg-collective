@@ -147,7 +147,7 @@ _register() {
     _register "new-mount" $'services:\n  app:\n    volumes:\n      # was ~/:/host-home:ro\n      - ${BORG_STAGE_DIR}:/run/borg-stage:ro'
     run "$DRONE" doctor
     [ "$status" -eq 0 ]
-    [[ "$output" == *"no host-home or gh-config mounts"* ]] || false
+    [[ "$output" == *"no host-home, gh-config or read-write config mounts"* ]] || false
 }
 
 @test "doctor with only a gh-config mount warns but exits 0" {
