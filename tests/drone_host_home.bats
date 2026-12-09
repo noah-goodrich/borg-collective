@@ -86,10 +86,12 @@ _register() {
 }
 
 @test "the base compose mounts the staging dir read-only" {
-    grep -qE '^ +- \$\{BORG_STAGE_DIR[^}]*\}:/run/borg-stage:ro' "$ROOT/dotfiles/devcontainer/docker-compose.base.yml"
+    grep -qE '^ +- \$\{BORG_STAGE_DIR:-.*\}:/run/borg-stage:ro$' "$ROOT/dotfiles/devcontainer/docker-compose.base.yml"
 }
 
 @test "scaffold output never mounts the host home dir" {
+    printf '#!/usr/bin/env bash\n[[ "$1" == "init" ]] && { mkdir -p supabase; printf "project_id = \\"x\\"\\n" > supabase/config.toml; }\nexit 0\n' > "$MOCK_BIN/supabase"
+    chmod +x "$MOCK_BIN/supabase"
     local mode
     for mode in "" "--supabase" "--supabase-shared"; do
         local d="$BATS_TEST_TMPDIR/scaf$RANDOM"
