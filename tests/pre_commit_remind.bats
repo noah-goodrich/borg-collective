@@ -62,7 +62,7 @@ _main_text() {
 @test "a push by a main session says only the /simplify part" {
     _call 'git push -u origin feat/x'
     _main_text
-    [[ "$(_text)" == *"About to push"* ]]
+    [[ "$(_text)" == *"About to push"* ]] || false
     [[ "$(_text)" != *"/borg-assimilate"* ]]
 }
 
@@ -198,4 +198,31 @@ _main_text() {
     local json='{"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}'
     run bash -c "printf '%s' \"\$1\" | bash '$BATS_TEST_TMPDIR/root/hooks/pre-commit-remind.sh'" _ "$json"
     _silent
+}
+
+# The positive layouts: where borg_core is found, the reminder is NOT silent (#598 item 9). Only the failure paths
+# were pinned before, so a layout that silently went quiet would have passed every test.
+_nano_commit_json='{"tool_name":"Bash","agent_type":"borg-collective:borg-nanoprobe","cwd":"/tmp","tool_input":{"command":"git commit -m x"}}'
+
+@test "plugin layout: borg_core beside the hooks directory gives the reminder" {
+    mkdir -p "$BATS_TEST_TMPDIR/plugin/hooks"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/plugin/hooks/pre-commit-remind.sh"
+    cp -R "${BATS_TEST_DIRNAME}/../borg_core" "$BATS_TEST_TMPDIR/plugin/borg_core"
+    run bash -c "printf '%s' \"\$1\" | env -u BORG_ROOT bash '$BATS_TEST_TMPDIR/plugin/hooks/pre-commit-remind.sh'" _ "$_nano_commit_json"
+    _nano_text
+}
+
+@test "BORG_ROOT finds borg_core when none sits beside the hook" {
+    mkdir -p "$BATS_TEST_TMPDIR/lone"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/lone/pre-commit-remind.sh"
+    run bash -c "printf '%s' \"\$1\" | BORG_ROOT='${BATS_TEST_DIRNAME}/..' bash '$BATS_TEST_TMPDIR/lone/pre-commit-remind.sh'" _ "$_nano_commit_json"
+    _nano_text
+}
+
+@test "borg on PATH finds borg_core when neither the hook nor BORG_ROOT does" {
+    mkdir -p "$BATS_TEST_TMPDIR/lone" "$BATS_TEST_TMPDIR/bin"
+    cp "$HOOK" "$BATS_TEST_TMPDIR/lone/pre-commit-remind.sh"
+    ln -s "${BATS_TEST_DIRNAME}/../borg.zsh" "$BATS_TEST_TMPDIR/bin/borg"
+    run bash -c "printf '%s' \"\$1\" | env -u BORG_ROOT PATH='$BATS_TEST_TMPDIR/bin:$PATH' bash '$BATS_TEST_TMPDIR/lone/pre-commit-remind.sh'" _ "$_nano_commit_json"
+    _nano_text
 }

@@ -38,11 +38,11 @@ _backups() {
     _use "$OLD"
     run run_zsh_fn registry borg_registry_read
     [ "$status" -ne 0 ]
-    [[ "$output" == *"retired 'projects' key"* ]]
-    [[ "$output" == *"migrate-key"* ]]
-    [[ "$output" == *"borg setup"* ]]
+    [[ "$output" == *"retired 'projects' key"* ]] || false
+    [[ "$output" == *"migrate-key"* ]] || false
+    [[ "$output" == *"borg setup"* ]] || false
     run run_zsh_fn registry borg_registry_list
-    [[ "$output" != *alpha* ]]
+    [[ "$output" != *alpha* ]] || false
     [[ "$output" == *"migrate-key"* ]]
 }
 
@@ -61,8 +61,8 @@ _backups() {
     before="$(cat "$BORG_REGISTRY")"
     run zsh "$BORG_HOME/borg.zsh" link
     [ "$status" -ne 0 ]
-    [[ "$output" == *"migrate-key"* ]]
-    [[ "$output" != *"No repositories registered"* ]]
+    [[ "$output" == *"migrate-key"* ]] || false
+    [[ "$output" != *"No repositories registered"* ]] || false
     run zsh "$BORG_HOME/borg.zsh" add "$BORG_TEST_HOME/newrepo"
     [ "$status" -ne 0 ]
     [ "$(cat "$BORG_REGISTRY")" = "$before" ]
@@ -73,7 +73,7 @@ _backups() {
     before="$(cat "$BORG_REGISTRY")"
     run env PYTHONPATH="$BORG_HOME" python3 -m borg_core.registry.cli add "$BORG_TEST_HOME/newrepo" --name gamma
     [ "$status" -ne 0 ]
-    [[ "$output" == *"migrate-key"* ]]
+    [[ "$output" == *"migrate-key"* ]] || false
     [ "$(cat "$BORG_REGISTRY")" = "$before" ]
 }
 
@@ -120,7 +120,7 @@ _backups() {
     original="$(cat "$BORG_REGISTRY")"
     _run_setup_step
     [ "$status" -eq 0 ]
-    [[ "$output" == *"renamed 'projects' to 'repositories'"* ]]
+    [[ "$output" == *"renamed 'projects' to 'repositories'"* ]] || false
     run jq -S -c '.repositories' "$BORG_REGISTRY"
     expected="$(printf '%s' "$OLD" | jq -S -c '.projects')"
     [ "$output" = "$expected" ]
@@ -136,7 +136,7 @@ _backups() {
     migrated="$(cat "$BORG_REGISTRY")"
     _run_setup_step
     [ "$status" -eq 0 ]
-    [[ "$output" == *"already uses 'repositories'"* ]]
+    [[ "$output" == *"already uses 'repositories'"* ]] || false
     [ "$(cat "$BORG_REGISTRY")" = "$migrated" ]
     [ "$(_backups)" = "1" ]
 }
@@ -270,7 +270,7 @@ _backups() {
     _use "$OLD"
     run env PYTHONPATH="$BORG_HOME" python3 -m borg_core.registry.cli migrate-key --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"would rename"* ]]
+    [[ "$output" == *"would rename"* ]] || false
     run jq -r 'has("projects")' "$BORG_REGISTRY"
     [ "$output" = "true" ]
 
@@ -281,7 +281,7 @@ _backups() {
     [ "$(_backups)" = "1" ]
 
     run env PYTHONPATH="$BORG_HOME" python3 -m borg_core.registry.cli migrate-key
-    [[ "$output" == *"already uses"* ]]
+    [[ "$output" == *"already uses"* ]] || false
     [ "$(_backups)" = "1" ]
 
     run run_zsh_fn registry borg_registry_list

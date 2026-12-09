@@ -1,4 +1,4 @@
-"""`python3 -m borg_core.chores.cli run [--base <ref>]`: the mechanical half of the chores before a push.
+"""`python3 -m borg_core.chores.cli run [--base <ref>] [-C <path>]`: the mechanical half of the chores before a push.
 
 Prints stale mentions of what the branch removed or renamed, a five-line tidy checklist, and appends one row to the
 ledger. ALWAYS exits 0: a hook reads the ledger to learn the chore ran, and a failing chore must never hold a push.
@@ -117,18 +117,41 @@ def _scan_lines(root: str, base: str | None, branch: str) -> list[str]:
     return [header, *report_mentions(scan.mentions(root, scan.candidates(scan.parse_diff(text))))]
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Parse `run [--base <ref>]`, run it, print. Exits 0 whatever happens, a usage slip included."""
-    args = list(sys.argv[1:] if argv is None else argv)
+def parse_args(args: list[str]) -> tuple[str | None, str | None, list[str]]:
+    """`(base, directory, notes)` from `run`'s options: `--base <ref>` and `-C <path>`.
+
+    An option it does not know, or one missing its value, becomes a note line: the chore still runs and exits 0.
+    """
     base: str | None = None
-    if "--base" in args:
-        i = args.index("--base")
-        base = args[i + 1] if i + 1 < len(args) else None
+    directory: str | None = None
+    notes: list[str] = []
+    rest = args[1:] if args[:1] == ["run"] else args
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg in ("--base", "-C"):
+            if i + 1 >= len(rest):
+                notes.append(f"chores: {arg} needs a value; ignored")
+                break
+            if arg == "--base":
+                base = rest[i + 1]
+            else:
+                directory = rest[i + 1]
+            i += 2
+            continue
+        notes.append(f"chores: unknown option {arg}; ignored (known: --base <ref>, -C <path>)")
+        i += 1
+    return base, directory, notes
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Parse `run [--base <ref>] [-C <path>]`, run it, print. Exits 0 whatever happens, a usage slip included."""
+    base, directory, notes = parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
-        lines = run(base, str(Path.cwd()))
+        lines = [*notes, *run(base, str(Path(directory).resolve()) if directory else str(Path.cwd()))]
     # JUSTIFICATION: last resort; nothing here may fail a caller
     except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
-        lines = [f"chores: failed ({type(exc).__name__}: {exc}); continuing"]
+        lines = [*notes, f"chores: failed ({type(exc).__name__}: {exc}); continuing"]
     print("\n".join(lines))
 
 

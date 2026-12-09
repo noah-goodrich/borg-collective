@@ -49,6 +49,17 @@ FOUND = [
     ("PYTHONPATH=/x python3 -m borg_core.chores.cli run --base main", [Invocation(CHORES_RUN, None)]),
     ("git commit -m x\ngit push", [Invocation(COMMIT, None), Invocation(PUSH, None)]),
     ("(git commit -m x)", [Invocation(COMMIT, None)]),
+    ("sudo git push", [Invocation(PUSH, None)]),
+    ("sudo -E git push", [Invocation(PUSH, None)]),
+    ("timeout 60 git push", [Invocation(PUSH, None)]),
+    ("timeout -s KILL 60 git -C /w/p push", [Invocation(PUSH, "/w/p")]),
+    ("echo `git push`", [Invocation(PUSH, None)]),
+    ("gh pr --repo o/r create --fill", [Invocation(PR_CREATE, None)]),
+    ("run-in /w/p gh pr create --fill", [Invocation(PR_CREATE, "/w/p")]),
+    ("cd /w/p && gh pr create --fill", [Invocation(PR_CREATE, "/w/p")]),
+    ("bash -c 'cd /w/p && gh pr create'", [Invocation(PR_CREATE, "/w/p")]),
+    ("borg chores run -C /w/p", [Invocation(CHORES_RUN, "/w/p")]),
+    ("cd /w && borg chores run -C p --base main", [Invocation(CHORES_RUN, "/w/p")]),
 ]
 
 NOT_FOUND = [

@@ -54,7 +54,7 @@ MOCK
     [ -L "$WORK/PROJECT_PLAN.md" ]
     [ "$(readlink "$WORK/PROJECT_PLAN.md")" = "docs/plans/directives/2026-01-01-flying.md" ]
     [ -e "$WORK/PROJECT_PLAN.md" ]
-    [[ "$output" == *"Plan linked: PROJECT_PLAN.md -> docs/plans/directives/2026-01-01-flying.md"* ]]
+    [[ "$output" == *"Plan linked: PROJECT_PLAN.md -> docs/plans/directives/2026-01-01-flying.md"* ]] || false
     [ -z "$(git -C "$WORK" status --porcelain)" ]
 }
 

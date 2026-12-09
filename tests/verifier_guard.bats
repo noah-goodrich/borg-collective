@@ -285,6 +285,52 @@ _deny() {
     _allow $'cat <<\'EOF\' > /tmp/notes.txt\ngit push is mentioned here\nEOF'
 }
 
+# --- #579: a directory argument named gh or git is not an invocation ------------------------------
+
+_in_dirs() {
+    mkdir -p "$BATS_TEST_TMPDIR/borg_core/gh" "$BATS_TEST_TMPDIR/tests/git" "$BATS_TEST_TMPDIR/gh"
+    cd "$BATS_TEST_TMPDIR"
+}
+
+@test "allow: an existing directory named gh or git as a path argument (#579)" {
+    _in_dirs
+    _allow '.venv/bin/python -m pytest borg_core/gh -q'
+    _allow 'pytest borg_core/gh/ -q'
+    _allow 'pytest tests/git -q'
+    _allow "pytest $BATS_TEST_TMPDIR/borg_core/gh -q"
+}
+
+@test "deny: a path named gh that is not an existing directory is still an invocation (#579)" {
+    _in_dirs
+    _deny 'pytest borg_core/nope/gh -q'
+    _deny 'xargs borg_core/nope/gh pr merge'
+}
+
+@test "deny: a bare gh stays denied even when a directory named gh exists (#579)" {
+    _in_dirs
+    _deny 'gh pr merge 12'
+    _deny 'echo 12 | xargs gh pr merge'
+    _deny 'env gh pr merge 12'
+    _deny 'xargs gh pr merge'
+    _deny 'gh'
+    _deny 'git push'
+    _deny 'xargs git push'
+}
+
+@test "deny: absolute-path gh and git invocations stay denied (#579)" {
+    _in_dirs
+    _deny '/usr/bin/gh pr merge 12'
+    _deny 'xargs /usr/bin/gh pr merge'
+    _deny '/usr/bin/git push'
+    _deny 'env /usr/bin/gh pr merge 12'
+}
+
+@test "deny: a directory exemption does not hide a real invocation in the same command (#579)" {
+    _in_dirs
+    _deny 'pytest borg_core/gh -q && gh pr merge 12'
+    _deny 'pytest borg_core/gh -q; xargs gh pr merge'
+}
+
 @test "deny: unparseable input fails closed for the verifier" {
     _deny "echo 'unterminated"
     _deny 'echo "unterminated'

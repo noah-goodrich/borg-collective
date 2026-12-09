@@ -297,7 +297,7 @@ EOF
     s=$(shasum -a 256 "$SETTINGS_JSON")
     _register
     [ "$status" -eq 0 ]
-    [[ "$output" == *"hooks.json"* ]]
+    [[ "$output" == *"hooks.json"* ]] || false
     [ "$(shasum -a 256 "$HOOKS_JSON")" = "$h" ]
     [ "$(shasum -a 256 "$SETTINGS_JSON")" = "$s" ]
 }

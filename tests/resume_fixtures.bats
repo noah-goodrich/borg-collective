@@ -161,7 +161,7 @@ _not_captured() {
 
 @test "provenance gate logic flags synthetic fixtures" {
     run _not_captured S2
-    [[ "$output" == *main_invalid_request* ]]
+    [[ "$output" == *main_invalid_request* ]] || false
     run _not_captured S4
     [ -z "$output" ]
 }
@@ -490,7 +490,7 @@ print(m.enum_ok('notification_type', 'my_secret_plan'), m.enum_ok('notification_
     export BORG_SPIKE_DIR="$BATS_TEST_TMPDIR/spike dir"
     run "$HARNESS" settings
     run jq -r '.hooks.StopFailure[0].hooks[0].command' "$output"
-    [[ "$output" == *"hook StopFailure" ]]
+    [[ "$output" == *"hook StopFailure" ]] || false
     run bash -c "eval \"set -- $output\"; [ -x \"\$1\" ]"
     [ "$status" -eq 0 ]
 }

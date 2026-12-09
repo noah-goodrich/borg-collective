@@ -14,7 +14,8 @@
 # where three reviews each beat a denylist):
 #   - every word whose basename is `git` or `gh`, anywhere in a command, must start a read-only invocation from
 #     the tables below, so `drone exec p -- git push`, `find -exec git push` and `env git push` are all seen;
-#     a dashed `git-push` / `gh-ext` binary is denied outright;
+#     a dashed `git-push` / `gh-ext` binary is denied outright; the one exemption is an argument that contains a `/`
+#     and names an existing directory (`pytest borg_core/gh`), which cannot be run (#579);
 #   - `bash|sh|zsh|... -c '<script>'` is parsed recursively, so a `bash -c` control-flow script (loops, conditionals)
 #     still works; heredoc bodies are skipped as data, except that an unquoted body is checked
 #     for command substitution;
@@ -48,7 +49,7 @@ fi
 # Read with `read -d ""` outside any command substitution: bash 3.2 mis-parses a heredoc nested in $( )
 # when it holds a backtick or an unbalanced quote (see tests/hook_bash32_parse.bats).
 read -r -d "" GUARD <<'PY' || true
-import fnmatch, json, re, sys
+import fnmatch, json, os, re, sys
 
 VERIFIER_TYPES = ("borg-collective:borg-verifier", "borg-verifier")
 
@@ -599,6 +600,17 @@ def check_command_position(words, pos):
                        "checked" % b)
 
 
+def is_dir_argument(w, idx_is_position):
+    """A path argument such as `borg_core/gh` is a directory, not an invocation of gh (#579).
+
+    Exempt only a literal word that contains a `/` (a bare `gh` is never exempt, even when a directory of that name
+    exists in the working directory), is not in a command position, and names an existing directory, which cannot be
+    executed. `xargs gh`, `env gh` and `/usr/bin/gh` still reach check_gh: none is a directory.
+    """
+    return (not idx_is_position and "/" in w.text.rstrip("/") and not w.glob_pattern()
+            and os.path.isdir(w.text))
+
+
 def check(src, depth):
     if depth > MAX_DEPTH:
         raise Deny("shell -c nesting deeper than %d" % MAX_DEPTH)
@@ -619,6 +631,8 @@ def check(src, depth):
                            % w.text)
         for i, w in enumerate(words):
             b = base(w.text)
+            if b in ("git", "gh") and is_dir_argument(w, idx_is_position=i in positions):
+                continue
             if b == "git":
                 check_git(words[i + 1:])
             elif b == "gh":

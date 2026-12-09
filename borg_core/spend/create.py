@@ -107,16 +107,17 @@ def _punctuation(word: str) -> bool:
 
 
 def _leads_shell(run: list[str]) -> bool:
-    """Whether a command runs a shell: its first word, past assignments, `_PREFIXES`, dash flags (and `-u NAME`) and
-    the duration after `timeout`."""
-    duration, skip = False, False
+    """Whether a command runs a shell: its first word, past assignments, `_PREFIXES`, dash flags (and `-u NAME`, only
+    after `env` or `sudo`) and the duration after `timeout`. The wrapper set is frozen (docs/agents/commands.md)."""
+    duration, skip, wrapper = False, False, ""
     for word in run:
         if skip:
             skip = False
         elif _ASSIGNMENT.match(word) or word in _PREFIXES:
             duration = duration or word == "timeout"
+            wrapper = word if word in _PREFIXES else wrapper
         elif word.startswith("-") and len(word) > 1:
-            skip = word == "-u"
+            skip = word == "-u" and wrapper in ("env", "sudo")
         elif duration:
             duration = False
         else:
@@ -160,8 +161,6 @@ def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bo
         if word.startswith("(("):
             arith.append(parens)
         for pos, char in enumerate(word):
-            if nested and parens < 0:
-                break
             if char == "(":
                 parens += 1
             elif char == ")":
@@ -169,9 +168,12 @@ def _openers(words: list[str], nested: bool = False) -> tuple[list[tuple[str, bo
                 arith[:] = [level for level in arith if level < parens]
             elif not arith and _redirects_in(word, pos):
                 found.extend(_opened(words[idx + 1 :]))
-        if nested and parens < 0:
-            end = idx + 1
-            break
+            if nested and parens < 0:
+                end = idx + 1
+                break
+        else:
+            continue
+        break
     return found, any(_leads_shell(run) for _, run in _commands(words[:end]))
 
 
