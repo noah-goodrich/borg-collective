@@ -503,10 +503,10 @@ EOF
     [ "$status" -eq 0 ]
     local ctx
     ctx="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.additionalContext')"
-    [[ "$ctx" == *"/borg-review"* ]]
-    [[ "$ctx" == *"/borg-link-up"* ]]
-    [[ "$ctx" == *"fresh session"* ]]
-    [[ "$ctx" == *"re-reads its whole history every turn"* ]]
+    [[ "$ctx" == *"/borg-review"* ]] || false
+    [[ "$ctx" == *"/borg-link-up"* ]] || false
+    [[ "$ctx" == *"fresh session"* ]] || false
+    [[ "$ctx" == *"re-reads its whole history every turn"* ]] || false
     [ "${#ctx}" -lt 300 ]
 }
 

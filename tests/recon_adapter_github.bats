@@ -389,6 +389,27 @@ _open_body() {
     [ "$output" = "false/MERGEABLE/APPROVED false/CONFLICTING/CHANGES_REQUESTED true/UNKNOWN/REVIEW_REQUIRED false/UNKNOWN/null" ]
 }
 
+@test "adapter: parked is true only for an open PR carrying the parked label" {
+    _repo_with_remote alpha "git@github.com:owner/alpha.git"
+    local a b c
+    a="$(_pr_json 1 OPEN 2026-08-20T10:00:00Z ',"labels":{"nodes":[{"name":"bug"},{"name":"parked"}]}')"
+    b="$(_pr_json 2 OPEN 2026-08-20T10:00:00Z ',"labels":{"nodes":[{"name":"bug"}]}')"
+    c="$(_pr_json 3 OPEN 2026-08-20T10:00:00Z)"
+    _mock_gh "$(_open_body '' "$a,$b,$c")"
+    _sweep_doc
+    run jq -r '.items | sort_by(.ref | split("#")[1] | tonumber) | map(.parked | tostring) | join(" ")' \
+        "${BATS_TEST_TMPDIR}/doc.json"
+    [ "$output" = "true false false" ]
+}
+
+@test "adapter: the open-PR query asks GitHub for labels" {
+    _repo_with_remote alpha "git@github.com:owner/alpha.git"
+    _mock_gh "$(_open_body '' "$(_pr_json 1 OPEN 2026-08-20T10:00:00Z)")"
+    _sweep_doc
+    run cat "$QUERY_DUMP"
+    [[ "$output" == *"labels(first: 20) { nodes { name } }"* ]]
+}
+
 @test "adapter: the PR url passes through on every item" {
     _repo_with_remote alpha "git@github.com:owner/alpha.git"
     _mock_gh "$(_open_body "" "$(_pr_json 5 OPEN 2026-08-20T10:00:00Z)")"

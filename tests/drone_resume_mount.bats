@@ -92,7 +92,7 @@ _claude_keys() { grep -E '^tmux send-keys' "$TRACE" | grep 'claude --model' || t
 @test "up without --resume leaves the claude command line unchanged" {
     run "$DRONE" up "$PROJ"
     [ "$status" -eq 0 ]
-    [[ "$(_claude_keys)" == *"claude --model opus --effort xhigh"* ]]
+    [[ "$(_claude_keys)" == *"claude --model opus --effort xhigh"* ]] || false
     [[ "$(_claude_keys)" != *"--resume"* ]]
 }
 

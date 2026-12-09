@@ -385,6 +385,17 @@ _guardian_record_error() {
     fi
 }
 
+# Record why the guardian is partly blind without touching the streak (the next ok poll clears it).
+_guardian_set_blind_reason() {
+    local merged
+    if merged=$(_guardian_read_all | jq -c --arg why "$1" '. + {blind_reason:$why}' 2>/dev/null) \
+            && _guardian_atomic_write "$merged"; then
+        :
+    else
+        log "WARNING: guardian: could not write state at $GUARDIAN_STATE"
+    fi
+}
+
 # A successful (status:"ok") poll resets the streak.
 _guardian_record_ok() {
     local merged
@@ -423,9 +434,17 @@ _clear_state() {
 _run_sweep() {
     local session_pct="$1" window_key="$2"
 
+    # An empty key (a reading with a session pct but no reset label) would defeat the idempotence guard and
+    # re-fire every poll. Fall back to an hour bucket so it fires at most once an hour, and say so loudly.
+    if [[ -z "$window_key" ]]; then
+        window_key="hour:$((now_epoch / 3600))"
+        log "WARNING: sweep: no reset window parsed from the reading — deduping on fallback key '$window_key'"
+        _guardian_set_blind_reason "sweep_window_key_missing"
+    fi
+
     local last_swept
     last_swept=$(_guardian_get swept_window)
-    if [[ -n "$window_key" && "$last_swept" == "$window_key" ]]; then
+    if [[ "$last_swept" == "$window_key" ]]; then
         log "sweep: already fired for window '$window_key' — skipping (idempotent)"
         return 0
     fi

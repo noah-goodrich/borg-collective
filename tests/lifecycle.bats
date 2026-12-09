@@ -684,7 +684,7 @@ _verdict_ctx() {
     printf '{"ratio":"0.111","checked_at":"old-loc"}' > "$BORG_DIR/memory-gate-verdict.json"
     run _verdict_ctx
     [ "$status" -eq 0 ]
-    [[ "$output" == *"AUTO-MEMORY GATE: FAIL"* ]]
+    [[ "$output" == *"AUTO-MEMORY GATE: FAIL"* ]] || false
     [[ "$output" == *"0.111"* ]]
 }
 
@@ -694,7 +694,7 @@ _verdict_ctx() {
     printf '{"ratio":"0.222","checked_at":"new-loc"}' > "$XDG_STATE_HOME/borg/memory-gate-verdict.json"
     run _verdict_ctx
     [ "$status" -eq 0 ]
-    [[ "$output" == *"0.222"* ]]
+    [[ "$output" == *"0.222"* ]] || false
     [[ "$output" != *"0.111"* ]]
 }
 
