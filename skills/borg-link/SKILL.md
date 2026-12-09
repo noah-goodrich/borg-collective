@@ -38,7 +38,7 @@ Use this when the markers hold the unexpanded injection line (Cortex Code expand
 
 ## A graph
 
-When the user asks to SEE a graph, dependencies, a stack, a train or a chain, skip the page: make ONE Bash call, `NO_COLOR=1 borg link --stacks [<repository>]` (`--all` adds merged stacks), and paint its output in one fenced block by the paint rules above. Borg board data is never rendered through the Artifact tool, the diagram-design skill or an HTML file: the terminal picture is the answer.
+When the user asks to SEE a graph, dependencies, a stack, a train or a chain, skip the page: make ONE Bash call, `NO_COLOR=1 borg link --stacks [<repository>]` (`--merged` adds merged stacks), and paint its output in one fenced block by the paint rules above. Borg board data is never rendered through the Artifact tool, the diagram-design skill or an HTML file: the terminal picture is the answer.
 
 ## Since a mark
 
