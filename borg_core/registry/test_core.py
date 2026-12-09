@@ -147,57 +147,74 @@ def test_validate_tolerates_null_entries():
     assert core.validate_window_name("x", "me", "borg", {"me": None, "o": None}) is None
 
 
-def test_derive_short_name_is_kept():
-    assert core.derive_window_name("widget", "borg", {}) == "widget"
+@pytest.mark.parametrize(
+    "repository, session, others, expected",
+    [
+        ("widget", "borg", {}, "widget"),
+        ("takeout-sort", "borg", {}, "takeout"),
+        ("snowflake-tabletop", "borg", {}, "tabletop"),
+        ("claude-plugins", "borg", {}, "plugins"),
+        ("takeout-sorter-x", "borg", {}, "tsx"),
+        ("takeout-sorting", "borg", {}, "takeout"),
+        ("widget-factory", "borg", {}, "widget"),
+        ("alpha-beta-gamma", "borg", {}, "abg"),
+        ("alpha_beta-gamma-delta", "borg", {}, "abgd"),
+        ("product-design-system", "borg", {}, "product-ds"),
+        ("longproduct-design-system", "borg", {}, "lds"),
+        ("widget-site", "borg", {}, "widget"),
+        ("acme-snowflake", "borg", {}, "acme"),
+        ("borg-collective", "borg", {}, "collective"),
+        ("borg-collective", "work", {}, "borg"),
+        ("snowflake-tabletop", "tabletop", {}, "snowflake"),
+    ],
+)
+def test_derive_table(repository, session, others, expected):
+    assert core.derive_window_name(repository, session, _reg(**others)) == expected
 
 
-def test_derive_three_segments_gives_initials():
-    assert core.derive_window_name("alpha-beta-gamma", "borg", {}) == "abg"
-    assert core.derive_window_name("alpha_beta-gamma-delta", "borg", {}) == "abgd"
+def test_derive_prefers_segment_other_repositories_do_not_share():
+    repositories = _reg(**{"acme-api": None, "acme-web": None})
+    assert core.derive_window_name("acme-ledgering", "borg", repositories) == "ledgering"
+    assert core.derive_window_name("acme-ledgering", "borg", {}) == "acme"
 
 
-def test_derive_two_segments_takes_six_chars_trimmed():
-    assert core.derive_window_name("widget-factory", "borg", {}) == "widget"
-    assert core.derive_window_name("abcde-fghijk", "borg", {}) == "abcde"
+def test_derive_never_a_cut_off_leading_segment_when_distinctive_fits():
+    for repository in ("snowflake-tabletop", "claude-plugins", "github-reviewer", "supabase-migrations"):
+        derived = core.derive_window_name(repository, "borg", {})
+        assert derived == repository.split("-", 1)[1]
+        assert len(derived) <= 10
 
 
-def test_derive_borg_collective_avoids_session_name():
-    assert core.derive_window_name("borg-collective", "borg", {}) == "borg-c"
-    assert core.validate_window_name("borg", "borg-collective", "work", {}) is None
-    assert core.derive_window_name("borg-collective", "work", {}) == "borg-c"
+def test_derive_is_at_most_ten_chars_unless_collision_lengthens():
+    names = ["snowflake-tabletop", "claude-plugins", "takeout-sort", "a-b-c-d-e", "averyverylongname-x"]
+    for name in names:
+        assert len(core.derive_window_name(name, "borg", {})) <= 10
 
 
-def test_derive_session_collision_grows_prefix():
-    # the 6-char base "borgxy" equals the session, so the 7-char prefix wins
-    assert core.derive_window_name("borgxy-thing", "borgxy", {}) == "borgxy-t"
+def test_derive_session_collision_falls_to_next_segment():
+    assert core.derive_window_name("borgxy-thing", "borgxy", {}) == "thing"
 
 
-def test_derive_prefix_growth_on_other_repositories_name():
-    repositories = _reg(widget=None, mine=None)
-    assert core.derive_window_name("widget-factory", "borg", repositories) == "widget-f"
-
-
-def test_derive_prefix_growth_on_other_repositories_window():
+def test_derive_collision_on_other_repositories_window_falls_to_next_candidate():
     repositories = _reg(other="widget")
-    assert core.derive_window_name("widget-factory", "borg", repositories) == "widget-f"
+    assert core.derive_window_name("widget-factory", "borg", repositories) == "factory"
 
 
-def test_derive_initials_collision_grows_prefix():
+def test_derive_initials_collision_falls_to_segment():
     repositories = _reg(other="abg")
-    assert core.derive_window_name("alpha-beta-gamma", "borg", repositories) == "alpha-b"
+    assert core.derive_window_name("alpha-beta-gamma", "borg", repositories) == "alpha"
+
+
+def test_derive_grows_prefix_when_every_segment_is_taken():
+    repositories = _reg(one="alphabetag", two="deltaepsil")
+    assert core.derive_window_name("alphabetagamma-deltaepsilon", "borg", repositories) == "alphabetaga"
 
 
 def test_derive_falls_back_to_full_name_when_every_prefix_taken():
-    name = "alpha-beta-gamma"
-    taken = {f"p{n}": name[:n].rstrip("-") for n in range(7, len(name))}
-    repositories = _reg(abg="abg", **taken)
+    name = "alpha-beta-gamma-delta"
+    taken = {f"p{n}": name[:n].rstrip("-") for n in range(11, len(name))}
+    repositories = _reg(abgd="abgd", alpha="alpha", beta="beta", gamma="gamma", delta="delta", **taken)
     assert core.derive_window_name(name, "borg", repositories) == name
-
-
-def test_derive_trims_trailing_separator_on_grown_prefix():
-    # the 7-char prefix "alphab_" ends in a separator: it is trimmed to "alphab", which is the
-    # (blocked) base again, so growth continues to "alphab_c"
-    assert core.derive_window_name("alphab_cdef", "alphab", {}) == "alphab_c"
 
 
 def test_derive_is_deterministic():

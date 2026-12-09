@@ -73,17 +73,10 @@ What prevented completion? List specific issues, missing information, or depende
 
 After the blockers, write the line `Waits on you:` ON ITS OWN LINE, then one item per thing only the user can do. Write `Waits on you: none` when there is nothing. The spelling is exact because `borg next`, `borg link` and the arrival brief read this list as the user's rows.
 
-**A decision is a decision card, never a one-liner**: read `references/decision-card.md` before writing one. A chore stays one line:
+**A decision is a decision card, never a one-liner**: read `references/decision-card.md` before writing one; it holds the shape and an example. A chore stays one line:
 
 ```markdown
 Waits on you:
-- Close o/r#97? https://github.com/o/r/issues/97
-  - Context: #101 shipped what #97 asks.
-  - Why open: it blocks a release.
-  - Options:
-    - Close. Pro: clean. Con: lost. Runs: gh issue close 97.
-    - Restate. Pro: kept. Con: open.
-  - Recommend: close it.
 - Rotate the demo token in the vault.
 ```
 

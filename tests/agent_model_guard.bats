@@ -232,6 +232,71 @@ MENTION='{"type":"user","message":{"role":"user","content":[{"type":"tool_result
     [ "$status" -eq 2 ]
 }
 
+# --- 3b. Cortex transcripts: {role, content} records, tool_use.name "skill", input.command; .json -> .history.jsonl --
+
+CORTEX_FIX="${BATS_TEST_DIRNAME}/fixtures/cortex"
+
+# _cortex_tp <tool_input-json> <fixture-basename>: a Cortex Task call whose transcript_path names the session's
+# `<id>.json` while only the sibling `<id>.history.jsonl` exists, as on a real Cortex machine.
+_cortex_tp() {
+    local json
+    cp "$CORTEX_FIX/$2.history.jsonl" "${BATS_TEST_TMPDIR}/sess.history.jsonl"
+    json=$(jq -nc --argjson ti "$1" --arg tp "${BATS_TEST_TMPDIR}/sess.json" '{hook_event_name:"PreToolUse",
+        tool_name:"Task", tool_input:$ti, transcript_path:$tp}')
+    run bash -c "printf '%s' \"\$1\" | CORTEX_PROJECT_DIR=/work '$BASH_BIN' '$HOOK' 2>&1" _ "$json"
+}
+
+@test "Cortex: research-tools:research-analyst is allowed after the skill ran (history file resolved from .json)" {
+    _cortex_tp '{"subagent_type":"research-tools:research-analyst","model":"opus","effort":"max"}' research-skill
+    [ "$status" -eq 0 ]
+}
+
+@test "Cortex: bare research-analyst is allowed after the skill ran" {
+    _cortex_tp '{"subagent_type":"research-analyst","model":"opus"}' research-skill
+    [ "$status" -eq 0 ]
+}
+
+@test "Cortex: research-tools:research-analyst is denied when no research skill ran" {
+    _cortex_tp '{"subagent_type":"research-tools:research-analyst"}' research-noskill
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"research-tools"* ]] || false
+}
+
+@test "Cortex: bare research-analyst is denied when no research skill ran" {
+    _cortex_tp '{"subagent_type":"research-analyst"}' research-noskill
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"research-tools"* ]] || false
+}
+
+@test "Cortex: a transcript_path that is already the history file works" {
+    local json
+    json=$(jq -nc --arg tp "$CORTEX_FIX/research-skill.history.jsonl" '{tool_name:"Task",
+        tool_input:{subagent_type:"research-analyst"}, transcript_path:$tp}')
+    run bash -c "printf '%s' \"\$1\" | CORTEX_PROJECT_DIR=/work '$BASH_BIN' '$HOOK' 2>&1" _ "$json"
+    [ "$status" -eq 0 ]
+}
+
+@test "Cortex: an unreadable .json transcript with no history sibling denies research agents" {
+    _cortex '{"subagent_type":"research-analyst"}'
+    [ "$status" -eq 2 ]
+}
+
+@test "bare research-analyst is denied in Claude Code with no transcript, and unlocks nothing else" {
+    _agent '{"subagent_type":"research-analyst"}'
+    [ "$status" -eq 2 ]
+    _cortex_tp '{"subagent_type":"general-purpose"}' research-skill
+    [ "$status" -eq 2 ]
+    _cortex_tp '{"subagent_type":"borg-collective:borg-nanoprobe","model":"opus"}' research-skill
+    [ "$status" -eq 2 ]
+    _cortex_tp '{"subagent_type":"research-lead"}' research-skill
+    [ "$status" -eq 2 ]
+}
+
+@test "the workflow guard reads the same Cortex shapes (shared policy block)" {
+    grep -q "def history_path" "$WF_HOOK"
+    grep -q "RESEARCH_BARE_TYPES" "$WF_HOOK"
+}
+
 # --- fail-open on non-Agent / unreadable input, kill switch -------------------------------------
 
 @test "non-Agent tool is ignored" {

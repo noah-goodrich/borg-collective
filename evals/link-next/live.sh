@@ -75,7 +75,7 @@ for casedir in "$HERE"/cases/*/; do
     bash "$HERE/sandbox.sh" "$c" "$OUT/$c/plugin" || { _rec "$c" error "sandbox build failed"; echo "sandbox failed: $c" >&2; rc=1; continue; }
     allow="$(sed -n 's/^allow_tools=//p' "$casedir/sandbox.conf")"
     allow="${allow//@STUB@/$OUT/$c/plugin/bin/borg}"
-    ANTHROPIC_API_KEY= borg_claude_launch plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
+    ANTHROPIC_API_KEY= BORG_DECISION_GATE=0 borg_claude_launch plugin eval "$OUT/$c/plugin" ${allow:+--allow-tools "$allow"} \
         --model "$MODEL" --runs "$RUNS" --ablation none \
         --max-cost-usd "$CEILING" --trust-plugin --no-publish --output-dir "$OUT/$c/result" \
         --report "$OUT/$c/report.html" --keep-temp > "$OUT/$c/stdout.txt" 2>&1

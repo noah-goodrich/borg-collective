@@ -48,6 +48,8 @@ _PREFIX = {
 }
 # `git` options that take a separate value (the `--opt=value` forms are one token and need no entry).
 _GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"}
+# `timeout` options that take a separate value.
+_TIMEOUT_VALUE_OPTS = {"-s", "-k", "--signal", "--kill-after"}
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
@@ -111,7 +113,8 @@ def _segments(tokens: list[str]) -> list[list[str]]:
 
 
 def _parse(command: str, depth: int) -> list[Invocation]:
-    tokens = _tokens(_strip_heredocs(command))
+    # A backtick opens a command substitution, so it separates commands like `;` does. Inside quotes it stays text.
+    tokens = _tokens(_strip_heredocs(command).replace("`", " ; "))
     if tokens is None:
         return []
     found: list[Invocation] = []
@@ -127,8 +130,7 @@ def _join(base: str | None, path: str) -> str:
 
 def _segment(words: list[str], cwd: str | None, found: list[Invocation], depth: int) -> str | None:
     """Classify one simple command. Returns the directory later segments of the chain run in."""
-    while words and (_ASSIGN.match(words[0]) or words[0] in _PREFIX):
-        words = words[1:]
+    words = _unwrap(words)
     if not words:
         return cwd
     head = PurePosixPath(words[0]).name
@@ -139,14 +141,44 @@ def _segment(words: list[str], cwd: str | None, found: list[Invocation], depth: 
     elif head == "git":
         _git(words[1:], cwd, found)
     elif head == "gh":
-        _gh(words[1:], found)
+        _gh(words[1:], cwd, found)
     elif _is_chores_run(head, words):
-        found.append(Invocation(CHORES_RUN, cwd))
+        found.append(Invocation(CHORES_RUN, _chores_dir(words, cwd)))
     elif head in _SHELLS and depth < MAX_DEPTH:
         script = _shell_script(words[1:])
         if script is not None:
             found.extend(_inner(script, cwd, depth + 1))
     return cwd
+
+
+def _unwrap(words: list[str]) -> list[str]:
+    """Drop the words before the real command: assignments, `env`, `sudo`, `timeout <duration>` and the like."""
+    while words:
+        head = PurePosixPath(words[0]).name
+        if _ASSIGN.match(words[0]) or head in _PREFIX:
+            words = words[1:]
+        elif head == "sudo":
+            rest = words[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T") else rest[1:]
+            words = rest
+        elif head == "timeout":
+            rest = words[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[2:] if rest[0] in _TIMEOUT_VALUE_OPTS and len(rest) > 1 else rest[1:]
+            words = rest[1:]
+        else:
+            break
+    return words
+
+
+def _chores_dir(words: list[str], cwd: str | None) -> str | None:
+    """The directory `borg chores run -C <path>` scans: the last `-C` (or `--cwd`) value, else where it runs."""
+    directory = cwd
+    for i, word in enumerate(words[:-1]):
+        if word in ("-C", "--cwd"):
+            directory = _join(cwd, words[i + 1])
+    return directory
 
 
 def _is_chores_run(head: str, words: list[str]) -> bool:
@@ -202,10 +234,16 @@ def _is_dry_push(rest: list[str]) -> bool:
     return False
 
 
-def _gh(args: list[str], found: list[Invocation]) -> None:
-    positional = [a for a in args if not a.startswith("-")]
-    # `-R owner/repo` puts a non-flag word between the flag and the subcommand when it leads; drop its value.
-    if args[:1] in (["-R"], ["--repo"]) and len(args) > 1:
-        positional = [a for a in args[2:] if not a.startswith("-")]
+def _gh(args: list[str], cwd: str | None, found: list[Invocation]) -> None:
+    """`gh pr create`, with `-R owner/repo` / `--repo owner/repo` allowed anywhere (their value is not a word)."""
+    positional: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg in ("-R", "--repo"):
+            skip = True
+        elif not arg.startswith("-"):
+            positional.append(arg)
     if positional[:2] == ["pr", "create"] and "--dry-run" not in args:
-        found.append(Invocation(PR_CREATE, None))
+        found.append(Invocation(PR_CREATE, cwd))

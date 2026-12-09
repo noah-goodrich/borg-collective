@@ -260,7 +260,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     launch_fake t
     run bash -c ". '$LIB'; borg_inject_owner_check '$SID' '$(panepid_of)'"
     [ "$status" -ne 0 ]
-    [[ "$output" == *no_registry* ]]
+    [[ "$output" == *no_registry* ]] || false
     jq -n --arg sid "$SID" --argjson pid "$$" '{session_id:$sid,in_container:false,claude_pid:$pid,claude_start:null}' \
         >"${BORG_RESUME_DIR}/sessions/${SID}.json"
     run bash -c ". '$LIB'; borg_inject_owner_check '$SID' '$(panepid_of)'"
@@ -301,7 +301,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)"
     run bash -c ". '$LIB'; borg_inject_line '$SID' '[borg-resume r_7f3a2c] continue where you stopped'"
     [ "$status" -eq 0 ]
-    [[ "$output" == injected* ]]
+    [[ "$output" == injected* ]] || false
     keylog | grep -qF 'SUBMIT [borg-resume r_7f3a2c] continue where you stopped'
 }
 
@@ -383,7 +383,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *draft* ]]
+    [[ "$output" == *draft* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -395,7 +395,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     export BORG_RESUME_CLIENTS_CMD="printf '999990\n'"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *human_active* ]]
+    [[ "$output" == *human_active* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -405,7 +405,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *no_pane* ]]
+    [[ "$output" == *no_pane* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -417,7 +417,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *ambiguous* ]]
+    [[ "$output" == *ambiguous* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -428,7 +428,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
         >"${BORG_RESUME_DIR}/sessions/${SID}.json"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -ne 0 ]
-    [[ "$output" == *ownership* ]]
+    [[ "$output" == *ownership* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -438,7 +438,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)" true
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 11 ]
-    [[ "$output" == notify* ]]
+    [[ "$output" == notify* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -449,11 +449,11 @@ keylog() { cat "$FAKE_KEYLOG"; }
     : >"${BORG_RESUME_DIR}/DISABLED"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *paused* ]]
+    [[ "$output" == *paused* ]] || false
     rm -f "${BORG_RESUME_DIR}/DISABLED"
     BORG_RESUME_DISABLE=1 run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -ne 0 ]
-    [[ "$output" == *disabled* ]]
+    [[ "$output" == *disabled* ]] || false
     [ ! -s "$FAKE_KEYLOG" ]
 }
 
@@ -463,7 +463,7 @@ keylog() { cat "$FAKE_KEYLOG"; }
     register "$SID" "$(panepid_of)"
     run bash -c ". '$LIB'; borg_inject_line '$SID' 'hello'"
     [ "$status" -eq 10 ]
-    [[ "$output" == *verify* ]]
+    [[ "$output" == *verify* ]] || false
     ! keylog | grep -q SUBMIT
 }
 

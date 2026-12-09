@@ -8,7 +8,7 @@
 #   --ceiling TOKENS  per-run ceiling on total tokens (input + cache + output, summed over every case); the run
 #                     stops before a case once the total reaches it (default 1500000, about 6 cases; one probe case
 #                     measured 150k to 250k). Cortex reports tokens, not credits, so tokens are the ceiling.
-#   --record DIR      copy the stripped streams and skill hook payloads to DIR (what run.sh replays)
+#   --record DIR      write DIR/stream-<id>.jsonl and DIR/payloads/hooks-<id>.jsonl per case id; run.sh replays each
 # Isolation: TMUX_TMPDIR points at an empty directory so a should-fire case cannot split a real tmux pane (the first
 # probe did); XDG_* point into the run directory so borg's own hooks write there.
 set -uo pipefail
