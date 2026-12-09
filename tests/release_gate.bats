@@ -133,7 +133,7 @@ set_base() { # <version> [tag]
     run gate check main pr ""
     [ "$status" -eq 1 ]
     [[ "$output" == *"release-gate FAILED"* ]] || false
-    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]]
+    [[ "$output" == *"head VERSION 0.9.14 is not greater than base VERSION 0.9.14"* ]] || false
     commit_file VERSION 0.9.15
     run gate check main pr ""
     [ "$status" -eq 0 ]
@@ -536,8 +536,8 @@ add_stub_gate() { # <repo>
 @test "workflow step: a base without the gate runs current origin/main's gate, not the PR's missing copy (#578)" {
     run_gate_step main-has-gate no-head-gate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"current origin/main"* ]]
-    [[ "$output" == *"stub gate from "* ]]
+    [[ "$output" == *"current origin/main"* ]] || false
+    [[ "$output" == *"stub gate from "* ]] || false
     [[ "$output" != *"BOOTSTRAP"* ]]
 }
 
@@ -550,7 +550,7 @@ add_stub_gate() { # <repo>
 @test "workflow step: only when main has no gate either does the PR's own copy run, with the BOOTSTRAP line (#578)" {
     run_gate_step no-main-gate head-has-gate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"BOOTSTRAP"* ]]
+    [[ "$output" == *"BOOTSTRAP"* ]] || false
     [[ "$output" == *"stub gate from ${HEAD_SHA}"* ]]
 }
 
@@ -563,6 +563,6 @@ add_stub_gate() { # <repo>
 @test "workflow step: a base that has the gate runs the base's own gate (#578)" {
     run_gate_step main-has-gate head-has-gate base-has-gate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"from the base commit"* ]]
+    [[ "$output" == *"from the base commit"* ]] || false
     [[ "$output" == *"stub gate from ${BASE}"* ]]
 }
