@@ -156,6 +156,7 @@ run-in <BORG> ./install.sh
 
 ### Main after 0.9.17 (unreleased)
 
+- The chores gate now has a 4 second total deadline, under the hook's 5 second timeout (#598 item 10). When slow git runs past it the push is allowed and `chores-gate.jsonl` gets one `deadline-allowed` row, instead of the hook being killed. Python only: no action needed.
 - `borg-linkup-all` is now shipped by the repo (#561). It used to be a hand-installed script in `~/.claude/bin`, and its message ended "then continue", so each drone resumed its task after the checkpoint. The repo copy (`bin/borg-linkup-all`) tells each session to write its link-up checkpoint and then stop. The next `borg setup` replaces the hand-installed copy, since setup copies every file in `bin/` over `~/.claude/bin`; that is the whole migration. Check: `grep -c 'then STOP' ~/.claude/bin/borg-linkup-all` prints 1 after `borg setup`.
 
 ### Updating to 0.9.17: update order
