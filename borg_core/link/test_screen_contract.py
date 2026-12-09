@@ -747,14 +747,16 @@ def test_the_queen_page_draws_open_stacks_newest_first_inside_the_budget_and_cou
     assert body[0].startswith("  stack-9")  # ids sort descending, which is newest-first for date-led ids
     assert len(stacks) - 3 <= render.STACKS_LINES + 2, "the picture budget, the +N more line and the pointer line"
     assert any("more open stacks  borg link --stacks" in line for line in body)
-    assert any("open stacks in detail: borg link --stacks · with merged: --stacks --all" in line for line in body)
+    assert any("open stacks in detail: borg link --stacks · with merged: --stacks --merged" in line for line in body)
     assert page.count("─") > 0, "the picture is drawn by picture.py, not summarized"
 
 
 def test_merged_stacks_stay_a_count_on_the_queen_page_and_a_page_with_none_open_says_so():
     document = _queen(stacks=3)
     open_one = document["grid"]["manifests"][0]
-    _with_stacks(document, [open_one, _merge(document["grid"]["manifests"][1]), _merge(document["grid"]["manifests"][2])])
+    _with_stacks(
+        document, [open_one, _merge(document["grid"]["manifests"][1]), _merge(document["grid"]["manifests"][2])]
+    )
     page = plain(render.document(document))
     assert "▸ STACKS  1 open · 2 merged" in page
     assert "stack-1" not in page.split("▸ QUEUED")[0] and "stack-2" not in page.split("▸ QUEUED")[0]
@@ -777,10 +779,12 @@ def test_stacks_draws_every_open_stack_in_full_and_folds_the_merged_ones():
     document = _queen(stacks=4)
     _with_stacks(document, [*document["grid"]["manifests"][:3], _merge(document["grid"]["manifests"][3])])
     page = plain(render.document(document, stacks=True))
-    assert "▸ OPEN STACKS  3 open · 1 merged folded (borg link --stacks --all)" in page
+    assert "▸ OPEN STACKS  3 open · 1 merged folded (borg link --stacks --merged)" in page
     assert all(f"stack-{n}" in page for n in range(3)) and "stack-3" not in page
     assert page.count("glance:") == 3, "the full block: title, repos, glance, picture and one card per ref"
     document["show_all"] = True
-    everything = plain(render.document(document, stacks=True))
+    archived_only = plain(render.document(document, stacks=True))
+    assert "stack-3" not in archived_only, "--all is archived repositories; it no longer draws merged stacks (#562)"
+    everything = plain(render.document(document, stacks=True, include_merged=True))
     assert "stack-3" in everything and "▸ OPEN STACKS  3 open · 1 merged\n" in everything
     assert max(picture.visible_len(line) for line in everything.split("\n")) <= render.PAGE_COLUMNS

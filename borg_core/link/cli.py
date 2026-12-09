@@ -517,6 +517,7 @@ def _run(
     color: bool = True,
     full: bool = False,
     stacks: bool = False,
+    merged: bool = False,
 ) -> int:
     """Dispatch one `borg link` invocation; returns the process exit code.
 
@@ -538,8 +539,8 @@ def _run(
         return _emit(jsonlib.dumps(doc) + "\n")
     if mode == "porcelain":
         return _emit(render.porcelain(doc))
-    # `--stacks` picks the stacks page; `--all` there means "draw the merged stacks too" (the document's `show_all`).
-    return _emit(_page(render.document(doc, full, stacks), color))
+    # `--stacks` picks the stacks page; `--merged` (never `--all`, which is archived repositories) draws merged stacks.
+    return _emit(_page(render.document(doc, full, stacks, merged), color))
 
 
 def _render_document_from_stdin(stream, color: bool = True) -> int:
@@ -651,6 +652,8 @@ def _build_parser() -> argparse.ArgumentParser:
     # EVERY OPEN STACK, DRAWN (#534): the command the pages' STACKS lines point at, and the one `/borg-link` runs for
     # a graph, dependency or chain question. `[repository]` narrows it to the stacks that include that repository.
     parser.add_argument("--stacks", dest="stacks", action="store_true")
+    # MERGED STACKS (#562): `--stacks --merged` draws them too. It implies `--stacks`; alone it would do nothing.
+    parser.add_argument("--merged", dest="merged", action="store_true")
     # NOT A MODE. Reads a document off stdin and renders it; builds nothing, sweeps nothing, reads no
     # clock. Its one caller is `_borg_print_briefing`'s fallback (borg.zsh), and `_render_document_from_stdin`
     # carries the reasoning. It is gated in `main()` ABOVE `_run` rather than inside `_mode` so the
@@ -710,6 +713,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.render_document and (args.json_only or args.porcelain):
         parser.error("--render-document is not a mode; it cannot be combined with --json or --porcelain")
     # `--stacks` with no repository is the whole registry from any directory, like `--overview`.
+    args.stacks = args.stacks or args.merged
     args.overview = args.overview or (args.stacks and not args.repository)
     mode = _mode(args)
     color = _color_enabled(os.environ)
@@ -719,7 +723,15 @@ def main(argv: list[str] | None = None) -> None:
             exit_code = _render_document_from_stdin(sys.stdin, color)
         else:
             exit_code = _run(
-                args.repository, args.show_all, mode, args.local, args.overview, color, args.full, args.stacks
+                args.repository,
+                args.show_all,
+                mode,
+                args.local,
+                args.overview,
+                color,
+                args.full,
+                args.stacks,
+                args.merged,
             )
     except RepositoryNotFound as exc:
         die(_not_found_message(exc))
