@@ -70,7 +70,7 @@ borg add [path] [--name <n>]  Register a repository (a re-add keeps an existing 
 borg rm <repository>     Unregister
 borg focus               Zoom current pane / repository window
 borg pin / unpin         Pin (or unpin) a repository to the top of borg link
-borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`)
+borg window <p> [short]  Show or set a repository's short tmux window name (registry `tmux_window`; derived <= 10 chars from the most distinctive segment, see cli-rules.md)
 borg reap / reap-worktrees  Status is derived, so reap writes none; clean stale nanoprobe worktrees
 borg reap [--drop-missing]  Also list registry entries whose directory is gone; the flag drops them (registry only)
 borg recon --json        Machine surface only: reconciled sweep JSON (bare `recon` retired; use link)
