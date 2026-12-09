@@ -485,8 +485,84 @@ set_base() { # <version> [tag]
 
 @test "the workflow says in the job log when the base has no gate yet and the PR's own copy runs" {
     wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml"
-    run grep -F 'BOOTSTRAP: base' "$wf"
+    run grep -F 'BOOTSTRAP: neither base' "$wf"
     [ "$status" -eq 0 ]
     run grep -F 'git checkout -q --detach "$HEAD_SHA"' "$wf"
     [ "$status" -eq 0 ]
+}
+
+# --- #578: which gate code the workflow runs when the event base predates the gate -------------------------------
+
+# Runs the real `run:` block of the workflow's gate step (extracted, not copied) in a clone whose checkout is the event
+# base. Layout: origin main = base commit B plus (when $1 is "main-has-gate") a gate commit; the PR head H branches
+# from B and carries a gate only when $2 is "head-has-gate"; $3 is "base-has-gate" to give B itself a gate.
+run_gate_step() { # <main-has-gate|no-main-gate> <head-has-gate|no-head-gate> [base-has-gate]
+    local wf="${BATS_TEST_DIRNAME}/../.github/workflows/release-gate.yml" o="${BATS_TEST_TMPDIR}/origin"
+    local w="${BATS_TEST_TMPDIR}/work" step="${BATS_TEST_TMPDIR}/gate-step.sh"
+    awk '/- name: Plugin content needs/ {f=1} f && /run: \|/ {r=1; next} r {sub(/^ {10}/, ""); print}' \
+        "$wf" > "$step"
+    mkdir -p "$o"
+    git -C "$o" init -q -b main
+    git -C "$o" config user.email t@t
+    git -C "$o" config user.name t
+    echo x > "$o/README"
+    if [[ "${3:-}" == base-has-gate ]]; then add_stub_gate "$o"; fi
+    git -C "$o" add -A
+    git -C "$o" commit -q -m base
+    BASE="$(git -C "$o" rev-parse HEAD)"
+    git -C "$o" checkout -q -b pr
+    if [[ "$2" == head-has-gate ]]; then add_stub_gate "$o"; else echo h > "$o/h"; fi
+    git -C "$o" add -A
+    git -C "$o" commit -q --allow-empty -m head
+    HEAD_SHA="$(git -C "$o" rev-parse HEAD)"
+    git -C "$o" checkout -q main
+    if [[ "$1" == main-has-gate ]]; then
+        add_stub_gate "$o"
+        git -C "$o" add -A
+        git -C "$o" commit -q --allow-empty -m gate
+    fi
+    git clone -q "$o" "$w"
+    git -C "$w" checkout -q --detach "$BASE"
+    run bash -c 'cd "$1" && BASE_SHA="$2" HEAD_SHA="$3" LABELS="" bash "$4"' _ "$w" "$BASE" "$HEAD_SHA" "$step"
+}
+
+add_stub_gate() { # <repo>
+    mkdir -p "$1/scripts" "$1/borg_core/release_gate"
+    printf '#!/usr/bin/env bash\necho "stub gate from $(git rev-parse HEAD) args: $*"\n' > "$1/scripts/release-gate.sh"
+    chmod +x "$1/scripts/release-gate.sh"
+    echo "" > "$1/borg_core/release_gate/cli.py"
+}
+
+@test "workflow step: a base without the gate runs current origin/main's gate, not the PR's missing copy (#578)" {
+    run_gate_step main-has-gate no-head-gate
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"current origin/main"* ]]
+    [[ "$output" == *"stub gate from "* ]]
+    [[ "$output" != *"BOOTSTRAP"* ]]
+}
+
+@test "workflow step: main's gate wins over the PR's own copy when the base predates the gate (#578)" {
+    run_gate_step main-has-gate head-has-gate
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"current origin/main"* ]]
+}
+
+@test "workflow step: only when main has no gate either does the PR's own copy run, with the BOOTSTRAP line (#578)" {
+    run_gate_step no-main-gate head-has-gate
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"BOOTSTRAP"* ]]
+    [[ "$output" == *"stub gate from ${HEAD_SHA}"* ]]
+}
+
+@test "workflow step: no gate anywhere fails with a message, not exit 127 (#578)" {
+    run_gate_step no-main-gate no-head-gate
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no release gate to run"* ]]
+}
+
+@test "workflow step: a base that has the gate runs the base's own gate (#578)" {
+    run_gate_step main-has-gate head-has-gate base-has-gate
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"from the base commit"* ]]
+    [[ "$output" == *"stub gate from ${BASE}"* ]]
 }
