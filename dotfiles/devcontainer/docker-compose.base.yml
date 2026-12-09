@@ -31,12 +31,12 @@ x-dotfile-volumes: &dotfile-volumes
   # real host dir. That stripped the execute bit from ~/.ssh/agent/, which in
   # turn broke ssh-agent's startup cleanup (agent_cleanup_stale -> EACCES ->
   # exit 255 -> launchd throttles -> host agent stays dead). Mount only the
-  # files the container actually reads, read-only. Signing happens via the
-  # forwarded agent socket; the private key never enters the container.
+  # files the container actually reads, read-only. The private key never enters
+  # the container, and neither does the host's SSH agent socket: forwarding is
+  # opt-in per repository (borg-collective: `drone up <repository> --ssh`).
   - ~/.ssh/config:/home/dev/.ssh/config:ro
   - ~/.ssh/known_hosts:/home/dev/.ssh/known_hosts:ro
   - ~/.gitconfig:/home/dev/.gitconfig:ro
-  - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
 
   # --- claude code ---
   - ~/.claude:/home/dev/.claude:cached
@@ -61,7 +61,5 @@ x-dotfile-volumes: &dotfile-volumes
 #       volumes:
 #         - ..:/workspace:cached
 #         *dotfile-volumes
-#       environment:
-#         SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
 #       command: sleep infinity
 # =============================================================================

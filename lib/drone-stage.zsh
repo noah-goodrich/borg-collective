@@ -54,7 +54,8 @@ _drone_config_targets() {
 
 # Print one finding per line for a compose file: "<kind>:<line>:<text>". kind is host-home (a mount of the whole
 # home directory at /host-home), gh-config (a ~/.config/gh mount, which exposes a token when gh keeps it in
-# hosts.yml) or config-rw (a host config mount from _drone_config_targets without :ro). Comment lines are ignored.
+# hosts.yml), ssh-agent (an unconditional agent socket mount or SSH_AUTH_SOCK, #488) or config-rw (a host config
+# mount from _drone_config_targets without :ro). Comment lines are ignored.
 # Usage: _drone_compose_findings <compose-file>
 _drone_compose_findings() {
     local compose="${1:?_drone_compose_findings: file required}"
@@ -62,6 +63,8 @@ _drone_compose_findings() {
     awk -v targets="^[[:space:]]*-[[:space:]]+[^[:space:]:]+:$(_drone_config_targets)(:[A-Za-z,]+)?[[:space:]]*$" '
         /^[[:space:]]*#/ { next }
         /^[[:space:]]*-[[:space:]].*:\/host-home([:[:space:]]|$)/ { printf "host-home:%d:%s\n", NR, $0; next }
+        /^[[:space:]]*-[[:space:]].*\/run\/host-services\/ssh-auth\.sock/ { printf "ssh-agent:%d:%s\n", NR, $0; next }
+        /^[[:space:]]*SSH_AUTH_SOCK[[:space:]]*:/ { printf "ssh-agent:%d:%s\n", NR, $0; next }
         /^[[:space:]]*-[[:space:]]+~?\/?[^[:space:]]*\.config\/gh:/ { printf "gh-config:%d:%s\n", NR, $0; next }
         $0 ~ targets {
             n = split($0, part, ":")
@@ -76,7 +79,7 @@ _drone_compose_findings() {
 cmd_doctor() {
     local registry="${BORG_REGISTRY:-$BORG_DIR/registry.json}"
     [[ -f "$registry" ]] || die "doctor: no registry at $registry"
-    local name rpath compose finding kind rest lineno text bad=0 warned=0 rw=0 checked=0
+    local name rpath compose finding kind rest lineno text bad=0 warned=0 rw=0 ssh=0 checked=0
     while IFS=$'\t' read -r name rpath; do
         [[ -n "$name" && -n "$rpath" ]] || continue
         compose="$rpath/$COMPOSE_FILE"
@@ -93,6 +96,9 @@ cmd_doctor() {
                 gh-config)
                     warn "WARN $name: $COMPOSE_FILE:$lineno mounts the gh config ($text); a token in hosts.yml is readable in the drone"
                     (( warned++ )) || true ;;
+                ssh-agent)
+                    warn "WARN $name: $COMPOSE_FILE:$lineno forwards the SSH agent unconditionally ($text); move it to docker-compose.ssh.yml and opt in with drone up --ssh"
+                    (( ssh++ )) || true ;;
                 config-rw)
                     warn "WARN $name: $COMPOSE_FILE:$lineno mounts host config read-write ($text); add :ro so a drone cannot plant code the host runs"
                     (( rw++ )) || true ;;
@@ -104,6 +110,7 @@ cmd_doctor() {
     else
         info "doctor: $checked composes checked, $bad host-home mount(s), $warned gh-config mount(s), $rw read-write config mount(s)."
     fi
+    (( ssh == 0 )) || info "doctor: $ssh unconditional SSH agent line(s); forwarding should be opt-in (drone up --ssh)."
     (( bad == 0 )) || return 1
     [[ "${DRONE_DOCTOR_STRICT:-}" == 1 ]] && (( rw > 0 )) && return 1
     return 0

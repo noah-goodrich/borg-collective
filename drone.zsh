@@ -43,6 +43,8 @@ source "$DRONE_SCRIPT_DIR/lib/drone-hooks.zsh"
 source "$DRONE_SCRIPT_DIR/lib/state-root.zsh"
 # Staging mount for ~/.claude.json (replaces the whole-home /host-home mount) and `drone doctor`.
 source "$DRONE_SCRIPT_DIR/lib/drone-stage.zsh"
+# SSH agent forwarding: off by default, opt-in per repository (registry `ssh_agent`, `drone up --ssh`).
+source "$DRONE_SCRIPT_DIR/lib/drone-ssh.zsh"
 # Shared registry-key guard (borg_registry_guard): a registry with only the retired `projects` key fails loudly.
 source "$DRONE_SCRIPT_DIR/lib/reaper.sh"
 # borg-resume ledger layout (borg_resume_dir, borg_resume_valid_sid): the same definitions the hooks use.
@@ -501,8 +503,8 @@ _drone_claude_cmd() {
 # ── drone up ─────────────────────────────────────────────────────────────────
 
 cmd_up() {
-    # Usage: drone up [repository] [--resume <sid>]   (the flag may come before or after the repository)
-    local _arg_repository="" resume_sid="" _seen_resume=0
+    # Usage: drone up [repository] [--resume <sid>] [--ssh | --no-ssh]   (flags may come before or after the repository)
+    local _arg_repository="" resume_sid="" _seen_resume=0 _ssh_flag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --resume)
@@ -510,6 +512,8 @@ cmd_up() {
                 resume_sid="$2"; _seen_resume=1; shift 2 ;;
             --resume=*)
                 resume_sid="${1#--resume=}"; _seen_resume=1; shift ;;
+            --ssh)    _ssh_flag="on"; shift ;;
+            --no-ssh) _ssh_flag="off"; shift ;;
             -*) die "drone up: unknown option '$1'" ;;
             *)  _arg_repository="$1"; shift ;;
         esac
@@ -526,6 +530,13 @@ cmd_up() {
     local compose="$repository_dir/$COMPOSE_FILE"
 
     dbg "cmd_up: repository=$repository_name dir=$repository_dir"
+
+    # --ssh / --no-ssh persist the per-repository opt-in (#488); the registry entry must exist first.
+    if [[ -n "$_ssh_flag" ]]; then
+        _drone_registered "$repository_name" || borg add "$repository_dir" --name "$repository_name" 2>/dev/null || true
+        _drone_ssh_set "$repository_name" "$_ssh_flag" || die "drone up: could not record the ssh setting for $repository_name"
+        info "SSH agent forwarding for $repository_name: $_ssh_flag (a running container needs drone restart to pick it up)"
+    fi
 
     # The window name is registry-owned. A brand-new repository must be registered first or there is
     # nothing to derive from; an existing entry is never re-added here (borg add rewrites tmux_window).
@@ -600,7 +611,7 @@ cmd_up() {
                 run_initialize_command "$repository_dir"
                 _run_pre_up "$repository_dir" "$repository_name"
                 _drone_stage_host_config "$repository_name"
-                docker compose -p "$repository_name" -f "$compose" up -d $_build_flag
+                _drone_compose_up "$repository_name" "$repository_dir" $_build_flag
                 container=$(wait_for_container "$repository_name" "$repository_dir")
                 _save_devcontainer_hash
                 run_post_create_command "$repository_name" "$repository_dir"
@@ -623,7 +634,7 @@ cmd_up() {
         run_initialize_command "$repository_dir"
         _run_pre_up "$repository_dir" "$repository_name"
         _drone_stage_host_config "$repository_name"
-        docker compose -p "$repository_name" -f "$compose" up -d $_build_flag
+        _drone_compose_up "$repository_name" "$repository_dir" $_build_flag
         container=$(wait_for_container "$repository_name" "$repository_dir")
         mkdir -p "$_dc_hash_dir" && [[ -n "$_dc_hash" ]] && echo "$_dc_hash" > "$_dc_hash_file" || true
     fi
@@ -723,7 +734,7 @@ _cycle_repository() {
     fi
     _run_pre_up "$repository_dir" "$repository_name"
     _drone_stage_host_config "$repository_name"
-    docker compose -p "$repository_name" -f "$compose" up -d
+    _drone_compose_up "$repository_name" "$repository_dir"
 
     local container
     container=$(wait_for_container "$repository_name" "$repository_dir")
@@ -992,7 +1003,7 @@ cmd_exec() {
         run_initialize_command "$repository_dir"
         _run_pre_up "$repository_dir" "$repository_name"
         _drone_stage_host_config "$repository_name"
-        docker compose -p "$repository_name" -f "$compose" up -d
+        _drone_compose_up "$repository_name" "$repository_dir"
         container=$(wait_for_container "$repository_name" "$repository_dir")
         run_post_create_command "$repository_name" "$repository_dir"
         run_post_start_command "$repository_name" "$repository_dir"
@@ -1213,6 +1224,7 @@ _cmd_scaffold_supabase() {
     _subst_template "$tmpl_dir/Dockerfile"          "$dc_dir/Dockerfile"
     _subst_template "$tmpl_dir/docker-compose.yml"  "$dc_dir/docker-compose.yml"
     _subst_template "$tmpl_dir/devcontainer.json"   "$dc_dir/devcontainer.json"
+    cp "$tmpl_dir/$DRONE_SSH_OVERRIDE_NAME" "$dc_dir/$DRONE_SSH_OVERRIDE_NAME"
     cp "$tmpl_dir/borg-hooks/pre-up.sh"   "$dc_dir/borg-hooks/pre-up.sh"
     cp "$tmpl_dir/borg-hooks/post-down.sh" "$dc_dir/borg-hooks/post-down.sh"
     chmod +x "$dc_dir/borg-hooks/pre-up.sh" "$dc_dir/borg-hooks/post-down.sh"
@@ -1284,6 +1296,7 @@ _cmd_scaffold_supabase_shared() {
     _subst_template "$tmpl_dir/Dockerfile"          "$dc_dir/Dockerfile"
     _subst_template "$tmpl_dir/docker-compose.yml"  "$dc_dir/docker-compose.yml"
     _subst_template "$tmpl_dir/devcontainer.json"   "$dc_dir/devcontainer.json"
+    cp "$tmpl_dir/$DRONE_SSH_OVERRIDE_NAME" "$dc_dir/$DRONE_SSH_OVERRIDE_NAME"
     cp "$tmpl_dir/borg-hooks/pre-up.sh"   "$dc_dir/borg-hooks/pre-up.sh"
     cp "$tmpl_dir/borg-hooks/post-down.sh" "$dc_dir/borg-hooks/post-down.sh"
     chmod +x "$dc_dir/borg-hooks/pre-up.sh" "$dc_dir/borg-hooks/post-down.sh"
@@ -1451,18 +1464,16 @@ services:
       - ~/.config/zsh:/home/dev/.config/zsh:ro
       # editor
       - ~/.config/nvim:/home/dev/.config/nvim:ro
-      # git + ssh — selective mounts only (see dotfiles/devcontainer/docker-compose.base.yml)
+      # git + ssh config — selective mounts only (see dotfiles/devcontainer/docker-compose.base.yml). No agent
+      # socket: forwarding is opt-in (docker-compose.ssh.yml, `drone up --ssh`).
       - ~/.ssh/config:/home/dev/.ssh/config:ro
       - ~/.ssh/known_hosts:/home/dev/.ssh/known_hosts:ro
       - ~/.gitconfig:/home/dev/.gitconfig:ro
-      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
       # npm global packages (claude-code, cortex) — persists across rebuilds
       - claude_npm:/home/dev/.npm-global
     working_dir: ${workspace}
     user: dev
     command: sleep infinity
-    environment:
-      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
     networks:
       - devnet
 
@@ -1490,6 +1501,20 @@ networks:
     external: true
 COMPOSE
 
+    # ── docker-compose.ssh.yml ────────────────────────────────────────────
+    # The SSH agent forwarding opt-in (#488). drone adds it with a second -f only for a repository switched on with
+    # `drone up --ssh`; nothing else reads it, so by default a drone gets no agent socket and no SSH_AUTH_SOCK.
+    cat > "$dc_dir/$DRONE_SSH_OVERRIDE_NAME" <<SSHCOMPOSE
+# SSH agent forwarding for ${repository_name}. OFF unless \`drone up ${repository_name} --ssh\` was run (registry
+# setting ssh_agent). A container holding the agent socket can sign as you with every key loaded on the host.
+services:
+  ${repository_name}-app:
+    volumes:
+      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+    environment:
+      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock
+SSHCOMPOSE
+
     # ── devcontainer.json ─────────────────────────────────────────────────
     # Host-first Claude: container is a `drone exec` target; claude itself runs
     # on the host. postCreateCommand only sets up dev shell + language deps.
@@ -1510,7 +1535,7 @@ COMPOSE
   "workspaceFolder": "${workspace}",
   "features": {},
   "postCreateCommand": "${post_create}",
-  "postStartCommand": "sudo mkdir -p /Users && sudo ln -sfn /home/dev /Users/noah; sudo chmod a+rw /run/host-services/ssh-auth.sock 2>/dev/null || true; ln -sf /home/dev/.config/dotfiles/zsh/.zshrc /home/dev/.zshrc; ln -sf /home/dev/.config/dotfiles/zsh/.p10k.zsh /home/dev/.p10k.zsh${ws_symlink}",
+  "postStartCommand": "sudo mkdir -p /Users && sudo ln -sfn /home/dev /Users/noah; ln -sf /home/dev/.config/dotfiles/zsh/.zshrc /home/dev/.zshrc; ln -sf /home/dev/.config/dotfiles/zsh/.p10k.zsh /home/dev/.p10k.zsh${ws_symlink}",
   "shutdownAction": "stopCompose",
   "remoteUser": "dev",
   "updateRemoteUserUID": true
