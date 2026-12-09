@@ -127,19 +127,13 @@ _rr_ledger() { # <sid>
 _rr_n=0
 _rr_kind=none
 _rr_find() {
-    local _sid="$1" _id _bound _pid _cmd _re="${BORG_RESUME_PANE_CMD_RE:-$_BI_CMD_RE}"
+    local _sid="$1" _id _bound _pid _cmd
     _rr_n=0 _rr_kind=none _rr_pane=""
     while IFS='|' read -r _id _bound _pid _cmd; do
         [ -n "$_id" ] && [ -n "$_bound" ] && [ "$_bound" = "$_sid" ] || continue
         _rr_n=$((_rr_n + 1))
         _rr_pane="$_id"
-        if [[ "$_cmd" =~ $_re ]]; then
-            _rr_kind=claude
-        elif [[ "$_cmd" =~ $_RL_SHELL_RE ]]; then
-            _rr_kind=shell
-        else
-            _rr_kind=other
-        fi
+        _rr_kind="$(_rl_kind_of "$_pid" "$_cmd")"
     done <<EOF
 $(_bi_list_panes)
 EOF
