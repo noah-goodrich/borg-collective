@@ -43,9 +43,12 @@ x-dotfile-volumes: &dotfile-volumes
   - ~/.config/borg:/home/dev/.config/borg:cached
   # ~/.claude.json is NOT bind-mounted as a file — Claude Code atomically replaces it
   # (write-then-rename), which orphans Docker single-file bind mounts. Instead, mount
-  # the host home dir read-only and copy it fresh in postStartCommand:
-  #   cp /host-home/.claude.json /home/dev/.claude.json 2>/dev/null || true
-  - ~/:/host-home:ro
+  # the per-repository staging dir that `drone up` fills (only ~/.claude.json goes in) and copy it
+  # fresh in postStartCommand:
+  #   cp /run/borg-stage/.claude.json /home/dev/.claude.json 2>/dev/null || true
+  # The whole home dir is deliberately NOT mounted: it exposed every plaintext secret under ~ to the
+  # container (#487). BORG_STAGE_DIR is exported by drone before `docker compose up`.
+  - ${BORG_STAGE_DIR:-~/.local/state/borg/stage/_unset}:/run/borg-stage:ro
 
 # =============================================================================
 # EXAMPLE — a minimal project docker-compose.yml would look like:
