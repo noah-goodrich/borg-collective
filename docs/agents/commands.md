@@ -202,6 +202,9 @@ borg version             Print BORG_VERSION
 borg help                Full command reference
 
 drone up [repository]        Start container + tmux window
+                             --ssh / --no-ssh switch SSH agent
+                             forwarding on / off for this repository
+                             (off by default; registry ssh_agent)
 drone down [repository]      Stop container + remove window
 drone claude [repository]    Launch Claude in repository window
 drone cortex [repository]    Launch Cortex Code in repository window
@@ -226,8 +229,13 @@ drone scaffold --supabase|--supabase-shared <dir>
                              Generate a devcontainer + borg-hooks for
                              Supabase
 drone doctor                 Flag registered composes that mount the
-                             whole home dir (/host-home) or ~/.config/gh;
-                             exit 1 on a /host-home mount
+                             whole home dir (/host-home), ~/.config/gh,
+                             or host config (gitconfig, zsh, nvim,
+                             dotfiles claude) without :ro; exit 1 on a
+                             /host-home mount, or on a read-write config
+                             mount when DRONE_DOCTOR_STRICT=1. Also
+                             lists compose lines that still mount the
+                             SSH agent socket or set SSH_AUTH_SOCK
 drone link                   Alias for borg link (this directory's page)
 ```
 
