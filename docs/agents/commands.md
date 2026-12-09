@@ -42,7 +42,8 @@ borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                              hint (`borg add`, `borg link --overview`), exit 0
                              — and `--brief`, which prints prose instead
                            --overview Force the Queen view from any directory
-                           --stacks  Draw every open stack (`--all` adds merged ones; with a repository, its stacks)
+                           --stacks  Draw every open stack (with a repository, its stacks)
+                           --merged  Add merged stacks (implies `--stacks`)
                            --full    With the Queen view: no page budget
                                      (default: 43 lines outside the board,
                                      100 columns, QUEUED as a count,

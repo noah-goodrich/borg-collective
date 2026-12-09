@@ -112,6 +112,15 @@ setup() {
     [[ "$output" == *"--full prints the Queen's view with no page budget"* ]] || false
 }
 
+# #562: --merged adds merged stacks (implying --stacks); --all means archived repositories only.
+@test "borg link --help documents --merged and keeps --all to archived repositories" {
+    run "$BORG_CMD" link --help
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}" == *"[--stacks] [--merged]"* ]] || false
+    [[ "$output" == *"--merged adds merged stacks to --stacks (implies --stacks); --all adds archived repositories"* ]] || false
+    [[ "$output" != *"--all adds merged ones"* ]] || false
+}
+
 @test "drone help exits 0" {
     run "$DRONE_CMD" help
     [ "$status" -eq 0 ]
