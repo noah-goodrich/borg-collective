@@ -162,7 +162,7 @@ golden() {
 @test "line wording follows the class" {
     stage transient
     run "$BIN" prompt "$RID" --line
-    [[ "$output" == *"API error"* ]]
+    [[ "$output" == *"API error"* ]] || false
     stage max_output_tokens
     run "$BIN" prompt "$RID" --line
     [[ "$output" == *"output token"* ]]

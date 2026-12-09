@@ -207,3 +207,88 @@ _squash_two() {
     printf %s "$output" | grep -q "branch merged"
     [ ! -d "$wt" ]
 }
+
+# ── Detached worktrees (issue 570) ────────────────────────────────────────────
+# A detached HEAD reports the literal ref "HEAD" from `rev-parse --abbrev-ref`; the reaper used to resolve that in
+# the MAIN checkout, so a main checkout lagging origin/main made every detached worktree look merged.
+
+# A detached worktree at <branch>'s tip, with the branch also pushed to origin (the shape of a verify-<pr> worktree).
+_make_detached() {
+    local slug="$1" wt="${WT_BASE}/repo/$1" sha
+    mkdir -p "$WT_BASE/repo"
+    sha=$(git -C "$REPO" rev-parse "$2")
+    git -C "$REPO" worktree add -q --detach "$wt" "$sha"
+    printf '%s' "$wt"
+}
+
+# Land one commit on origin/main, then move the local main checkout back one commit so it lags origin/main.
+_origin_ahead() {
+    _commit_in "$REPO" other.txt other
+    git -C "$REPO" push -q origin main
+    git -C "$REPO" reset -q --hard HEAD~1
+}
+
+@test "detached worktree at an unmerged commit is kept while the main checkout lags origin/main" {
+    wt=$(_make_worktree pr-src)
+    _commit_in "$wt" pr.txt work
+    git -C "$REPO" worktree remove --force "$wt"
+    wt=$(_make_detached verify-1 pr-src)
+    _origin_ahead
+    run git -C "$REPO" merge-base --is-ancestor main refs/remotes/origin/main
+    [ "$status" -eq 0 ]
+    _reap "BORG_REAP_DRY_RUN=1"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    _reap ":"
+    [ -d "$wt" ]
+}
+
+@test "detached worktree is reaped once its commit is reachable from origin/main" {
+    wt=$(_make_worktree pr-anc)
+    _commit_in "$wt" pr.txt work
+    git -C "$REPO" worktree remove --force "$wt"
+    wt=$(_make_detached verify-2 pr-anc)
+    git -C "$REPO" merge -q --ff-only pr-anc
+    git -C "$REPO" push -q origin main
+    _origin_ahead
+    _reap ":"
+    [ "$status" -eq 0 ]
+    printf %s "$output" | grep -q "branch merged"
+    [ ! -d "$wt" ]
+}
+
+@test "detached worktree is reaped once its commit is squash-merged into origin/main" {
+    wt=$(_make_worktree pr-sq)
+    _commit_in "$wt" pr.txt work
+    git -C "$REPO" worktree remove --force "$wt"
+    wt=$(_make_detached verify-3 pr-sq)
+    _squash_merge pr-sq
+    git -C "$REPO" reset -q --hard HEAD~1
+    _reap ":"
+    [ "$status" -eq 0 ]
+    printf %s "$output" | grep -q "branch merged (squash)"
+    [ ! -d "$wt" ]
+}
+
+@test "detached worktree with a local-only commit is never removed, even when stale by age" {
+    wt=$(_make_detached verify-4 main)
+    _commit_in "$wt" local.txt only-here
+    _origin_ahead
+    _reap "BORG_REAP_STALE_HOURS=0"
+    [ "$status" -eq 0 ]
+    [ -d "$wt" ]
+    _reap "BORG_REAP_STALE_HOURS=0; BORG_REAP_GH=1"
+    [ -d "$wt" ]
+}
+
+@test "a detached worktree never triggers the gh --head lookup" {
+    _gh_stub "echo 1"
+    wt=$(_make_worktree pr-gh)
+    _commit_in "$wt" pr.txt work
+    git -C "$REPO" worktree remove --force "$wt"
+    wt=$(_make_detached verify-5 pr-gh)
+    _commit_in "$REPO" unpushed.txt main-only
+    _reap "BORG_REAP_GH=1; PATH='$BATS_TEST_TMPDIR/stub':\$PATH"
+    [ -d "$wt" ]
+    [ ! -f "$BATS_TEST_TMPDIR/gh.calls" ]
+}

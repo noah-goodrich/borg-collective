@@ -16,6 +16,7 @@
 #   drone fix [repository|--all]    Restore standard 2-pane layout
 #   drone toggle [repository]    Add/remove side pane (2-pane ↔ 3-pane)
 #   drone pane <direction>       Split the calling pane top|bottom|left|right (two panes max; reuse unzooms)
+#   drone doctor                 Flag composes that mount the whole home dir or the gh config
 #   drone help                   Command reference
 
 set -e
@@ -40,6 +41,8 @@ DRONE_SCRIPT_DIR="${0:A:h}"
 # Host-side lifecycle hooks (.devcontainer/borg-hooks/{pre-up,post-down}.sh).
 source "$DRONE_SCRIPT_DIR/lib/drone-hooks.zsh"
 source "$DRONE_SCRIPT_DIR/lib/state-root.zsh"
+# Staging mount for ~/.claude.json (replaces the whole-home /host-home mount) and `drone doctor`.
+source "$DRONE_SCRIPT_DIR/lib/drone-stage.zsh"
 # Shared registry-key guard (borg_registry_guard): a registry with only the retired `projects` key fails loudly.
 source "$DRONE_SCRIPT_DIR/lib/reaper.sh"
 # borg-resume ledger layout (borg_resume_dir, borg_resume_valid_sid): the same definitions the hooks use.
@@ -596,6 +599,7 @@ cmd_up() {
                 fi
                 run_initialize_command "$repository_dir"
                 _run_pre_up "$repository_dir" "$repository_name"
+                _drone_stage_host_config "$repository_name"
                 docker compose -p "$repository_name" -f "$compose" up -d $_build_flag
                 container=$(wait_for_container "$repository_name" "$repository_dir")
                 _save_devcontainer_hash
@@ -618,6 +622,7 @@ cmd_up() {
         info "Starting containers for $repository_name..."
         run_initialize_command "$repository_dir"
         _run_pre_up "$repository_dir" "$repository_name"
+        _drone_stage_host_config "$repository_name"
         docker compose -p "$repository_name" -f "$compose" up -d $_build_flag
         container=$(wait_for_container "$repository_name" "$repository_dir")
         mkdir -p "$_dc_hash_dir" && [[ -n "$_dc_hash" ]] && echo "$_dc_hash" > "$_dc_hash_file" || true
@@ -717,6 +722,7 @@ _cycle_repository() {
         docker compose -p "$repository_name" -f "$compose" down
     fi
     _run_pre_up "$repository_dir" "$repository_name"
+    _drone_stage_host_config "$repository_name"
     docker compose -p "$repository_name" -f "$compose" up -d
 
     local container
@@ -985,6 +991,7 @@ cmd_exec() {
         ensure_repository_services "$repository_dir"
         run_initialize_command "$repository_dir"
         _run_pre_up "$repository_dir" "$repository_name"
+        _drone_stage_host_config "$repository_name"
         docker compose -p "$repository_name" -f "$compose" up -d
         container=$(wait_for_container "$repository_name" "$repository_dir")
         run_post_create_command "$repository_name" "$repository_dir"
@@ -1559,6 +1566,7 @@ cmd_help() {
                          two panes, so with a side pane open it reuses that pane (unzooming the window if
                          it is zoomed, so the side pane is visible) and prints its id
     scaffold <dir>       Generate .devcontainer/ (--lang python|node|none, --supabase, --supabase-shared)
+    doctor               Flag registered composes that mount the whole home dir (/host-home) or ~/.config/gh
     help                 Show this message
 
   REPOSITORY RESOLUTION
@@ -1603,6 +1611,7 @@ case "${1:-}" in
     toggle)     cmd_toggle "${2:-}" ;;
     pane)       cmd_pane "${2:-}" ;;
     scaffold)   shift; cmd_scaffold "$@" ;;
+    doctor)     cmd_doctor ;;
     link)       exec borg link "${2:-${PWD##*/}}" "${@:3}" ;;
     help|-h)    cmd_help ;;
     *)          die "unknown command '${1}'. Run: drone help" ;;

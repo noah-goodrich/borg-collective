@@ -89,7 +89,7 @@ _register() {  # name dir [tmux_window]
     _register widgets-feature "$DIR"
     run "$DRONE" up widgets-feature
     [ "$status" -eq 0 ]
-    [[ "$output" != *"Timed out"* ]]
+    [[ "$output" != *"Timed out"* ]] || false
     grep -q 'docker compose -p widgets-feature .* up -d' "$TRACE"
     grep -q 'label=com.docker.compose.project=widgets-feature' "$TRACE"
     ! grep -q 'label=com.docker.compose.project=widgets-wt-12' "$TRACE"
@@ -99,7 +99,7 @@ _register() {  # name dir [tmux_window]
     _register Widgets_Feature.X "$DIR"
     run "$DRONE" up Widgets_Feature.X
     [ "$status" -eq 0 ]
-    [[ "$output" != *"Timed out"* ]]
+    [[ "$output" != *"Timed out"* ]] || false
     grep -q 'label=com.docker.compose.project=widgets_featurex' "$TRACE"
 }
 
@@ -107,7 +107,7 @@ _register() {  # name dir [tmux_window]
     _register Widgets_Feature.X "$DIR"
     echo widgets_featurex > "$STARTED"
     run "$DRONE" sh Widgets_Feature.X
-    [[ "$output" != *"No running app container"* ]]
+    [[ "$output" != *"No running app container"* ]] || false
     grep -q 'label=com.docker.compose.project=widgets_featurex' "$TRACE"
     ! grep -q 'label=com.docker.compose.project=Widgets_Feature.X' "$TRACE"
 }
@@ -116,7 +116,7 @@ _register() {  # name dir [tmux_window]
     _register Widgets_Feature.X "$DIR"
     echo widgets_featurex > "$STARTED"
     run "$DRONE" exec Widgets_Feature.X -- true
-    [[ "$output" != *"not running"* ]]
+    [[ "$output" != *"not running"* ]] || false
     grep -q 'label=com.docker.compose.project=widgets_featurex' "$TRACE"
     ! grep -q 'label=com.docker.compose.project=Widgets_Feature.X' "$TRACE"
 }
@@ -127,7 +127,7 @@ _register() {  # name dir [tmux_window]
     echo "$DIR" > "$BATS_TEST_TMPDIR/pdir.wf"
     run "$DRONE" restart
     [ "$status" -eq 0 ]
-    [[ "$output" != *"Timed out"* ]]
+    [[ "$output" != *"Timed out"* ]] || false
     grep -q 'docker compose -p widgets-feature ' "$TRACE"
     ! grep -q 'docker compose -p widgets-wt-12 ' "$TRACE"
     grep -q 'label=com.docker.compose.project=widgets-feature' "$TRACE"

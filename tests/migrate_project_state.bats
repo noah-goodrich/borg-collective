@@ -36,7 +36,7 @@ borg() { zsh "${BATS_TEST_DIRNAME}/../borg.zsh" "$@"; }
 @test "migrate-project-state --dry-run prints the plan and touches nothing" {
     run borg tidy --migrate-project-state --dry-run
     [ "$status" -eq 0 ]
-    [[ "$output" == *"would copy"* ]]
+    [[ "$output" == *"would copy"* ]] || false
     [ -e "$PROJ/.borg/state.json" ]
     [ ! -e "$XDG_STATE_HOME/borg/projects" ]
     [ ! -e "$XDG_STATE_HOME/borg/tidy-backups" ]
@@ -46,7 +46,7 @@ borg() { zsh "${BATS_TEST_DIRNAME}/../borg.zsh" "$@"; }
     git -C "$PROJ" init -q
     run borg tidy --migrate-project-state
     [ "$status" -eq 2 ]
-    [[ "$output" == *"backfill-repo"* ]]
+    [[ "$output" == *"backfill-repo"* ]] || false
     [ -e "$PROJ/.borg/state.json" ]
     [ ! -e "$XDG_STATE_HOME/borg/projects" ]
 }

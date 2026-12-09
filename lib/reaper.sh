@@ -89,8 +89,9 @@ _borg_default_ref() {
 #   3. gh (only when BORG_REAP_GH=1, never from hooks): a merged PR exists for the branch. Any failure = no.
 # A branch whose tip equals the default tip is a fresh branch with no work, never "merged"; nor is one whose only
 # reflog entry is its creation (a fresh branch the default branch has since moved past).
+# Args: <repo_path> <ref> [detached: 1 = <ref> is a commit SHA, so a branch-name lookup (gh --head) is meaningless]
 _borg_branch_merged() {
-    local repo="$1" branch="$2" dref br_sha d_sha d_tree m_tree
+    local repo="$1" branch="$2" detached="${3:-}" dref br_sha d_sha d_tree m_tree
     dref=$(_borg_default_ref "$repo")
     br_sha=$(git -C "$repo" rev-parse "$branch" 2>/dev/null) || return 1
     d_sha=$(git -C "$repo" rev-parse "$dref" 2>/dev/null) || return 1
@@ -119,13 +120,28 @@ _borg_branch_merged() {
         return 0
     fi
 
-    if [ "${BORG_REAP_GH:-}" = "1" ]; then
+    if [ "${BORG_REAP_GH:-}" = "1" ] && [ "$detached" != "1" ]; then
         local n
         n=$(cd "$repo" 2>/dev/null && gh pr list --state merged --head "$branch" --json number --jq length 2>/dev/null) \
             || n=""
         case "$n" in ''|*[!0-9]*) ;; *) if [ "$n" -ge 1 ]; then printf 'squash\n'; return 0; fi;; esac
     fi
     return 1
+}
+
+# What a worktree is judged by: its branch name, or its OWN commit SHA when HEAD is detached. For a detached
+# worktree `rev-parse --abbrev-ref HEAD` prints the literal string HEAD, which `_borg_branch_merged` would resolve
+# in the MAIN checkout (issue 570: a lagging main made every detached worktree look merged). Sets the globals
+# _BORG_WT_REF and _BORG_WT_DETACHED (1|0) instead of printing, so callers keep both without a subshell.
+# Args: <worktree_path>. Returns 1 when HEAD cannot be resolved.
+_borg_wt_ref() {
+    _BORG_WT_DETACHED=0
+    if git -C "$1" symbolic-ref -q HEAD >/dev/null 2>&1; then
+        _BORG_WT_REF=$(git -C "$1" rev-parse --abbrev-ref HEAD 2>/dev/null) || return 1
+    else
+        _BORG_WT_REF=$(git -C "$1" rev-parse HEAD 2>/dev/null) || return 1
+        _BORG_WT_DETACHED=1
+    fi
 }
 
 # Predicate: is this worktree stale?
@@ -140,9 +156,10 @@ _borg_worktree_is_stale() {
     [ -d "$wt" ] || return 0
 
     local wt_branch
-    wt_branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null) || return 1
+    _borg_wt_ref "$wt" || return 1
+    wt_branch="$_BORG_WT_REF"
 
-    if _borg_branch_merged "$repo" "$wt_branch" >/dev/null; then
+    if _borg_branch_merged "$repo" "$wt_branch" "$_BORG_WT_DETACHED" >/dev/null; then
         return 0
     fi
 
@@ -209,9 +226,10 @@ _borg_reap_worktrees() {
         fi
 
         if _borg_worktree_is_stale "$repo" "$wt"; then
-            wt_branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+            _borg_wt_ref "$wt" || true
+            wt_branch="$_BORG_WT_REF"
 
-            kind=$(_borg_branch_merged "$repo" "$wt_branch") || kind=""
+            kind=$(_borg_branch_merged "$repo" "$wt_branch" "$_BORG_WT_DETACHED") || kind=""
             case "$kind" in
                 ancestor) reason="branch merged";;
                 squash) reason="branch merged (squash)";;
