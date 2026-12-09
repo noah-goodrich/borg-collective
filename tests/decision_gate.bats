@@ -74,9 +74,9 @@ _passes() {
     _blocks
     local reason
     reason=$(printf '%s' "$output" | jq -r .reason)
-    [[ "$reason" == *AskUserQuestion* ]]
-    [[ "$reason" == *"read nothing this session"* ]]
-    [[ "$reason" == *"why it is open"* ]]
+    [[ "$reason" == *AskUserQuestion* ]] || false
+    [[ "$reason" == *"read nothing this session"* ]] || false
+    [[ "$reason" == *"why it is open"* ]] || false
     [[ "$reason" == *"pros"* && "$reason" == *"cons"* && "$reason" == *"what choosing it runs"* ]]
     [[ "$reason" == *"(Recommended)"* && "$reason" == *"first"* ]]
     [[ "$reason" == *"source link"* ]]

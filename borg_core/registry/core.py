@@ -76,7 +76,10 @@ def build_add_entry(  # pylint: disable=too-many-arguments,too-many-positional-a
 # the registry file, so the CLI boundary owns both lookups and these rules stay table-testable.
 
 _SEPARATORS = "-_"
-_SHORT_MAX = 6
+_SHORT_MAX = 10
+_GENERIC_SUFFIXES = frozenset({"site", "data", "api", "app", "docs", "test", "system"})
+_PLATFORMS = frozenset({"snowflake", "claude", "github", "aws", "azure", "google", "gcp", "supabase", "vercel"})
+_LOW_PRIORITY = _GENERIC_SUFFIXES | _PLATFORMS
 
 
 def validate_window_name(candidate: str, repository: str, session: str, repositories: dict) -> str | None:
@@ -103,26 +106,53 @@ def validate_window_name(candidate: str, repository: str, session: str, reposito
     return None
 
 
+def _segments(name: str) -> list[str]:
+    return [s for s in re.split(f"[{_SEPARATORS}]", name) if s]
+
+
+def _ranked_segments(repository: str, repositories: dict) -> list[str]:
+    """The repository's segments, most distinctive first, each cut to `_SHORT_MAX`.
+
+    Rank key: a generic suffix or common platform word loses, then a segment that another registered repository
+    also uses loses (by how many do), then position (earlier wins) -- so the order is a pure function of the name
+    and the registry, never of dict or set iteration order.
+    """
+    shared: dict[str, int] = {}
+    for other in repositories:
+        if other != repository:
+            for seg in set(_segments(other)):
+                shared[seg] = shared.get(seg, 0) + 1
+    segments = _segments(repository)
+    order = sorted(
+        range(len(segments)),
+        key=lambda i: (segments[i] in _LOW_PRIORITY, shared.get(segments[i], 0), i),
+    )
+    return [segments[i][:_SHORT_MAX].rstrip(_SEPARATORS) for i in order]
+
+
 def derive_window_name(repository: str, session: str, repositories: dict) -> str:
     """Deterministic short window name for `repository`, falling back to longer forms on collision.
 
-    Base form: name <= 6 chars -> the name; >= 3 segments on `-`/`_` -> their initials; otherwise the
-    first 6 chars with trailing separators trimmed. If that is invalid, prefixes of length 7, 8, ...
-    (trailing separators trimmed) are tried, and finally the full repository name, returned even if it
-    is itself invalid -- it is the repository's identity and the last honest answer.
+    Candidates, in order, first valid wins: the name itself when it is <= 10 chars; for 3+ segments ending in a
+    generic suffix, the first segment plus the initials of the rest (`product-design-system` -> `product-ds`);
+    for 3+ segments, their initials; then the single most distinctive segment (see `_ranked_segments`: generic
+    suffixes, platform words and segments other repositories share lose, earlier wins ties). If none is valid,
+    prefixes of length 11, 12, ... (trailing separators trimmed) are tried, and finally the full repository name,
+    returned even if it is itself invalid -- it is the repository's identity and the last honest answer.
     """
-    segments = [s for s in re.split(f"[{_SEPARATORS}]", repository) if s]
+    segments = _segments(repository)
+    candidates: list[str] = []
     if len(repository) <= _SHORT_MAX:
-        base = repository
+        candidates.append(repository)
     elif len(segments) >= 3:
-        base = "".join(s[0] for s in segments)
-    else:
-        base = repository[:_SHORT_MAX].rstrip(_SEPARATORS)
-
-    candidates = [base]
+        if segments[-1] in _LOW_PRIORITY:
+            candidates.append(f"{segments[0]}-{''.join(s[0] for s in segments[1:])}")
+        candidates.append("".join(s[0] for s in segments))
+        candidates = [c for c in candidates if len(c) <= _SHORT_MAX]
+    candidates += _ranked_segments(repository, repositories)
     candidates += [repository[:n].rstrip(_SEPARATORS) for n in range(_SHORT_MAX + 1, len(repository))]
     for candidate in candidates:
-        if validate_window_name(candidate, repository, session, repositories) is None:
+        if candidate and validate_window_name(candidate, repository, session, repositories) is None:
             return candidate
     return repository
 

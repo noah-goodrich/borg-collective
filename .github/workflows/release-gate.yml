@@ -27,7 +27,9 @@ jobs:
     # The gate code is the BASE commit's, never the PR's: a PR that edited core.decide or the wrapper would otherwise
     # pass its own check. So the only checkout is base.sha (full history and tags), the PR head is fetched into it,
     # and the gate judges base...head by SHA. Never pull_request_target (it would hand a fork's PR a write token).
-    # When the base has no gate yet (the PR that adds it), the PR's own copy runs and the job log says so.
+    # When the base has no gate (a PR opened before the gate landed keeps its old base), the current origin/main's gate
+    # runs. Only when main has none either (the PR that adds the gate) does the PR's own copy run, and the job log says
+    # so. With no gate anywhere the job fails with a message, not exit 127 (#578).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,11 +52,24 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
+          has_gate() { # <rev>: does that commit carry the gate entry point and its module
+            git cat-file -e "$1:scripts/release-gate.sh" 2>/dev/null &&
+              git cat-file -e "$1:borg_core/release_gate/cli.py" 2>/dev/null
+          }
           if [ -f scripts/release-gate.sh ] && [ -f borg_core/release_gate/cli.py ]; then
             echo "release-gate: running the gate code from the base commit ${BASE_SHA}."
-          else
-            echo "release-gate: BOOTSTRAP: base ${BASE_SHA} has no release gate yet,"
+          elif git rev-parse -q --verify origin/main >/dev/null && has_gate origin/main; then
+            echo "release-gate: base ${BASE_SHA} has no release gate (the PR was opened before it landed),"
+            echo "so this run uses the gate code from the current origin/main."
+            git checkout -q --detach origin/main
+          elif has_gate "$HEAD_SHA"; then
+            echo "release-gate: BOOTSTRAP: neither base ${BASE_SHA} nor origin/main has a release gate yet,"
             echo "so this run uses the PR's own copy (head ${HEAD_SHA})."
             git checkout -q --detach "$HEAD_SHA"
+          else
+            echo "release-gate FAILED: no release gate to run. Neither base ${BASE_SHA}, origin/main nor the PR head"
+            echo "${HEAD_SHA} has scripts/release-gate.sh. This is a setup fault, not a verdict on the PR:"
+            echo "update the branch from main and re-run."
+            exit 1
           fi
           scripts/release-gate.sh check "$BASE_SHA" "$HEAD_SHA" "$LABELS"

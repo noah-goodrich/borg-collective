@@ -127,6 +127,18 @@ def test_chain_with_chores_run_before_the_push_is_allowed(repo: Path) -> None:
     assert not gate.decide(_payload(repo, f"borg chores run && {PUSH}"), "enforce").deny
 
 
+def test_a_push_before_chores_run_in_one_call_is_still_stopped(repo: Path, state: Path) -> None:
+    denied = gate.decide(_payload(repo, f"{PUSH}; borg chores run"), "enforce")
+    assert denied.deny and denied.outcome == gate.BLOCKED
+    assert not (gate.gate_root() / "ran").exists()
+
+
+def test_a_push_before_chores_run_is_late_but_the_chore_still_counts_afterwards(repo: Path, state: Path) -> None:
+    gate.confirm_delivery(gate.decide(_payload(repo), "enforce"))
+    allowed = gate.decide(_payload(repo, f"{PUSH}; borg chores run"), "enforce")
+    assert not allowed.deny and allowed.outcome == gate.ALLOWED_AFTER_BLOCK
+
+
 def test_a_ledger_row_for_the_branch_satisfies_the_gate(repo: Path, state: Path) -> None:
     assert cli.append_ledger(str(repo), "feat/x", "abc")
     decision = gate.decide(_payload(repo, agent_id="someone-else"), "enforce")
@@ -196,6 +208,23 @@ def test_dash_c_target_decides_the_repository(repo: Path, tmp_path: Path) -> Non
     assert not gate.decide(_payload(repo, f"git -C {elsewhere} push", agent_id="b"), "enforce").deny
 
 
+def test_pr_create_target_directory_decides_the_repository(repo: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    create = "gh pr create --fill"
+    assert gate.decide(_payload(elsewhere, f"run-in {repo} {create}"), "enforce").deny
+    assert gate.decide(_payload(elsewhere, f"cd {repo} && {create}", agent_id="b"), "enforce").deny
+    assert not gate.decide(_payload(repo, f"run-in {elsewhere} {create}", agent_id="c"), "enforce").deny
+    assert not gate.decide(_payload(repo, f"cd {elsewhere} && {create}", agent_id="d"), "enforce").deny
+
+
+def test_chores_run_dash_c_records_for_the_agent_whatever_the_directory(repo: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    assert gate.decide(_payload(elsewhere, f"borg chores run -C {repo}"), "enforce").outcome == gate.SATISFIED
+    assert gate.decide(_payload(repo), "enforce").outcome == gate.SATISFIED
+
+
 def test_non_push_commands_are_ignored(repo: Path, state: Path) -> None:
     for command in ("git status", "git commit -m x", "grep 'git push' notes.txt", "gh pr view"):
         assert gate.decide(_payload(repo, command), "enforce").outcome == gate.IGNORED
@@ -243,6 +272,13 @@ def test_backstop_allows_a_third_agent_on_a_branch_with_two_stops(repo: Path, st
     third = gate.decide(_payload(repo, agent_id="c"), "enforce")
     assert third.outcome == gate.BACKSTOP_ALLOWED and not third.deny
     assert _outcomes(state)[-1] == gate.BACKSTOP_ALLOWED
+
+
+def test_backstop_allowed_agent_is_not_logged_as_undelivered_on_its_next_push(repo: Path, state: Path) -> None:
+    assert gate.decide(_payload(repo, agent_id="a"), "enforce").deny
+    assert gate.decide(_payload(repo, agent_id="b"), "enforce").deny
+    assert gate.decide(_payload(repo, agent_id="c"), "enforce").outcome == gate.BACKSTOP_ALLOWED
+    assert gate.decide(_payload(repo, agent_id="c"), "enforce").outcome == gate.ALLOWED_AFTER_BLOCK
 
 
 def test_marker_is_written_before_the_deny_text_is_delivered(repo: Path, state: Path) -> None:

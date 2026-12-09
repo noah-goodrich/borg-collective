@@ -1,0 +1,8 @@
+# SSH agent forwarding. OFF unless `drone up <repository> --ssh` was run (registry setting ssh_agent).
+# A container holding the agent socket can sign as you with every key loaded on the host.
+services:
+  devcontainer:
+    volumes:
+      - /run/host-services/ssh-auth.sock:/run/host-services/ssh-auth.sock
+    environment:
+      SSH_AUTH_SOCK: /run/host-services/ssh-auth.sock

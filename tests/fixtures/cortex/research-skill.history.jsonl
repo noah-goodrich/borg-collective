@@ -1,0 +1,4 @@
+{"content":[{"type":"text","text":"Research the guard.","message_id":"m1","is_user_prompt":true}],"id":"u1","role":"user"}
+{"content":[{"type":"tool_use","tool_use":{"classification":"read","client_side_execute":true,"input":{"command":"research-tools:research"},"name":"skill","tool_use_id":"tu-skill"}}],"id":"a1","role":"assistant"}
+{"content":[{"type":"tool_result","message_id":"m2","tool_result":{"content":[{"type":"text","text":"Launching skill: research-tools:research"}],"name":"skill","status":"success","tool_use_id":"tu-skill"}}],"id":"u2","role":"user"}
+{"content":[{"type":"tool_use","tool_use":{"classification":"write","client_side_execute":true,"input":{"description":"Track 1","prompt":"x","subagent_type":"research-tools:research-analyst"},"name":"task","tool_use_id":"tu-task"}}],"id":"a2","role":"assistant"}

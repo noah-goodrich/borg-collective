@@ -2,8 +2,8 @@
 
 `candidates` reads a `git diff -U0` and returns what the diff took away: defined names, `--flags`, `borg <verb>` command
 names, and the old path of every deleted or renamed file. `mentions` then looks for those in documentation and in code
-comments with one `git grep`. A name that still appears in live code (not a comment, not documentation) is not gone, so
-it is dropped. Pure functions over text, except `mentions`, which only reads.
+comments with one `git grep`. A name that still appears in live code (not a comment, not prose of any kind) is not
+gone, so it is dropped. Pure functions over text, except `mentions`, which only reads.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ _LIVE_PREFIX = {"borg.zsh": "borg", "drone.zsh": "drone"}
 
 _DOC_DIRS = ("docs/", "skills/", "agents/")
 _NOT_DOCS = ("docs/plans/assimilated/", "docs/plans/severed/", ".borg/", "docs/agents/learned.md")
+_PROSE_EXT = {".md", ".markdown", ".txt", ".rst"}
 _COMMENT_EXT = {
     ".py": ("#",),
     ".sh": ("#",),
@@ -133,6 +134,11 @@ def in_scope(path: str) -> bool:
     return path.startswith(_DOC_DIRS) or name.upper().startswith("README") or name == "CLAUDE.md"
 
 
+def _is_prose(path: str) -> bool:
+    """Prose is never live code: a mention in a CHANGELOG or a nested notes file proves nothing about the code."""
+    return PurePosixPath(path).suffix.lower() in _PROSE_EXT
+
+
 def _is_comment(path: str, line: str) -> bool:
     """Whether the pattern in `line` sits in a comment: the line starts with one, or one opens before it."""
     markers = _COMMENT_EXT.get(PurePosixPath(path).suffix)
@@ -172,6 +178,6 @@ def mentions(root: str, cands: list[Candidate], cap_timeout: float = 20.0) -> li
             # JUSTIFICATION: one decision per hit, doc or comment counts, live code clears; flat reads best
             if in_scope(path) or _is_comment(path, line):  # pylint: disable=clean-arch-delegation
                 found.append(Mention(path, int(num), c.pattern, c.kind))
-            elif c.kind != "path":
+            elif c.kind != "path" and not _is_prose(path):
                 live.add(c.pattern)
     return [m for m in found if m.pattern not in live]

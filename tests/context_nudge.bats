@@ -29,7 +29,7 @@ _fire() {
     _fire s1
     local ctx
     ctx="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.additionalContext')"
-    [[ "$ctx" == *"context is 130k tokens"* ]]
+    [[ "$ctx" == *"context is 130k tokens"* ]] || false
     [[ "$ctx" == *"/borg-review"* && "$ctx" == *"/borg-link-up"* && "$ctx" == *"fresh session"* ]]
     [ "${#ctx}" -lt 400 ]
 }
