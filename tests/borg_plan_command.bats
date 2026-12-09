@@ -60,7 +60,7 @@ setup() {
     printf '# Readme\n' > "$EMPTY/docs/plans/directives/README.md"
     run zsh "$BORG" plan next "$EMPTY/docs/plans/directives"
     [ "$status" -eq 0 ]
-    [[ "$output" != *"no matches found"* ]]
+    [[ "$output" != *"no matches found"* ]] || false
     [ "$output" = "NOOP" ]
 }
 
@@ -82,14 +82,14 @@ setup() {
     [ -L "$OTHER/PROJECT_PLAN.md" ]
     run zsh "$BORG" plan unlink-shipped "$OTHER" 2026-11-01-thing
     [ "$status" -eq 0 ]
-    [[ "$output" == *"removed "* ]]
+    [[ "$output" == *"removed "* ]] || false
     [ ! -L "$OTHER/PROJECT_PLAN.md" ]
 }
 
 @test "borg plan with no verb or a missing argument fails with a usage line" {
     run zsh "$BORG" plan
     [ "$status" -ne 0 ]
-    [[ "$output" == *"usage: borg plan"* ]]
+    [[ "$output" == *"usage: borg plan"* ]] || false
     run zsh "$BORG" plan slug
     [ "$status" -ne 0 ]
     [[ "$output" == *"usage: borg plan slug"* ]]

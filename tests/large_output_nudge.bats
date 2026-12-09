@@ -43,8 +43,8 @@ _run() { # <payload>
     [ "$output" = "PostToolUse" ]
     _run "$(_bash_payload 20000 'git diff --stat origin/main')"
     ctx="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")"
-    [[ "$ctx" == *"20000 chars"* ]]
-    [[ "$ctx" == *"git diff --stat origin/main"* ]]
+    [[ "$ctx" == *"20000 chars"* ]] || false
+    [[ "$ctx" == *"git diff --stat origin/main"* ]] || false
     [[ "$ctx" == *"jq"* && "$ctx" == *"head"* && "$ctx" == *"scout"* ]]
 }
 
@@ -52,7 +52,7 @@ _run() { # <payload>
     _run "$(_read_payload 20000 /repo/some/big/file.json)"
     [ "$status" -eq 0 ]
     ctx="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")"
-    [[ "$ctx" == *"20000 chars"* ]]
+    [[ "$ctx" == *"20000 chars"* ]] || false
     [[ "$ctx" == *"/repo/some/big/file.json"* ]]
 }
 
@@ -76,8 +76,8 @@ _run() { # <payload>
     long="$(printf 'a%.0s' $(seq 1 120))"
     _run "$(_bash_payload 20000 "$long")"
     ctx="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")"
-    [[ "$ctx" == *"\`$(printf 'a%.0s' $(seq 1 80))\`"* ]]
-    [[ "$ctx" != *"$(printf 'a%.0s' $(seq 1 81))"* ]]
+    [[ "$ctx" == *"\`$(printf 'a%.0s' $(seq 1 80))\`"* ]] || false
+    [[ "$ctx" != *"$(printf 'a%.0s' $(seq 1 81))"* ]] || false
     _run "$(_bash_payload 20000 $'echo one\necho two')"
     ctx="$(jq -r '.hookSpecificOutput.additionalContext' <<<"$output")"
     [[ "$ctx" == *'`echo one echo two`'* ]]
@@ -99,12 +99,12 @@ _run() { # <payload>
     local p
     p="$(_bash_payload 2000 'ls')"
     BORG_LARGE_OUTPUT_CHARS=1000 _run "$p"
-    [[ "$output" == *"2000 chars"* ]]
+    [[ "$output" == *"2000 chars"* ]] || false
     p="$(_bash_payload 20000 'ls')"
     BORG_LARGE_OUTPUT_CHARS=50000 _run "$p"
     [ -z "$output" ]
     BORG_LARGE_OUTPUT_CHARS=banana _run "$p"
-    [[ "$output" == *"20000 chars"* ]]
+    [[ "$output" == *"20000 chars"* ]] || false
     p="$(_bash_payload 7000 'ls')"
     BORG_LARGE_OUTPUT_CHARS=banana _run "$p"
     [ -z "$output" ]

@@ -42,7 +42,7 @@ setup() {
     cp "$SCRIPT" "$BATS_TEST_TMPDIR/script.1"
     run zsh "$BORG" setup --statusline
     [ "$status" -eq 0 ]
-    [[ "$output" == *"already installed"* ]]
+    [[ "$output" == *"already installed"* ]] || false
     cmp "$SETTINGS" "$BATS_TEST_TMPDIR/settings.1"
     cmp "$SCRIPT" "$BATS_TEST_TMPDIR/script.1"
 }
@@ -52,7 +52,7 @@ setup() {
     cp "$SETTINGS" "$BATS_TEST_TMPDIR/before"
     run zsh "$BORG" setup --statusline
     [ "$status" -eq 1 ]
-    [[ "$output" == *"--force"* ]]
+    [[ "$output" == *"--force"* ]] || false
     cmp "$SETTINGS" "$BATS_TEST_TMPDIR/before"
     [ ! -e "$SCRIPT" ]
 }

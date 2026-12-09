@@ -2,7 +2,7 @@
 
 Reference moved verbatim from the top-level CLAUDE.md.
 
-## Current State (v2, release v0.9.16)
+## Current State (v2, release v0.9.17)
 
 ### Implemented
 - Core borg CLI: init, claude, next, link, switch, scan, add, rm, help, and the
@@ -75,6 +75,7 @@ Reference moved verbatim from the top-level CLAUDE.md.
 - 0.9.15: Cortex hook parity (PRs 518, 519), the checkpoint restore through UserPromptSubmit (PR 522), and a skill-trigger probe (PR 542). Evals: sweep covers agent-gates and orchestrator-skills with a $15 then $25 cap (PR 523), trigger suites (PRs 548, 556, 557, 558). CI: parallel bats (PR 527), a VERSION-bump gate for plugin-content changes (PR 550).
 - 0.9.15 was tagged without a plugin mirror; 0.9.16 is the first mirrored release since 0.9.14.
 - 0.9.16: SessionStart skips finished directives and summarises past frontmatter (PR 607).
+- 0.9.17: guards and fixes. The plugin build no longer prepends the borg-on-PATH early exit to the eight safety guard hooks (PR 611). `/borg-verify`: the orchestrator creates and removes the verify worktree (PR 617). `borg doctor` reports a seat with no `rate_limits` as UNSUPPORTED (PR 616). `break-glass` declines global-class rules even when told confirmed (PR 615). `borg spend` freezes the PR-counter wrapper list (PR 614). `borg next` treats a parked PR as the human's (PR 613). The reaper judges detached worktrees by their own commit (PR 610). Usage parsing matches the limits-breakdown heading on its stable part (PR 608). Tests: PRs 612, 619.
 - `borg-sync` (lib/borg-sync.zsh): mtime-based file sync helpers shared by the CLI and hooks
 - Auto-memory read instrumentation: `borg-memory-read-log.sh` (PostToolUse/Read) logs every read
   of a Claude Code project-memory file to `$BORG_DIR/memory-hits.log`; `bin/memory-hits-report`

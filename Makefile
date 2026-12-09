@@ -1,4 +1,4 @@
-.PHONY: clean test test-bats lint lint-sh lint-py format test-viz lint-viz format-viz \
+.PHONY: clean test test-bats lint lint-sh lint-bats lint-py format test-viz lint-viz format-viz \
         eval eval-live eval-changed eval-live-changed
 
 # TWO Python surfaces, deliberately separate — do not merge them.
@@ -42,8 +42,33 @@ test:
 # inherited stdin that never reaches EOF — 44 minutes on 2026-09-18 from a background runner. The
 # mocks now read with a timeout, but `< /dev/null` is the belt to that suspender: no caller should
 # have to remember it. CI's `bats tests/*.bats` gets /dev/null from the runner already.
+#
+# bats runs under the first `bash` on PATH. macOS ships bash 3.2, where a failing non-final `[[ ]]` does not fail a
+# test (#576); CI's ubuntu runner has bash 5. So prefer a bash >= 5 when one is installed (BATS_BASH_CANDIDATES, first
+# match wins; Homebrew's is the usual one), by putting a `bash` symlink to it first on PATH for this run only. With
+# none installed, fall back to the PATH bash and say so in one line: that run is weaker than CI's, and `make lint-bats`
+# is what keeps the tests honest there.
+BATS_BASH_CANDIDATES ?= $(shell command -v bash) /opt/homebrew/bin/bash /usr/local/bin/bash
+
 test-bats:
-	bats tests/*.bats < /dev/null
+	@b=""; \
+	for c in $(BATS_BASH_CANDIDATES); do \
+		[ -x "$$c" ] || continue; \
+		v="$$("$$c" -c 'echo $${BASH_VERSINFO[0]}' 2> /dev/null)"; \
+		if [ "$${v:-0}" -ge 5 ] 2> /dev/null; then b="$$c"; break; fi; \
+	done; \
+	if [ -n "$$b" ]; then \
+		d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; ln -s "$$b" "$$d/bash"; \
+		PATH="$$d:$$PATH" bats tests/*.bats < /dev/null; \
+	else \
+		echo "test-bats: no bash 5 found; running under bash $$(bash -c 'echo $$BASH_VERSION'), weaker than CI (brew install bash)" >&2; \
+		bats tests/*.bats < /dev/null; \
+	fi
+
+# A non-final bare `[[ ]]` in a bats test cannot fail it under bash 3.2 (#576). scripts/lint-bats.sh names each one.
+# CI's lint job runs this too. No allowlist: fix the line (`[ ]`, `grep -q`, or `[[ ... ]] || false`).
+lint-bats:
+	@sh scripts/lint-bats.sh tests/*.bats
 
 # The shellcheck COMMAND is defined once, here: CI's lint job runs `make lint-sh` and `make lint` runs it too
 # (PR 551 was red for 9 heads while every local run said clean). The shellcheck VERSION is not shared: CI gets
@@ -59,6 +84,7 @@ lint-sh:
 lint:
 	@rc=0; \
 	$(MAKE) --no-print-directory lint-sh || rc=1; \
+	$(MAKE) --no-print-directory lint-bats || rc=1; \
 	$(MAKE) --no-print-directory lint-py || rc=1; \
 	exit $$rc
 
