@@ -59,12 +59,12 @@ EOF
 @test "targets only the claude pane of drone windows; non-drones and shell-only windows are skipped" {
     run "$BIN" borg
     [ "$status" -eq 0 ]
-    [[ "$output" == *"pinged repo-a (borg:2.1)"* ]]
-    [[ "$output" == *"pinged repo-b (borg:4.0)"* ]]
-    [[ "$output" == *"skip   orchestrator (non-drone)"* ]]
-    [[ "$output" == *"skip   ducky (non-drone)"* ]]
-    [[ "$output" == *"skip   shellonly (no claude pane)"* ]]
-    [[ "$output" == *"pinged 2 drone(s), skipped 3 window(s)"* ]]
+    [[ "$output" == *"pinged repo-a (borg:2.1)"* ]] || false
+    [[ "$output" == *"pinged repo-b (borg:4.0)"* ]] || false
+    [[ "$output" == *"skip   orchestrator (non-drone)"* ]] || false
+    [[ "$output" == *"skip   ducky (non-drone)"* ]] || false
+    [[ "$output" == *"skip   shellonly (no claude pane)"* ]] || false
+    [[ "$output" == *"pinged 2 drone(s), skipped 3 window(s)"* ]] || false
     run grep -c 'send-keys -t borg:[135]' "$TMUX_LOG"
     [ "$output" = "0" ]
 }
@@ -78,7 +78,7 @@ exit 0
 EOF
     run "$BIN" nosuch
     [ "$status" -eq 1 ]
-    [[ "$output" == *"no tmux session 'nosuch'"* ]]
+    [[ "$output" == *"no tmux session 'nosuch'"* ]] || false
     run grep -c '^send-keys' "$TMUX_LOG"
     [ "$output" = "0" ]
 }
