@@ -500,6 +500,15 @@ _names_foreign_skill() {
         | grep -v -x -E 'path:line|file:line|borg-collective:[a-z0-9-]+'
 }
 
+@test "nanoprobe: an optional step is refused, never skipped silently (#546)" {
+    local g
+    g=$(_nanoprobe_scope_gate)
+    [[ "$g" != *'Skip them silently'* ]] || { echo "the gate still says to skip an optional step silently"; false; }
+    [[ "$g" == *'never dropped quietly'* ]] || { echo "the gate does not forbid dropping an optional step"; false; }
+    [[ "$g" == *'Your whole reply is the `SCOPE-EXCEEDED:` line'* ]] \
+        || { echo "the gate does not make the refusal the whole reply"; false; }
+}
+
 @test "nanoprobe: Skill is on the tools: line" {
     local t re='[:,][[:space:]]*Skill[[:space:]]*(,|$)'
     t=$(_nanoprobe_tools)

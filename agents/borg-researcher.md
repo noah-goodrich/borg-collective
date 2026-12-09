@@ -92,7 +92,7 @@ message returns ONLY:
 - Any paywall flag if load-bearing sources are paywalled.
 - Any blockers (e.g. rate-limited, topic too narrow for public sources).
 
-Total final message: ≤ 500 chars. NEVER dump findings text into the final message.
+Total final message: aim for ≤ 400 chars (hard limit 500). Keep the conclusion to one short sentence. NEVER dump findings text into the final message.
 
 ## Bash hygiene
 
