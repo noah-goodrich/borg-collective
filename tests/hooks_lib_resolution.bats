@@ -224,7 +224,7 @@ _build_plugin() {
     mkdir -p "${BATS_TEST_TMPDIR}/plugin2"
     PLUGIN_DIR_OVERRIDE="${BATS_TEST_TMPDIR}/plugin2" run bash "$src/scripts/build-plugin.sh"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"no '# <<< borg-hooks.sh'"* ]]
+    [[ "$output" == *"no '# <<< borg-hooks.sh'"* ]] || false
     [ ! -e "${BATS_TEST_TMPDIR}/plugin2/hooks/notify.sh" ]
 }
 

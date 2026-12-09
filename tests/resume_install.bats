@@ -136,7 +136,7 @@ _realmerge() {
     : >"$CALLS"
     PATH="$STUB:$PATH" STUB_LIST_RC=0 run _agent
     [ "$status" -eq 0 ]
-    [[ "$output" == *"unchanged"* ]]
+    [[ "$output" == *"unchanged"* ]] || false
     ! grep -q '^bootout' "$CALLS"
     ! grep -q '^bootstrap' "$CALLS"
 }
@@ -145,7 +145,7 @@ _realmerge() {
     _stub_plutil 1
     PATH="$STUB:$PATH" run _agent
     [ "$status" -eq 0 ]
-    [[ "$output" == *"fails plutil -lint"* ]]
+    [[ "$output" == *"fails plutil -lint"* ]] || false
     [ ! -e "$HOME/Library/LaunchAgents/borg.resume-watch.plist" ]
     ! grep -q '^bootstrap' "$CALLS"
 }
@@ -154,7 +154,7 @@ _realmerge() {
     _stub_plutil 0
     PATH="$STUB:$PATH" STUB_BOOTSTRAP_RC=5 run _agent
     [ "$status" -eq 0 ]
-    [[ "$output" == *"bootstrap FAILED"* ]]
+    [[ "$output" == *"bootstrap FAILED"* ]] || false
     [ "$(grep -c '^bootstrap' "$CALLS")" = "2" ]
 }
 
@@ -258,7 +258,7 @@ _realmerge() {
     run bash -c "echo '{}' | BORG_RESUME_LIBDIR='$nolib' '$ROOT/bin/borg-resume' record session_start 2>&1 >/dev/null"
     [ "$output" != "" ]
     [ "$(printf '%s\n' "$output" | wc -l | tr -d ' ')" = "1" ]
-    [[ "$output" == *"resume-paths.sh"* ]]
+    [[ "$output" == *"resume-paths.sh"* ]] || false
     run bash -c "echo '{}' | BORG_RESUME_LIBDIR='$nolib' '$ROOT/bin/borg-resume' record session_start >/dev/null 2>&1"
     [ "$status" -eq 3 ]
 }
@@ -281,8 +281,8 @@ _realmerge() {
 
 @test "base: settings.base.json carries the three D10 entries (Bash entry with an __HOME__ placeholder)" {
     run jq -r '.permissions.allow[]' "$REAL_BASE"
-    [[ "$output" == *'Bash(__HOME__/.claude/bin/borg-resume:*)'* ]]
-    [[ "$output" == *'Bash(borg-resume:*)'* ]]
+    [[ "$output" == *'Bash(__HOME__/.claude/bin/borg-resume:*)'* ]] || false
+    [[ "$output" == *'Bash(borg-resume:*)'* ]] || false
     [[ "$output" == *'Read(~/.local/state/borg/resume/**)'* ]]
 }
 
@@ -367,7 +367,7 @@ _realmerge() {
     ln -s "$BATS_TEST_TMPDIR/dotfiles/settings.json" "$SETTINGS"
     run _merge "$SETTINGS"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"symlink"* ]]
+    [[ "$output" == *"symlink"* ]] || false
     [ -L "$SETTINGS" ]
     [ "$(readlink "$SETTINGS")" = "$BATS_TEST_TMPDIR/dotfiles/settings.json" ]
     [ "$(jq '.permissions.allow | length' "$BATS_TEST_TMPDIR/dotfiles/settings.json")" = "5" ]
