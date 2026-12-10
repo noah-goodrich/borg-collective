@@ -2,9 +2,9 @@
 
 Two failures it names, both from the sweep's own artifacts and nothing else:
 
-- UNARCHIVED: a live transcript whose mtime is older than the stamp's ``ts`` and whose link count is still 1. The last
-  sweep started after that file stopped changing, so it should have been linked (link count 2) and was not. A file
-  modified after the stamp is not counted: the next sweep owns it.
+- UNARCHIVED: a transcript (``*.jsonl`` or a superseded copy) whose mtime is older than the stamp's ``ts`` minus
+  ``SWEEP_GRACE`` and whose link count is still 1. The sweep stamps when it ENDS, so a file written while it ran can
+  sit just below ``ts`` unlinked; the grace keeps that window from firing. Anything newer is the next sweep's.
 - STALE STAMP: ``transcripts/.last-sweep.json`` is missing, unreadable, or more than ``MAX_STAMP_AGE`` old.
 
 Cost is one ``lstat`` per transcript (about 1,650 on the author's machine), so the briefing can afford it.
@@ -24,6 +24,7 @@ from borg_core.recall import archive
 
 MAX_STAMP_AGE = 24 * 3600
 MAX_EXAMPLES = 3
+SWEEP_GRACE = 300
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ def check(root: Path | None = None, directory: Path | None = None, now: float | 
             st = full.lstat()
         except OSError:
             continue
-        if st.st_mtime < ts and st.st_nlink == 1:
+        if st.st_mtime < ts - SWEEP_GRACE and st.st_nlink == 1:
             count += 1
             if len(examples) < MAX_EXAMPLES:
                 examples.append(str(full))

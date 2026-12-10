@@ -69,6 +69,12 @@ def test_a_transcript_newer_than_the_stamp_is_not_counted(_home: Path) -> None:
     assert canary.check().healthy
 
 
+def test_a_transcript_written_during_the_sweep_is_within_the_grace(_home: Path) -> None:
+    _transcript(_home, "mid.jsonl", HOUR + 60)
+    _stamp(HOUR)
+    assert canary.check().healthy
+
+
 def test_an_archived_transcript_is_not_counted(_home: Path) -> None:
     live = _transcript(_home, "kept.jsonl", 5 * HOUR)
     other = archive.archive_dir() / "-dev-a" / f"kept.jsonl@{live.stat().st_ino}"
