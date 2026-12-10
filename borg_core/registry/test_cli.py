@@ -453,8 +453,8 @@ def test_window_name_set_rejects_session_name_from_environment(isolated_env, mon
 def test_window_name_derive_writes_for_legacy_and_default_session_is_borg(isolated_env, capsys):
     _seed({"borg-collective": {"tmux_window": "borg-collective"}})
     assert cli.cmd_window_name(["borg-collective", "--derive"]) == 0
-    assert capsys.readouterr().out.strip() == "borg-c"
-    assert _window("borg-collective") == "borg-c"
+    assert capsys.readouterr().out.strip() == "collective"
+    assert _window("borg-collective") == "collective"
 
 
 def test_window_name_derive_leaves_explicit_choice_alone(isolated_env, capsys):

@@ -8,6 +8,8 @@
 - A backstop caps the stops per (repository, branch) at MAX_STOPS across all agents, so a bug in the agent key
   cannot loop.
 - Every error allows. The gate never blocks on something it could not check.
+- A total deadline (TOTAL_DEADLINE, below the 5 s the hook is registered with) bounds the whole decision: when slow git
+  runs past it the push is allowed and one row logs `deadline-allowed`, instead of the hook being killed mid-decision.
 
 State lives under `<state root>/chores-gate/`: `ran/<key>` (chores ran), `stopped/<key>` (already stopped; the content
 is `pending` until the deny text was written, then `delivered`) and `slots/<branch>/<n>` (one file per stop). Every
@@ -20,6 +22,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,6 +32,7 @@ from borg_core.chores import core
 
 NANOPROBE_TYPES = ("borg-collective:borg-nanoprobe", "borg-nanoprobe")
 GIT_TIMEOUT = 3.0
+TOTAL_DEADLINE = 4.0
 MAX_STOPS = 2
 LOG_NAME = "chores-gate.jsonl"
 GATE_DIR = "chores-gate"
@@ -42,6 +46,7 @@ ALLOWED_AFTER_BLOCK = "allowed-after-block"
 BLOCKED_UNDELIVERED = "blocked-undelivered"
 BACKSTOP_ALLOWED = "backstop-allowed"
 ERROR_ALLOWED = "error-allowed"
+DEADLINE_ALLOWED = "deadline-allowed"
 
 DENY_TEXT = (
     "borg chores gate: this push is stopped once.\n"
@@ -70,6 +75,17 @@ class GateError(Exception):
     """A step the gate could not complete (git timed out, state unwritable): the caller allows."""
 
 
+class DeadlineError(GateError):
+    """The total deadline passed before the gate could decide: the caller allows and logs it."""
+
+
+_clock = {"deadline": float("inf")}
+
+
+def _start_deadline() -> None:
+    _clock["deadline"] = time.monotonic() + TOTAL_DEADLINE
+
+
 def gate_root() -> Path:
     """Where the gate keeps its markers."""
     return paths.state_root() / GATE_DIR
@@ -81,8 +97,18 @@ def log_path() -> Path:
 
 
 def run_git(cwd: str, *args: str) -> tuple[int, str] | None:
-    """`(returncode, stdout)` of a git command in `cwd`, or None when git is missing or took over GIT_TIMEOUT."""
-    return proc.run_capture(["git", "-C", cwd, *args], timeout=GIT_TIMEOUT)
+    """`(returncode, stdout)` of a git command in `cwd`, or None when git is missing or took over GIT_TIMEOUT.
+
+    Raises DeadlineError when the total deadline has passed or passes while git runs: each call gets at most the time
+    left, so a slow git cannot carry the whole decision past the hook's own timeout.
+    """
+    remaining = _clock["deadline"] - time.monotonic()
+    if remaining <= 0:
+        raise DeadlineError("total deadline passed")
+    result = proc.run_capture(["git", "-C", cwd, *args], timeout=min(GIT_TIMEOUT, remaining))
+    if result is None and time.monotonic() >= _clock["deadline"]:
+        raise DeadlineError("total deadline passed while git ran")
+    return result
 
 
 def _git_text(cwd: str, *args: str) -> str | None:
@@ -292,8 +318,11 @@ def decide(payload: object, mode: str) -> Decision:
         return Decision(IGNORED)
     repo: Repo | None = None
     kind = ""
+    _start_deadline()
     try:
         decision, repo, kind = _evaluate(payload, mode)
+    except DeadlineError:
+        decision = Decision(DEADLINE_ALLOWED)
     # JUSTIFICATION: the gate fails open on every internal error; a hook that blocks on its own bug is worse.
     except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         decision = Decision(ERROR_ALLOWED)

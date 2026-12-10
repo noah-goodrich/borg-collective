@@ -18,11 +18,11 @@ Cortex Code v1.2.45, model claude-sonnet-5-5, headless stream-json (`--input-for
 
 ## Evidence
 
-Stream (should-fire run): an `assistant` event carries a `tool_use` block named `skill`, input `{"command":"pane"}`. Recorded in `evals/cortex-skill-trigger/recorded/stream-fire.jsonl`.
+Stream (should-fire run): an `assistant` event carries a `tool_use` block named `skill`, input `{"command":"pane"}`. Recorded in `evals/cortex-skill-trigger/recorded/stream-pane-fire.jsonl`.
 
-Hook payloads (should-fire run): PreToolUse and PostToolUse both fire with `tool_name` `skill` and `tool_input` `{"command":"pane"}`. The PostToolUse `tool_response` carries "Launching skill: pane" and the SKILL.md body. Recorded in `evals/cortex-skill-trigger/recorded/payloads/skill-hooks.jsonl`.
+Hook payloads (should-fire run): PreToolUse and PostToolUse both fire with `tool_name` `skill` and `tool_input` `{"command":"pane"}`. The PostToolUse `tool_response` carries "Launching skill: pane" and the SKILL.md body. Recorded in `evals/cortex-skill-trigger/recorded/payloads/hooks-pane-fire.jsonl`.
 
-Should-not-fire run: one assistant text block, "Paris.", no `skill` tool_use, no `skill` hook payload (`evals/cortex-skill-trigger/recorded/stream-nofire.jsonl`).
+Should-not-fire run: one assistant text block, "Paris.", no `skill` tool_use, no `skill` hook payload (`evals/cortex-skill-trigger/recorded/stream-pane-nofire.jsonl`).
 
 Live check, 4 cases: 4 of 4 graded as expected (`pane` fired and did not fire, `borg-next` fired and did not fire).
 

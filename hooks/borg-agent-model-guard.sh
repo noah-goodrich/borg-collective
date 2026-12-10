@@ -40,6 +40,8 @@ ALLOWED_TYPES = (
 # carry an effort. (No model is required: the built-in already runs Haiku.)
 EFFORT_REQUIRED_TYPES = ("claude-code-guide",)
 RESEARCH_PREFIX = "research-tools:"
+# The research-tools skill tells Cortex to dispatch by the bare agent name; same gate as the prefixed form.
+RESEARCH_BARE_TYPES = ("research-analyst",)
 EFFORT_OK = ("low", "medium", "high")
 MODEL_RE = re.compile(r"^(sonnet|haiku|claude-sonnet-[a-z0-9._-]+|claude-haiku-[a-z0-9._-]+)$")
 RESEARCH_CMD_RE = re.compile(
@@ -72,33 +74,64 @@ class Dyn(object):
         self.why = why
 
 
+def history_path(path):
+    """Cortex names a `<id>.json` transcript whose messages live in the sibling `<id>.history.jsonl`."""
+    if path.endswith(".json"):
+        alt = path[:-len(".json")] + ".history.jsonl"
+        if os.path.isfile(alt):
+            return alt
+    return path
+
+
+def _records(rec):
+    """(role, content) of one transcript record in either shape: Claude Code nests {type, message:{content}},
+    Cortex flattens to {role, content}."""
+    if not isinstance(rec, dict):
+        return None, None
+    msg = rec.get("message")
+    if isinstance(msg, dict) and "content" in msg:
+        return rec.get("type"), msg.get("content")
+    return rec.get("role"), rec.get("content")
+
+
+def _skill_name(b):
+    """The skill a tool_use block invokes, or None. Claude Code: {name:Skill, input:{skill}}. Cortex:
+    {tool_use:{name:skill, input:{command}}}."""
+    inner = b.get("tool_use") if isinstance(b.get("tool_use"), dict) else b
+    name = inner.get("name")
+    if not (isinstance(name, str) and name.lower() == "skill"):
+        return None
+    inp = inner.get("input")
+    if not isinstance(inp, dict):
+        return None
+    s = inp.get("skill") if inp.get("skill") is not None else inp.get("command")
+    return s if isinstance(s, str) else None
+
+
 def research_invoked(path):
     """True when the transcript shows a research-tools Skill tool_use or research slash command."""
     if not path or not isinstance(path, str):
         return False
     try:
-        fh = open(path, "r", encoding="utf-8", errors="replace")
+        fh = open(history_path(path), "r", encoding="utf-8", errors="replace")
     except Exception:
         return False
     with fh:
         for line in fh:
             if "research" not in line and "brainstorm" not in line:
                 continue
-            if '"Skill"' not in line and "<command-name>" not in line:
+            if '"Skill"' not in line and '"skill"' not in line and "<command-name>" not in line:
                 continue
             try:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            msg = rec.get("message") if isinstance(rec, dict) else None
-            content = msg.get("content") if isinstance(msg, dict) else None
-            kind = rec.get("type") if isinstance(rec, dict) else None
+            kind, content = _records(rec)
             if kind == "assistant" and isinstance(content, list):
                 for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill":
-                        inp = b.get("input")
-                        s = inp.get("skill") if isinstance(inp, dict) else None
-                        if isinstance(s, str) and s.startswith(RESEARCH_PREFIX):
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        s = _skill_name(b)
+                        if s is not None and s.startswith(RESEARCH_PREFIX):
                             return True
             elif kind == "user":
                 texts = []
@@ -114,7 +147,7 @@ def research_invoked(path):
 
 
 def is_research_type(t):
-    return isinstance(t, str) and t.strip().startswith(RESEARCH_PREFIX)
+    return isinstance(t, str) and (t.strip().startswith(RESEARCH_PREFIX) or t.strip() in RESEARCH_BARE_TYPES)
 
 
 def type_problem(t, research_ok):
@@ -127,7 +160,7 @@ def type_problem(t, research_ok):
     t = t.strip()
     if t in ALLOWED_TYPES:
         return None
-    if t.startswith(RESEARCH_PREFIX):
+    if t.startswith(RESEARCH_PREFIX) or t in RESEARCH_BARE_TYPES:
         if research_ok:
             return None
         return ("'%s' is allowed only in a session that invoked a research-tools skill or command. "
