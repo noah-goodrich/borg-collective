@@ -46,7 +46,7 @@ _wait_for_stamp() {
     [ ! -e "$XDG_STATE_HOME/borg/transcripts" ]
 }
 
-@test "archive hook: an EXDEV-style failure stays out of the session and lands in the log" {
+@test "archive hook: a failing sweep (archive path is a file) stays out of the session and lands in the log" {
     mkdir -p "$XDG_STATE_HOME/borg"
     printf 'x' > "$XDG_STATE_HOME/borg/transcripts"
     run "$HOOK"
