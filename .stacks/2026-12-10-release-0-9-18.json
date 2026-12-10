@@ -1,0 +1,164 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#633",
+    "title": "link --merged, drone hardening, chores reviewer"
+  },
+  "desc": "borg 0.9.18: borg link --stacks --merged, drone devcontainer hardening, a read-only chores reviewer, plus resume, nanoprobe and eval fixes",
+  "program": "2026-12-10-release-0-9-18",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#633",
+      "status": "merged",
+      "why": "link --stacks --merged; --all is archived only"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#634",
+      "status": "merged",
+      "why": "drone stages ~/.claude.json instead of mounting the home dir"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#635",
+      "status": "merged",
+      "why": "drone mounts host config read-only, doctor flags rw mounts"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#637",
+      "status": "merged",
+      "why": "SSH agent forwarding off by default, drone up --ssh"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#638",
+      "status": "merged",
+      "why": "drone exec reaches nanoprobe worktrees"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#618",
+      "status": "merged",
+      "why": "borg-linkup-all ships in the repo, stops after checkpoint"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#643",
+      "status": "merged",
+      "why": "chores run starts a read-only reviewer"
+    },
+    {
+      "lane": "_default",
+      "order": "8",
+      "ref": "noah-goodrich/borg-collective#642",
+      "status": "merged",
+      "why": "chores gate total deadline below the hook timeout"
+    },
+    {
+      "lane": "_default",
+      "order": "9",
+      "ref": "noah-goodrich/borg-collective#631",
+      "status": "merged",
+      "why": "resume classifies a claude pane by its process tree"
+    },
+    {
+      "lane": "_default",
+      "order": "10",
+      "ref": "noah-goodrich/borg-collective#621",
+      "status": "merged",
+      "why": "nanoprobe refuses optional-step briefs"
+    },
+    {
+      "lane": "_default",
+      "order": "11",
+      "ref": "noah-goodrich/borg-collective#628",
+      "status": "merged",
+      "why": "chores #597 follow-ups closed"
+    },
+    {
+      "lane": "_default",
+      "order": "12",
+      "ref": "noah-goodrich/borg-collective#632",
+      "status": "merged",
+      "why": "plugin build fails on version-vs-content drift"
+    },
+    {
+      "lane": "_default",
+      "order": "13",
+      "ref": "noah-goodrich/borg-collective#644",
+      "status": "merged",
+      "why": "checks run through drone exec --worktree"
+    },
+    {
+      "lane": "_default",
+      "order": "14",
+      "ref": "noah-goodrich/borg-collective#630",
+      "status": "merged",
+      "why": "queen startup trim clip nits"
+    },
+    {
+      "lane": "_default",
+      "order": "15",
+      "ref": "noah-goodrich/borg-collective#627",
+      "status": "merged",
+      "why": "window names up to 10 chars from the distinctive segment"
+    },
+    {
+      "lane": "_default",
+      "order": "16",
+      "ref": "noah-goodrich/borg-collective#625",
+      "status": "merged",
+      "why": "research-tools exception reads Cortex transcripts"
+    },
+    {
+      "lane": "_default",
+      "order": "17",
+      "ref": "noah-goodrich/borg-collective#624",
+      "status": "merged",
+      "why": "release gate runs main's gate when base predates it"
+    },
+    {
+      "lane": "_default",
+      "order": "18",
+      "ref": "noah-goodrich/borg-collective#623",
+      "status": "merged",
+      "why": "verifier guard allows a directory argument named gh or git"
+    },
+    {
+      "lane": "_default",
+      "order": "19",
+      "ref": "noah-goodrich/borg-collective#622",
+      "status": "merged",
+      "why": "researcher final message aims at 400 chars"
+    },
+    {
+      "lane": "_default",
+      "order": "20",
+      "ref": "noah-goodrich/borg-collective#620",
+      "status": "merged",
+      "why": "usage-watch dedupes the sweep on an empty window key"
+    },
+    {
+      "lane": "_default",
+      "order": "21",
+      "ref": "noah-goodrich/borg-collective#629",
+      "status": "merged",
+      "why": "two live evals gate off"
+    },
+    {
+      "lane": "_default",
+      "order": "22",
+      "ref": "noah-goodrich/borg-collective#626",
+      "status": "merged",
+      "why": "cortex-skill-trigger run.sh replays what --record writes"
+    }
+  ]
+}
