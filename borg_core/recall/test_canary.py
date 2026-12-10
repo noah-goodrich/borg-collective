@@ -105,7 +105,9 @@ def test_a_malformed_stamp_counts_as_missing(_home: Path) -> None:
     assert canary.check().stamp_missing
 
 
-def test_silent_when_switched_off(_home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_silent_when_switched_off(
+    _home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     _transcript(_home, "old.jsonl", 5 * HOUR)
     monkeypatch.setenv(archive.ENV_SWITCH, "0")
     assert canary.main() == 0
