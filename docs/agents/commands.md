@@ -31,6 +31,13 @@ borg chores run [--base <ref>] [-C <path>]
                          chores-ledger.jsonl. Always exits 0. -C scans that repository
                          instead of the current directory; an unknown
                          option is named and ignored.
+                         A separate read-only reviewer (claude -p,
+                         sonnet, Read/Grep/Glob, 120 s cap) reads the
+                         whole branch diff and prints up to 20
+                         "path:line  finding" lines; on any failure one
+                         line says why and the checklist stands alone.
+                         BORG_CHORES_REVIEW=0 skips it. The ledger row
+                         adds review, findings and cost_usd.
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.

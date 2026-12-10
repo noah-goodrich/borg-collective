@@ -1,8 +1,9 @@
 """`python3 -m borg_core.chores.cli run [--base <ref>] [-C <path>]`: the mechanical half of the chores before a push.
 
-Prints stale mentions of what the branch removed or renamed, a five-line tidy checklist, and appends one row to the
-ledger. ALWAYS exits 0: a hook reads the ledger to learn the chore ran, and a failing chore must never hold a push.
-When a step fails it prints one line saying which and carries on; the ledger row is written last and on every path.
+Prints stale mentions of what the branch removed or renamed, the findings of a separate read-only reviewer (see
+review.py; BORG_CHORES_REVIEW=0 skips it), a five-line tidy checklist, and appends one row to the ledger. ALWAYS exits
+0: a hook reads the ledger to learn the chore ran, and a failing chore must never hold a push. When a step fails it
+prints one line saying which and carries on; the ledger row is written last and on every path.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from borg_core import paths, proc, retention, timefmt
-from borg_core.chores import scan
+from borg_core.chores import review, scan
 
 LEDGER_NAME = "chores-ledger.jsonl"
 MAX_MENTION_LINES = 20
@@ -40,9 +41,22 @@ def _git(cwd: str, *args: str) -> str | None:
     return result[1].strip()
 
 
-def append_ledger(repository: str, branch: str, head: str) -> bool:
-    """Append one row; True when written. Rotates first. Never raises."""
-    row = {"ts": timefmt.now_iso(), "repository": repository, "branch": branch, "head": head}
+def append_ledger(repository: str, branch: str, head: str, result: review.Review | None = None) -> bool:
+    """Append one row; True when written. Rotates first. Never raises.
+
+    The row also carries the reviewer's status, finding count and cost. `findings` is null unless it answered with
+    finding lines; `cost_usd` is null unless claude reported one.
+    """
+    result = result or review.Review(review.STATUS_OFF)
+    row = {
+        "ts": timefmt.now_iso(),
+        "repository": repository,
+        "branch": branch,
+        "head": head,
+        "review": result.status,
+        "findings": result.findings,
+        "cost_usd": result.cost_usd,
+    }
     path = ledger_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,6 +99,7 @@ def run(base: str | None, cwd: str) -> list[str]:
     out: list[str] = []
     root = _git(cwd, "rev-parse", "--show-toplevel")
     branch = head = ""
+    result = review.Review(review.STATUS_OFF)
     try:
         if root is None:
             out.append("chores: not a git repository, nothing to check")
@@ -92,29 +107,45 @@ def run(base: str | None, cwd: str) -> list[str]:
         else:
             branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD") or ""
             head = _git(root, "rev-parse", "HEAD") or ""
-            out.extend(_scan_lines(root, base, branch))
+            lines, target = _scan_lines(root, base, branch)
+            out.extend(lines)
+            if review.enabled():
+                result = _review(root, branch, target)
+                out.extend(result.lines)
     # JUSTIFICATION: always exit 0; say what failed and move on
     except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         out.append(f"chores: the stale-mention scan failed ({type(exc).__name__}: {exc}); continuing")
     out.append("tidy checklist:")
     out.extend(f"  {i}. {item}" for i, item in enumerate(CHECKLIST, 1))
-    if not append_ledger(root or cwd, branch, head):
+    if not append_ledger(root or cwd, branch, head, result):
         out.append("chores: could not write the ledger row")
     return out
 
 
-def _scan_lines(root: str, base: str | None, branch: str) -> list[str]:
+def _scan_lines(root: str, base: str | None, branch: str) -> tuple[list[str], tuple[str, str] | None]:
+    """The scan's lines and, when a base and merge base were found, `(ref, merge_base)` for the reviewer."""
     ref = resolve_base(root, base)
     if ref is None:
-        return ["chores: no base branch found (try --base <ref>); stale-mention scan skipped"]
+        return ["chores: no base branch found (try --base <ref>); stale-mention scan skipped"], None
     merge_base = _git(root, "merge-base", ref, "HEAD")
     if merge_base is None:
-        return [f"chores: no merge base with {ref}; stale-mention scan skipped"]
+        return [f"chores: no merge base with {ref}; stale-mention scan skipped"], None
     text = _git(root, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", merge_base)
     if text is None:
-        return ["chores: git diff failed; stale-mention scan skipped"]
+        return ["chores: git diff failed; stale-mention scan skipped"], (ref, merge_base)
     header = f"borg chores: {branch or 'HEAD'} against {ref} (merge base {merge_base[:9]})"
-    return [header, *report_mentions(scan.mentions(root, scan.candidates(scan.parse_diff(text))))]
+    return [header, *report_mentions(scan.mentions(root, scan.candidates(scan.parse_diff(text))))], (ref, merge_base)
+
+
+def _review(root: str, branch: str, target: tuple[str, str] | None) -> review.Review:
+    """Launch the read-only reviewer over the branch diff; a status and one line when there is nothing to review."""
+    if target is None:
+        return review.Review(review.STATUS_ERROR, ["chores review: no base to diff against; using the checklist alone"])
+    ref, merge_base = target
+    text = _git(root, "diff", "-M", "--no-color", "--no-ext-diff", merge_base)
+    if not text:
+        return review.Review(review.STATUS_ERROR, ["chores review: the branch diff is empty or unreadable; skipped"])
+    return review.review(root, ref, merge_base, branch, text)
 
 
 def parse_args(args: list[str]) -> tuple[str | None, str | None, list[str]]:
