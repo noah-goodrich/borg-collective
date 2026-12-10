@@ -33,6 +33,7 @@ raises ``CrossVolumeError``; the CLI exits 1 with a message naming EXDEV and bot
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import itertools
 import json
@@ -59,19 +60,24 @@ class CrossVolumeError(OSError):
 
 @dataclass(frozen=True)
 class SweepResult:
+    """Counts from one sweep: transcripts seen under the source root, new archive names made."""
+
     seen: int
     linked: int
 
 
 def enabled() -> bool:
+    """False when BORG_TRANSCRIPT_ARCHIVE=0."""
     return os.environ.get(ENV_SWITCH, "1") != "0"
 
 
 def archive_dir() -> Path:
+    """<state root>/transcripts."""
     return paths.state_root() / ARCHIVE_DIRNAME
 
 
 def source_root() -> Path:
+    """Claude Code's projects directory."""
     config = os.environ.get("CLAUDE_CONFIG_DIR")
     base = Path(config) if config else Path.home() / ".claude"
     return base / "projects"
@@ -117,7 +123,8 @@ def _link_one(src: Path, dest: Path) -> bool:
     try:
         os.rename(tmp, dest)
     except OSError:
-        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
         raise
     return True
 
