@@ -120,13 +120,6 @@ def test_silent_when_switched_off(
     assert capsys.readouterr().out == ""
 
 
-def test_archive_main_check_flag_dispatches_to_the_canary(_home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert archive.main(["--check"]) == 1
-    assert "no sweep on record" in capsys.readouterr().out
-    archive.sweep()
-    assert archive.main(["--check"]) == 0
-
-
 def test_check_over_1650_transcripts_is_fast(_home: Path) -> None:
     projects = _home / ".claude" / "projects"
     for d in range(33):

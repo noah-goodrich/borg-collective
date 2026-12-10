@@ -856,3 +856,15 @@ _canary_fixture() {
     [ "$status" -eq 0 ]
     [[ "$output" != *"transcript archive"* ]] || false
 }
+
+@test "briefing: borg recall archive --check exits 1 with the headline, 0 and silent when healthy" {
+    _canary_fixture
+    run "$BORG_CMD" recall archive --check
+    [ "$status" -eq 1 ]
+    [[ "${lines[0]}" == "transcript archive: no sweep on record, run borg recall archive" ]] || false
+    run "$BORG_CMD" recall archive --quiet
+    [ "$status" -eq 0 ]
+    run "$BORG_CMD" recall archive --check
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}

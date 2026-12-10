@@ -1327,7 +1327,13 @@ cmd_chores() {
 # exits 1 with a warning when the last sweep missed a transcript or is over 24h old. BORG_TRANSCRIPT_ARCHIVE=0 disables both.
 cmd_recall() {
     case "${1:-}" in
-        archive) _borg_py borg_core.recall.archive "${@:2}" ;;
+        archive)
+            if [[ "${2:-}" == "--check" && $# -eq 2 ]]; then
+                _borg_py borg_core.recall.canary
+            else
+                _borg_py borg_core.recall.archive "${@:2}"
+            fi
+            ;;
         *) die "usage: borg recall archive [--quiet | --check]" ;;
     esac
 }
@@ -1857,7 +1863,7 @@ EOF
     # own output, never the document, so it neither adds a sweep nor changes this function's status. The canary exits 1
     # when it fires, and its first line is the headline (example paths follow and are dropped here).
     local canary_out=""
-    canary_out=$(_borg_py borg_core.recall.archive --check 2>/dev/null) || true
+    canary_out=$(_borg_py borg_core.recall.canary 2>/dev/null) || true
     [[ -n "$canary_out" ]] && echo -e "  ${DIM}${canary_out%%$'\n'*}${NC}"
     echo ""
     # THE EXIT CODE CARRIES IT TOO. A caller that pipes or scripts `borg link --brief` cannot see the

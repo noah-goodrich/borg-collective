@@ -167,17 +167,12 @@ def sweep(root: Path | None = None, archive: Path | None = None) -> SweepResult:
 def main(argv: list[str] | None = None) -> int:
     """CLI. Exit 0 on success or when disabled, 1 on EXDEV or any other OSError (message on stderr).
 
-    --quiet drops the success line, so a hook log only ever holds errors. --check runs the coverage canary instead of a
-    sweep (``canary.py``): exit 1 with a warning when it fires, silent exit 0 when healthy.
+    --quiet drops the success line, so a hook log only ever holds errors.
     """
     args = list(sys.argv[1:] if argv is None else argv)
-    if args == ["--check"]:
-        from borg_core.recall import canary
-
-        return canary.main()
     quiet = "--quiet" in args
     if [a for a in args if a != "--quiet"]:
-        print("usage: borg recall archive [--quiet | --check]", file=sys.stderr)
+        print("usage: borg recall archive [--quiet]", file=sys.stderr)
         return 2
     if not enabled():
         return 0
