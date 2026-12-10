@@ -41,6 +41,16 @@ borg chores run [--base <ref>] [-C <path>]
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.
+borg recall archive [--quiet]
+                         Hard-link every ~/.claude/projects *.jsonl and
+                         *.jsonl.superseded-* into <state root>/transcripts/
+                         as <relative path>@<inode>, never dropping an
+                         inode, then write .last-sweep.json. EXDEV exits 1
+                         naming both paths. --quiet drops the success line.
+                         BORG_TRANSCRIPT_ARCHIVE=0 disables it and the hook
+                         borg-transcript-archive.sh (SessionStart,
+                         PreCompact, SessionEnd; detached). Layout and
+                         stamp: borg_core/recall/archive.py docstring.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page
