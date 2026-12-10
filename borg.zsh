@@ -1322,6 +1322,15 @@ cmd_chores() {
     return 0
 }
 
+# borg recall archive [--quiet]: sweep ~/.claude/projects transcripts into the hard-link archive (R1a of the past-session recall
+# directive). Thin wrapper over borg_core.recall.archive; exits non-zero on EXDEV. BORG_TRANSCRIPT_ARCHIVE=0 disables it.
+cmd_recall() {
+    case "${1:-}" in
+        archive) _borg_py borg_core.recall.archive "${@:2}" ;;
+        *) die "usage: borg recall archive [--quiet]" ;;
+    esac
+}
+
 cmd_down() {
     info "Severing link to the Collective..."
 
@@ -2101,6 +2110,7 @@ typeset -ga _BORG_CORTEX_CLAUDE_ONLY=(
     "borg-dispatch-guard.sh|reads Claude /usage samples, which Cortex does not produce"
     "borg-workflow-model-guard.sh|guards Claude's Workflow tool; Cortex has no Workflow tool"
     "borg-memory-read-log.sh|logs reads of Claude project-memory paths; Cortex has no such memory"
+    "borg-transcript-archive.sh|sweeps Claude Code's ~/.claude/projects; Cortex sessions are not archived"
 )
 
 # Plugin hooks not yet registered for Cortex, as "<script>|<reason>" entries naming the work that adapts them. Empty
@@ -3943,6 +3953,7 @@ cmd_help() {
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
+    recall archive      Hard-link every Claude Code transcript into borg's archive (BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4617,6 +4628,7 @@ case "${1:-help}" in
     resume)         cmd_resume "${@:2}" ;;
     canary)         cmd_canary "${@:2}" ;;
     chores)         cmd_chores "${@:2}" ;;
+    recall)         cmd_recall "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
     spend)          cmd_spend "${@:2}" ;;

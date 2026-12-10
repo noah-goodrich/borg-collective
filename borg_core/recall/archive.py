@@ -39,6 +39,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,7 +87,7 @@ def archive_name(rel: Path, inode: int) -> Path:
     return rel.with_name(f"{rel.name}@{inode}")
 
 
-def iter_sources(root: Path):
+def iter_sources(root: Path) -> Iterator[tuple[Path, Path]]:
     """Yield (relative path, absolute path) for every transcript under ``root``. Symlinks are not followed."""
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames.sort()
@@ -156,10 +157,14 @@ def sweep(root: Path | None = None, archive: Path | None = None) -> SweepResult:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI: exit 0 on success or when disabled, 1 on EXDEV or any other OSError (message on stderr)."""
+    """CLI. Exit 0 on success or when disabled, 1 on EXDEV or any other OSError (message on stderr).
+
+    --quiet drops the success line, so a hook log only ever holds errors.
+    """
     args = list(sys.argv[1:] if argv is None else argv)
-    if args:
-        print("usage: borg recall archive", file=sys.stderr)
+    quiet = "--quiet" in args
+    if [a for a in args if a != "--quiet"]:
+        print("usage: borg recall archive [--quiet]", file=sys.stderr)
         return 2
     if not enabled():
         return 0
@@ -171,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"borg recall archive: {exc}", file=sys.stderr)
         return 1
-    print(f"archived {result.linked} new of {result.seen} transcripts")
+    if not quiet:
+        print(f"archived {result.linked} new of {result.seen} transcripts")
     return 0
 
 

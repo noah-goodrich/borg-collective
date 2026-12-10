@@ -62,7 +62,7 @@ def test_second_sweep_changes_nothing(_home: Path) -> None:
     before = sorted(str(p) for p in archive.archive_dir().rglob("*"))
     again = archive.sweep()
     assert again.linked == 0
-    after = [p for p in sorted(str(p) for p in archive.archive_dir().rglob("*"))]
+    after = sorted(str(p) for p in archive.archive_dir().rglob("*"))
     assert after == before
 
 
@@ -141,7 +141,7 @@ def test_concurrent_sweeps_neither_error_nor_duplicate(_home: Path) -> None:
     def run() -> None:
         try:
             archive.sweep()
-        except BaseException as exc:  # noqa: BLE001 -- the test asserts none escaped
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             errors.append(exc)
 
     threads = [threading.Thread(target=run) for _ in range(6)]
