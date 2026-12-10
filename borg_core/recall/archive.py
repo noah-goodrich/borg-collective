@@ -122,10 +122,11 @@ def _link_one(src: Path, dest: Path) -> bool:
         raise
     try:
         os.rename(tmp, dest)
-    except OSError:
+    finally:
+        # rename(2) is a no-op that leaves the temp name behind when dest already links the same inode, which is what
+        # a concurrent sweep leaves; so the temp name is dropped on every path.
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-        raise
     return True
 
 
