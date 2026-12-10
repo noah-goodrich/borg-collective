@@ -2,7 +2,7 @@
 
 A runbook for bringing a machine from an older borg to the current release, or for installing borg on a fresh machine. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.17 and main at 3239e728.
+This page was last checked against release 0.9.18 and main at 00e7349e.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -136,9 +136,10 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17, below |
-| 0.9.16 | 0.9.17 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17, then 0.9.18, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17, then 0.9.18, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18, below |
+| 0.9.17 | 0.9.18 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -154,7 +155,16 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
-### Main after 0.9.17 (unreleased)
+### Updating to 0.9.18: update order
+
+0.9.18 needs two steps beyond the normal upgrade (section 4): migrate each project's devcontainer and restart its container, then run `borg setup` once. A machine on 0.9.17 follows the normal upgrade and the list below; an older machine does the earlier sections first, oldest first. Restart every open Claude Code and Cortex session afterwards.
+
+- Drone hardening (#634, #635, #637, #638). Each project's devcontainer must be migrated (migration PRs were opened 2026-12-09 in each project repository) and its container restarted with `drone restart <repository>` before the old `/host-home` mount is gone. Drone now stages `~/.claude.json` instead of mounting the whole home dir, mounts host config read-only, and `borg doctor` flags any read-write mount. SSH agent forwarding is now opt-in: `drone up <repository> --ssh`. `drone exec` reaches nanoprobe worktrees.
+- `borg link --stacks --all` is now `--stacks --merged` (#633). `--all` means archived repositories only, the change #562 asked for. Update any script or alias that passed `--all` to see merged stacks.
+- Run `borg setup` once after upgrading: it installs the repository's `borg-linkup-all` over the hand-installed copy (#618).
+- `borg chores run` now starts a read-only Sonnet reviewer (#643): about $0.10 and 30 s on a nanoprobe's first push. `BORG_CHORES_REVIEW=0` turns it off.
+
+Details of each entry that landed on main before this release:
 
 - Nanoprobe and verifier instructions now run `make lint`, `pytest` and the eval bats through `drone exec <repository> --worktree <path>` instead of a host `.venv` in the worktree (#605). `tests/cli_contract.bats` and other macOS-premised tests stay on the host. No action needed.
 - The chores gate now has a 4 second total deadline, under the hook's 5 second timeout (#598 item 10). When slow git runs past it the push is allowed and `chores-gate.jsonl` gets one `deadline-allowed` row, instead of the hook being killed. Python only: no action needed.
