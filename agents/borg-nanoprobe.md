@@ -193,6 +193,12 @@ The registry-by-name resolution in `drone.zsh` is cwd-independent; `drone exec <
 is the only correct invocation form from a nanoprobe context. If you need to run a host command
 inside `<repo_path>` (rare — prefer `drone exec`), use `run-in <repo_path> <cmd>` or an absolute path.
 
+**In a worktree, verify the worktree.** Pass `--worktree <worktree path>`: `drone exec <repository> --worktree
+<worktree> -- <cmd>` runs `<cmd>` in your worktree through the container, so tests see your branch, not whatever the
+main checkout has. If the container cannot see the worktree, `drone exec` fails loud and says what its compose is
+missing. Then report "could not verify" with that message. **Never fall back to the host** and never report a
+host run as verification: the host lacks the container's tools and versions, and a pass there is a false pass.
+
 ## Tidy before push
 
 After your last edit, and before the final verify and push:

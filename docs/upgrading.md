@@ -158,6 +158,7 @@ run-in <BORG> ./install.sh
 
 - The chores gate now has a 4 second total deadline, under the hook's 5 second timeout (#598 item 10). When slow git runs past it the push is allowed and `chores-gate.jsonl` gets one `deadline-allowed` row, instead of the hook being killed. Python only: no action needed.
 - `borg-linkup-all` is now shipped by the repo (#561). It used to be a hand-installed script in `~/.claude/bin`, and its message ended "then continue", so each drone resumed its task after the checkpoint. The repo copy (`bin/borg-linkup-all`) tells each session to write its link-up checkpoint and then stop. The next `borg setup` replaces the hand-installed copy, since setup copies every file in `bin/` over `~/.claude/bin`; that is the whole migration. Check: `grep -c 'then STOP' ~/.claude/bin/borg-linkup-all` prints 1 after `borg setup`.
+- The plugin build now fails on drift (#521). `scripts/build-plugin.sh` exits 1 with a `DRIFT` error when the rebuilt mirror differs from its committed copy at an unchanged version; on a machine whose mirror is behind main that line is expected, and `borg setup` still finishes its other steps. Nothing for you to do.
 
 ### Updating to 0.9.17: update order
 
@@ -331,7 +332,7 @@ Checks that the new behaviour works, with `borg link --overview` on a machine th
 - The GitHub track runs: it is not skipped, and the SIGNALS section has no line starting `sweep: adapter 'github'`. Rows under WAITING ON YOU carry their PR number as a link in terminals that render links.
 - If the sweep still fails, that SIGNALS line now carries gh's own error text and names the repositories the failed request covered, where 0.9.8 only said it failed. Partial results are kept, so one slow request no longer blanks the rest. Fix what gh names (sign in with `gh auth login`, or wait out a rate limit).
 - For a large registry, three knobs tune the sweep, set in the shell profile: `BORG_RECON_GITHUB_CHUNK` (repositories per request, default 5, at most 50), `BORG_RECON_GITHUB_JOBS` (requests in flight, default 8, at most 16) and `BORG_RECON_GITHUB_TIMEOUT` (seconds per request, default 6, at most 60). If requests time out, lower the chunk size first. `borg link` gives the whole sweep 10 seconds, so raising the timeout alone does not help there.
-- The Queen session's startup roster folds repositories idle for more than 7 days (30 before the 12-07 trim) into one count line. `BORG_QUEEN_IDLE_DAYS` changes the cutoff; a non-numeric value falls back to 7. The full list is always `borg link`.
+- The Queen session's startup roster folds repositories idle for more than 7 days into one count line. `BORG_QUEEN_IDLE_DAYS` changes the cutoff; a non-numeric value falls back to 7. The full list is always `borg link`.
 
 Leftovers from earlier upgrades, each safe to repeat. `borg scan` skips temporary directories now, but an entry registered earlier stays: remove it with `borg rm <name>`. `borg reap` lists registry entries whose directory no longer exists, and `borg reap --drop-missing` removes exactly those entries from the registry and touches nothing on disk. `borg reap` also downgrades sessions with no live process to idle, which is what clears stale "waiting" rows.
 

@@ -390,10 +390,10 @@ JSON
 @test "link in a repository: with no map it is the one no-map line" {
     _write_registry
     cd "${BATS_TEST_TMPDIR}/p/late"
-    BORG_MAP_DIR="${BATS_TEST_TMPDIR}/no-such-map" run zsh "$BORG" link --local
+    BORG_MAP_DIR="/nonexistent/no-such-map" run zsh "$BORG" link --local
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "$output" | grep -c 'Compass:')" = "1" ]
-    [[ "$output" == *"Compass: no map at ${BATS_TEST_TMPDIR}/no-such-map"* ]]
+    [[ "$output" == *"Compass: no map at /nonexistent/no-such-map"* ]]
 }
 
 # -- borg link: the board -------------------------------------------------------------------------------------------

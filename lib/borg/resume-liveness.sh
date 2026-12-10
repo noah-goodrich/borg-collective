@@ -36,7 +36,7 @@
 # via _borg_osa_notify. Not here: relaunch (S11), the gate and injection (S9), launchd (S12).
 #
 # Env stubs for tests: BORG_RESUME_PANES_CMD (list-panes lines), BORG_RESUME_TMUX_CMD, BORG_RESUME_NOTIFY_CMD,
-# BORG_RESUME_BOOT_EPOCH. Tuning: BORG_RESUME_LIVENESS_GRACE_SEC, BORG_RESUME_REBOOT_PER_HOUR, BORG_RESUME_WF_IDLE_SEC,
+# BORG_RESUME_BOOT_EPOCH, BORG_RESUME_PS_CMD (prints "pid ppid comm" lines for the process tree). Tuning: BORG_RESUME_LIVENESS_GRACE_SEC, BORG_RESUME_REBOOT_PER_HOUR, BORG_RESUME_WF_IDLE_SEC,
 # BORG_RESUME_NOTIFY_KEEP (200).
 
 # shellcheck disable=SC2016,SC2154
@@ -193,19 +193,61 @@ _rl_panes_load() {
     return 0
 }
 
+# Pane kind from one list-panes row (#549): the pane command alone misreads a borg-launched pane, where the launcher
+# wrapper (zsh borg-launch.<n>.zsh) runs claude as a child. A command that is not claude is re-checked against the
+# process tree under pane_pid; any claude descendant makes the pane claude. Prints claude | shell | other.
+# Usage: _rl_kind_of <pane_pid> <pane_command>
+_rl_kind_of() {
+    local _pid="$1" _cmd="$2" _re="${BORG_RESUME_PANE_CMD_RE:-$_BI_CMD_RE}" _c
+    if [[ "$_cmd" =~ $_re ]]; then
+        printf 'claude\n'
+        return 0
+    fi
+    case "$_pid" in "" | *[!0-9]*) _pid="" ;; esac
+    if [ -n "$_pid" ]; then
+        while IFS= read -r _c; do
+            [ -n "$_c" ] || continue
+            if [[ "$_c" =~ $_re ]]; then
+                printf 'claude\n'
+                return 0
+            fi
+        done < <(_rl_descendant_comms "$_pid")
+    fi
+    if [[ "$_cmd" =~ $_RL_SHELL_RE ]]; then
+        printf 'shell\n'
+    else
+        printf 'other\n'
+    fi
+}
+
+# Basenames of every process below <pid> (children, grandchildren, ...), one per line. Empty when ps is unusable.
+_rl_descendant_comms() {
+    local _tbl
+    if [ -n "${BORG_RESUME_PS_CMD:-}" ]; then
+        _tbl="$(bash -c "$BORG_RESUME_PS_CMD" 2>/dev/null)"
+    else
+        _tbl="$(ps -A -o pid=,ppid=,comm= 2>/dev/null)"
+    fi
+    [ -n "$_tbl" ] || return 0
+    printf '%s\n' "$_tbl" | awk -v root="$1" '
+        { pid = $1; ppid = $2; c = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+/, "", c); sub(/.*\//, "", c)
+          par[pid] = ppid; comm[pid] = c }
+        END {
+            do {
+                grew = 0
+                for (p in par) if (!(p in in_tree) && (par[p] == root || (par[p] in in_tree))) { in_tree[p] = 1; grew = 1 }
+            } while (grew)
+            for (p in in_tree) print comm[p]
+        }'
+}
+
 # Pane bound to <sid>: prints claude | shell | other | none | ambiguous.
 _rl_pane_kind() {
-    local _sid="$1" _re="${BORG_RESUME_PANE_CMD_RE:-$_BI_CMD_RE}" _id _bound _pid _cmd _kind="none" _n=0
+    local _sid="$1" _id _bound _pid _cmd _kind="none" _n=0
     while IFS='|' read -r _id _bound _pid _cmd; do
         [ -n "$_id" ] && [ -n "$_bound" ] && [ "$_bound" = "$_sid" ] || continue
         _n=$((_n + 1))
-        if [[ "$_cmd" =~ $_re ]]; then
-            _kind=claude
-        elif [[ "$_cmd" =~ $_RL_SHELL_RE ]]; then
-            _kind=shell
-        else
-            _kind=other
-        fi
+        _kind="$(_rl_kind_of "$_pid" "$_cmd")"
     done <<EOF
 $_rl_panes_out
 EOF

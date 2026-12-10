@@ -217,6 +217,43 @@ proc_epoch() { TZ=UTC LC_ALL=C date -j -f '%a %b %e %T %Y' "$(TZ=UTC LC_ALL=C ps
     [ "$(rec_q '.[0].cause')" = crash ]
 }
 
+@test "a launcher-wrapper pane (zsh with a claude child) is alive, not a crash (#549)" {
+    mk_tr "$SID" open
+    jq -n -c --arg sid "$SID" --arg cwd "$CWD" \
+        '{session_id:$sid, cwd:$cwd, project:"proj", in_container:false, tmux:{pane_id:"%1", pane_pid:1}}' \
+        >"$RD/sessions/$SID.json"
+    set_mtime "$RD/sessions/$SID.json" $((NOW - 60))
+    export BORG_RESUME_PANES_CMD="printf '%%7|$SID|555|zsh\n'"
+    export BORG_RESUME_PS_CMD="printf '555 1 zsh\n556 555 /usr/local/bin/claude\n557 556 node\n900 1 zsh\n'"
+    watch
+    [ "$(n_recs)" = 0 ]
+}
+
+@test "claude nested several levels under the pane shell is still alive (#549)" {
+    mk_tr "$SID" open
+    jq -n -c --arg sid "$SID" --arg cwd "$CWD" \
+        '{session_id:$sid, cwd:$cwd, project:"proj", in_container:false, tmux:{pane_id:"%1", pane_pid:1}}' \
+        >"$RD/sessions/$SID.json"
+    set_mtime "$RD/sessions/$SID.json" $((NOW - 60))
+    export BORG_RESUME_PANES_CMD="printf '%%7|$SID|555|zsh\n'"
+    export BORG_RESUME_PS_CMD="printf '555 1 zsh\n556 555 sh\n557 556 claude\n'"
+    watch
+    [ "$(n_recs)" = 0 ]
+}
+
+@test "a pane shell whose tree has no claude (claude is a sibling pane's) is still a crash (#549)" {
+    mk_tr "$SID" open
+    jq -n -c --arg sid "$SID" --arg cwd "$CWD" \
+        '{session_id:$sid, cwd:$cwd, project:"proj", in_container:false, tmux:{pane_id:"%1", pane_pid:1}}' \
+        >"$RD/sessions/$SID.json"
+    set_mtime "$RD/sessions/$SID.json" $((NOW - 60))
+    export BORG_RESUME_PANES_CMD="printf '%%7|$SID|555|zsh\n'"
+    export BORG_RESUME_PS_CMD="printf '555 1 zsh\n800 1 zsh\n801 800 claude\n'"
+    watch
+    [ "$(n_pending)" = 1 ]
+    [ "$(rec_q '.[0].cause')" = crash ]
+}
+
 @test "synthetic error plus clean close is open work owned by the scan: no duplicate liveness record" {
     mk_tr "$SID" err_closed
     mk_dead "$SID"
