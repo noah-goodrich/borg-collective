@@ -8,9 +8,10 @@ Two failures it names, both from the sweep's own artifacts and nothing else:
 - STALE STAMP: ``transcripts/.last-sweep.json`` is missing, unreadable, or more than ``MAX_STAMP_AGE`` old.
 
 Cost is one ``lstat`` per transcript (about 1,650 on the author's machine), so the briefing can afford it.
-``BORG_TRANSCRIPT_ARCHIVE=0`` makes the check healthy and silent. Entry point: ``python3 -m borg_core.recall.canary``, which ``borg recall archive --check`` runs (borg.zsh routes it;
-archive.py does not import this module, which would be a cycle). It
-prints one line and exits 1 when something fires, and prints nothing and exits 0 when healthy.
+``BORG_TRANSCRIPT_ARCHIVE=0`` makes the check healthy and silent. Entry point: ``python3 -m borg_core.recall.canary``,
+which ``borg recall archive --check`` runs (borg.zsh routes it; archive.py does not import this module, which would be
+a cycle). It prints the headline plus up to 3 example paths and exits 1 when something fires; it prints nothing and
+exits 0 when healthy.
 """
 
 from __future__ import annotations
