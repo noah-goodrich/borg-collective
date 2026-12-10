@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -360,3 +362,36 @@ class TestFailOpen:
         state.mkdir(parents=True)
         (state / gate.LOG_NAME).mkdir()
         assert gate.decide(_payload(repo), "enforce").deny
+
+
+def _slow_git_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `git` that sleeps well past the deadline, ahead of the real one on PATH."""
+    bin_dir = tmp_path / "slowbin"
+    bin_dir.mkdir()
+    stub = bin_dir / "git"
+    stub.write_text("#!/bin/sh\nexec sleep 3\n", encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+
+def test_total_deadline_stays_below_the_registered_hook_timeout() -> None:
+    assert gate.TOTAL_DEADLINE < 5
+
+
+def test_slow_git_allows_within_the_deadline_and_logs_it(
+    repo: Path, state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate, "TOTAL_DEADLINE", 0.4)
+    _slow_git_on_path(tmp_path, monkeypatch)
+    started = time.monotonic()
+    decision = gate.decide(_payload(repo), "enforce")
+    elapsed = time.monotonic() - started
+    assert not decision.deny
+    assert elapsed < 1.5
+    assert _outcomes(state) == [gate.DEADLINE_ALLOWED]
+
+
+def test_fast_git_still_denies_then_allows_with_the_deadline_armed(repo: Path, state: Path) -> None:
+    assert gate.decide(_payload(repo), "enforce").deny
+    gate.confirm_delivery(gate.decide(_payload(repo, agent_id="agent-2"), "enforce"))
+    assert gate.DEADLINE_ALLOWED not in _outcomes(state)
