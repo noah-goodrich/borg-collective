@@ -449,6 +449,16 @@ if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-precompact-checkpoint.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-precompact-checkpoint.sh"
 fi
 
+# borg-cold-return-guard.sh (UserPromptSubmit) is a thin wrapper like the precompact hook: it finds borg_core, is copied
+# WITHOUT the "borg on PATH" guard, and is silent and fail-open on any miss. It holds (exit 2) the first prompt of a main
+# session idle past the 1-hour cache with a large context; a resend within 10 minutes passes. Fires on every prompt of
+# every session on the machine, so it reads only the transcript tail. BORG_COLD_GUARD=0 disables it.
+# tests/cold_return_guard.bats.
+_copy_if_changed "$HOOKS_SRC/borg-cold-return-guard.sh" "$HOOKS_DST/borg-cold-return-guard.sh" "hooks/borg-cold-return-guard.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-cold-return-guard.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-cold-return-guard.sh"
+fi
+
 # borg-transcript-archive.sh (SessionStart, PreCompact, SessionEnd) starts the transcript archive sweep detached and returns
 # at once (past-session recall R1a, borg_core/recall/archive.py). Same shape as the precompact hook: copied as-is and
 # WITHOUT the "borg on PATH" guard, silent and fail-open. Fires in every session on the machine, which is intended: the
@@ -764,6 +774,18 @@ HOOKS_JSON='{
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-transcript-archive.sh",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-cold-return-guard.sh",
+            "timeout": 10
           }
         ]
       }

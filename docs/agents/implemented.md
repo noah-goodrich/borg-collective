@@ -93,3 +93,7 @@ Reference moved verbatim from the top-level CLAUDE.md.
 
 `Ctrl+Space >` — jump to most pressing repository (runs `borg next --switch`)
 
+
+### Cold-return guard (unreleased)
+
+**Cold-return guard (`borg-cold-return-guard.sh`, UserPromptSubmit, 2026-12-11)**: a thin wrapper over `borg_core/spend/cold_guard_hook.py` (decision in `cold_guard.py`, prices in `spend/pricing.py`). Exit 2 holds the first prompt of a main session whose last API call is over 60 minutes old (the 1-hour cache) with over 120K tokens of context; the hold message is the stderr. Never held: a payload with `agent_id`, a prompt starting `/` or `!` (`/clear` must always get through), `BORG_COLD_GUARD=0` or `BORG_NO_SESSION_HOOKS=1`. Any prompt in the same session within 10 minutes of a hold passes (state `cold-guard/<session_id>.json` in the state root, written BEFORE the hold so an unwritable directory fails open instead of looping). Every hold and pass appends a row to `cold-guard.jsonl` (rotated; `BORG_LOG_CAP_BYTES` honored). It reads only the last 256 KB of the transcript (about 0.08 s on a 20 MB one). The wrapper turns every status but the deliberate 2 into 0. Cortex: stays out on purpose (UserPromptSubmit unverified there). Live only after the plugin is rebuilt and released. Tests: `tests/cold_return_guard.bats`, `borg_core/spend/test_cold_guard.py`.
