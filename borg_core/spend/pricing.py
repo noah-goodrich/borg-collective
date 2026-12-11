@@ -1,7 +1,9 @@
-"""The one price table: per-MTok list prices, every row with its source and the date it was read.
+"""The one price table: per-MTok prices, every row with its source and the date it was checked.
 
-The 5.x models use these rates as stand-ins. A price literal anywhere else in `borg_core/` is a defect: read `rate_for`.
-`CACHE_TTL_S` is the 1-hour cache the cold-return guard's idle line is tied to, read on the same date as the rows.
+The rows are STAND-INS copied from the token-cost skill table (#563), not the 5.x list prices: checked against
+PRICING_SOURCE on PRICING_READ_ON and found stale (Opus 5.5 lists an $8 1-hour write, not $10). A follow-up PR
+replaces them. A price literal anywhere else in `borg_core/` is a defect: read `rate_for`.
+`CACHE_TTL_S` is the 1-hour cache the cold-return guard's idle line is tied to.
 """
 
 from __future__ import annotations
