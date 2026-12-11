@@ -31,7 +31,7 @@ Three PRs in order, each shippable alone. Logic lives in `borg_core/recall/` wit
   - Down-weight tool-call rows. Exclude the calling session (`CLAUDE_CODE_SESSION_ID`) and its subagent files.
   - Output: at most 5 hits in about 2 KB, each with a date, kind, repository, pointer and a snippet of 300 characters or fewer. It ends with `borg recall show <pointer>`, which prints a bounded span.
   - One always-loaded line in `borg-managed.md` and in Cortex's rules names the command, followed by a corpus map and an `rg` recipe that includes the hidden `.borg` roots.
-  - A PostToolUse hook nudges when Bash or Grep scans past-session paths by hand. Every call and every nudge is logged.
+  - A PreToolUse hook denies main-session Bash, Grep, Glob and Read on past-session transcripts and the archive, and the deny message carries the exact `borg recall` command. Every call and every deny is logged. Revised 2026-12-11; the catalog directive has the design.
 - **R3 — Documents, gated.** Add checkpoints, plans, research, `learned.md`, memory files and handovers to the catalog only if R2's usage log shows organic calls after 4 weeks. On the probe's markdown-only questions, `rg` did as well.
 
 ## Acceptance criteria
@@ -59,7 +59,7 @@ R2:
 - No embeddings or semantic search. cairn measured cross-project semantic recall at the null baseline, and stemmed FTS5 named the right source for 9 of 10 reworded questions.
 - No LLM summaries or digests of sessions.
 - No daemon and no MCP server. Cortex reaches a plain command.
-- No prompt-triggered injection yet (Option E). It is adopted only if organic calls stay near zero, or nudges outnumber calls, after 4 weeks.
+- No prompt-triggered injection (Option E). Rejected as an adoption fix on 2026-12-11: cairn's injection fired 98.9% of the time with no value. The deny hook replaces it.
 - No indexing of Cortex's own sessions.
 - No fix for anthropics/claude-code#41458. The archive routes around it.
 
