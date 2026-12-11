@@ -13,6 +13,7 @@ ARCHIVE LAYOUT (read by R1b's canary, purge and by R2's catalog):
     <state root>/transcripts/                      state root = ${XDG_STATE_HOME:-$HOME/.local/state}/borg
         <relative path under projects/>@<inode>    one hard link per (relative path, inode) pair
         .last-sweep.json                           the stamp, see below
+        .purged.json                               tombstones written by ``borg recall purge``, see below
 
 The directory tree under ``transcripts/`` mirrors ``projects/`` (including ``subagents/``), and every archive name is
 the source's relative path plus ``@<inode>``, for example ``-Users-me-dev-x/<session>.jsonl@8123456`` and
@@ -24,6 +25,12 @@ STAMP ``.last-sweep.json`` (written atomically, only after a sweep that raised n
 ``ts`` (epoch seconds, float), ``iso`` (UTC, ``YYYY-MM-DDTHH:MM:SSZ``), ``source`` (the projects root swept),
 ``seen`` (source files found), ``linked`` (new archive names this sweep) and ``version`` (1). Its mtime is also the
 sweep time. A failed sweep (EXDEV, unreadable root) leaves the previous stamp untouched, so its age keeps growing.
+
+TOMBSTONES ``.purged.json``: ``{"version": 1, "sessions": {<id>: <iso>}, "projects": {<dir>: <iso>}}``. ``borg recall
+purge --session`` and ``--project`` record what they removed, and ``sweep`` skips any source whose session id or
+project directory is listed, so a purge sticks while Claude Code's own copy is still on disk. ``purge --all`` deletes
+the file together with the archive. A session id is the source file name up to ``.jsonl`` (or, for a subagent file,
+the directory name under the project).
 
 RACE SAFETY: each link is made under a temp name in the destination directory (``.tmp-<pid>-<n>``) and renamed onto
 the final name, so a concurrent sweep either sees the finished link or none, and two sweeps linking the same pair end
@@ -50,6 +57,7 @@ ENV_SWITCH = "BORG_TRANSCRIPT_ARCHIVE"
 ARCHIVE_DIRNAME = "transcripts"
 STAMP_NAME = ".last-sweep.json"
 STAMP_VERSION = 1
+TOMBSTONE_NAME = ".purged.json"
 _TMP_PREFIX = ".tmp-"
 _counter = itertools.count()
 
@@ -103,6 +111,50 @@ def iter_sources(root: Path) -> Iterator[tuple[Path, Path]]:
                 yield full.relative_to(root), full
 
 
+@dataclass(frozen=True)
+class Tombstones:
+    """Purged session ids and project directory names (each maps to the ISO time of the purge)."""
+
+    sessions: dict[str, str]
+    projects: dict[str, str]
+
+
+def session_of(rel: Path) -> str | None:
+    """The session id of a path relative to projects/ (or to the archive), None for a file outside a project."""
+    parts = rel.parts
+    if len(parts) == 2:
+        return parts[1].split(".jsonl", 1)[0]
+    if len(parts) > 2:
+        return parts[1]
+    return None
+
+
+def read_tombstones(directory: Path) -> Tombstones:
+    """Read ``.purged.json`` from ``directory``; an absent or unreadable file is no tombstones."""
+    try:
+        body = json.loads((directory / TOMBSTONE_NAME).read_text(encoding="utf-8"))
+        sessions, projects = body.get("sessions", {}), body.get("projects", {})
+    except (OSError, ValueError, AttributeError):
+        return Tombstones({}, {})
+    return Tombstones(sessions if isinstance(sessions, dict) else {}, projects if isinstance(projects, dict) else {})
+
+
+def is_purged(rel: Path, tombstones: Tombstones) -> bool:
+    """True when ``rel`` (relative to projects/ or the archive) belongs to a tombstoned project or session."""
+    if not rel.parts:
+        return False
+    return rel.parts[0] in tombstones.projects or session_of(rel) in tombstones.sessions
+
+
+def write_tombstones(directory: Path, tombstones: Tombstones) -> None:
+    """Write ``.purged.json`` atomically."""
+    body = {"version": STAMP_VERSION, "sessions": tombstones.sessions, "projects": tombstones.projects}
+    directory.mkdir(parents=True, exist_ok=True)
+    tmp = directory / f"{_TMP_PREFIX}purged-{os.getpid()}-{next(_counter)}"
+    tmp.write_text(json.dumps(body, sort_keys=True) + "\n", encoding="utf-8")
+    os.rename(tmp, directory / TOMBSTONE_NAME)
+
+
 def _link_one(src: Path, dest: Path) -> bool:
     """Hard-link ``src`` to ``dest`` through a temp name plus rename. True when ``dest`` was created by this call."""
     if dest.exists():
@@ -151,7 +203,10 @@ def sweep(root: Path | None = None, archive: Path | None = None) -> SweepResult:
     archive = archive if archive is not None else archive_dir()
     archive.mkdir(parents=True, exist_ok=True)
     seen = linked = 0
+    tombstones = read_tombstones(archive)
     for rel, full in iter_sources(root):
+        if is_purged(rel, tombstones):
+            continue
         try:
             inode = full.lstat().st_ino
         except OSError:

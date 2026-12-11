@@ -868,3 +868,21 @@ _canary_fixture() {
     [ "$status" -eq 0 ]
     [ -z "$output" ]
 }
+
+@test "briefing: borg recall purge routes to the purge module: --session removes names, --all needs --yes" {
+    _canary_fixture
+    run "$BORG_CMD" recall archive --quiet
+    [ "$status" -eq 0 ]
+    [ -n "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
+    run "$BORG_CMD" recall purge --all
+    [ "$status" -eq 2 ]
+    [ -e "$XDG_STATE_HOME/borg/transcripts/.last-sweep.json" ]
+    run "$BORG_CMD" recall purge --session old --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"would remove 1 archive names" ]] || false
+    run "$BORG_CMD" recall purge --session old
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}" == "removed 1 archive names" ]] || false
+    [ -f "$HOME/.claude/projects/-dev-a/old.jsonl" ]
+    [ -z "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
+}
