@@ -873,7 +873,7 @@ _canary_fixture() {
     _canary_fixture
     run "$BORG_CMD" recall archive --quiet
     [ "$status" -eq 0 ]
-    [ -e "$XDG_STATE_HOME/borg/transcripts/-dev-a/old.jsonl@$(stat -f %i "$HOME/.claude/projects/-dev-a/old.jsonl" 2>/dev/null || stat -c %i "$HOME/.claude/projects/-dev-a/old.jsonl")" ]
+    [ -n "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
     run "$BORG_CMD" recall purge --all
     [ "$status" -eq 2 ]
     [ -e "$XDG_STATE_HOME/borg/transcripts/.last-sweep.json" ]

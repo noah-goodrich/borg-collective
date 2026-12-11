@@ -95,8 +95,8 @@ def purge(
     return matched
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI. Exit 0 on success (including nothing matched), 2 on bad usage or ``--all`` without ``--yes``."""
+def _parse(argv: list[str]) -> argparse.Namespace | None:
+    """The parsed flags, or None after printing why they are unusable (the caller exits 2)."""
     parser = argparse.ArgumentParser(prog="borg recall purge", add_help=False)
     parser.add_argument("--session")
     parser.add_argument("--project")
@@ -104,20 +104,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     try:
-        args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+        args = parser.parse_args(argv)
     except SystemExit:
         print(_USAGE, file=sys.stderr)
-        return 2
+        return None
     modes = [args.session is not None, args.project is not None, args.everything]
     if sum(modes) != 1 or (args.yes and not args.everything):
         print(_USAGE, file=sys.stderr)
-        return 2
+        return None
     for value in (args.session, args.project):
         if value is not None and not _safe_component(value):
             print(f"borg recall purge: invalid name {value!r}", file=sys.stderr)
-            return 2
+            return None
     if args.everything and not args.yes and not args.dry_run:
         print("borg recall purge: --all removes the whole archive; re-run with --yes to confirm", file=sys.stderr)
+        return None
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI. Exit 0 on success (including nothing matched), 2 on bad usage or ``--all`` without ``--yes``."""
+    args = _parse(sys.argv[1:] if argv is None else argv)
+    if args is None:
         return 2
     try:
         removed = purge(
