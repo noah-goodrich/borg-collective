@@ -2,7 +2,7 @@
 
 A runbook for bringing a machine from an older borg to the current release, or for installing borg on a fresh machine. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.18 and main at 00e7349e.
+This page was last checked against release 0.9.19 and main at bccfe977.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -136,10 +136,11 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17, then 0.9.18, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17, then 0.9.18, below |
-| 0.9.16 | 0.9.17 update order, then 0.9.18, below |
-| 0.9.17 | 0.9.18 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.19, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.19, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18, 0.9.19, below |
+| 0.9.17 | 0.9.18 update order, then 0.9.19, below |
+| 0.9.18 | 0.9.19 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -154,6 +155,17 @@ run-in <BORG> ./install.sh
 ```
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
+
+### Updating to 0.9.19: update order
+
+0.9.19 needs no migration. A machine on 0.9.18 follows the normal upgrade (section 4); an older machine does the earlier sections first, oldest first. Restart every open Claude Code session afterwards so it loads the new hooks. What changes for you:
+
+- The transcript archive now runs from hooks (#651, #652). `borg-transcript-archive.sh` runs at SessionStart, PreCompact and SessionEnd and hard-links every `~/.claude/projects` transcript into `transcripts/` under borg's state root, so Claude Code's own cleanup no longer deletes your past sessions. `borg recall archive` runs the same sweep by hand, and `borg recall archive --check` is the coverage canary: `borg link --brief` now prints a one-line warning when the archive is stale or a live transcript is not archived. `BORG_TRANSCRIPT_ARCHIVE=0` turns the sweep and the hooks off.
+- `borg recall purge` exists (#653). `--session <id>` or `--project <dir>` removes that session's or project's archive copies (add `--dry-run` to list first), and `--all --yes` empties the archive. It never touches `~/.claude/projects`, and a purged session stays purged on later sweeps.
+- The cold-return guard (#658). In Claude Code, the first prompt you send after more than 60 minutes idle in a session with over 120K tokens of context is held: the hook quotes your prompt back with the cost of re-reading the cold context, and sends nothing to the model. Send any prompt in that session again within 10 minutes and it goes through. `/` and `!` prompts and subagents are never held. `BORG_COLD_GUARD=0` turns the guard off. It is Claude Code only: Cortex sessions are never held.
+- `borg spend` and the guard's cost line use the 5.x list prices (#660), so older cost figures from `borg spend` will differ from the new ones.
+
+Check: `borg recall archive --check` prints nothing once a sweep has run.
 
 ### Updating to 0.9.18: update order
 
