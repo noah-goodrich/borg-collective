@@ -1325,6 +1325,7 @@ cmd_chores() {
 # borg recall archive [--quiet|--check]: sweep ~/.claude/projects transcripts into the hard-link archive (R1a of the past-session recall
 # directive). Thin wrapper over borg_core.recall.archive; exits non-zero on EXDEV. --check is the coverage canary (R1b): it
 # exits 1 with a warning when the last sweep missed a transcript or is over 24h old. BORG_TRANSCRIPT_ARCHIVE=0 disables both.
+# borg recall purge (R1c) removes archive names only (never ~/.claude/projects): borg_core.recall.purge owns the flags and exit codes.
 cmd_recall() {
     case "${1:-}" in
         archive)
@@ -1334,7 +1335,8 @@ cmd_recall() {
                 _borg_py borg_core.recall.archive "${@:2}"
             fi
             ;;
-        *) die "usage: borg recall archive [--quiet | --check]" ;;
+        purge) _borg_py borg_core.recall.purge "${@:2}" ;;
+        *) die "usage: borg recall (archive [--quiet | --check] | purge --session <id> | --project <dir> | --all --yes)" ;;
     esac
 }
 
@@ -3966,7 +3968,7 @@ cmd_help() {
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
-    recall archive      (--check: warn if the sweep missed any) Hard-link every Claude Code transcript into borg's archive (BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1)
+    recall archive|purge  archive: hard-link every Claude Code transcript into borg's archive (--check warns if a sweep missed any; BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1). purge --session <id> | --project <dir> | --all --yes [--dry-run]: drop archive names only
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)

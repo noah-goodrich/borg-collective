@@ -33,6 +33,7 @@ borg_core/                  Python core the CLI dispatches into (see Architectur
     chores/                 `borg chores run`: core.py (pure command parser), scan.py (stale mentions), cli.py, gate.py (one-time stop decision)
     recall/archive.py       `borg recall archive`: hard-link transcript sweep into <state root>/transcripts/ (layout and stamp in its docstring); test_archive.py
     recall/canary.py        `borg recall archive --check`: coverage canary (unarchived transcripts, stale or missing stamp), one line in `borg link --brief`; test_canary.py, tests/briefing.bats
+    recall/purge.py         `borg recall purge`: remove archive names (session, project or all), tombstones in .purged.json that `archive.sweep` and the canary honor; test_purge.py
     registry/               Registry read/write core, shell adapter, CLI entry
     recon/                  Recon fan-out engine: since-mark, adapters, merge (was lib/recon.sh)
     extensions/             Local-extension resolution: layer precedence, prefer-tool, liveness

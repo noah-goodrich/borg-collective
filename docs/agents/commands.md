@@ -59,6 +59,19 @@ borg recall archive [--quiet | --check]
                          healthy or switched off. `borg link --brief`
                          prints the headline as one line. See
                          borg_core/recall/canary.py.
+borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
+                         Remove archive names only, never anything under
+                         ~/.claude/projects. --session: every name of
+                         that session (main, superseded, subagents) in
+                         all projects. --project: every name under
+                         <archive>/<dir>/. --all: every name, the stamp
+                         and the tombstones; exit 2 without --yes.
+                         --session and --project record a tombstone in
+                         <archive>/.purged.json so the next sweep (and
+                         the canary) skips that session or project.
+                         --dry-run lists and removes nothing. Prints one
+                         "removed N archive names" line; exit 0 even when
+                         nothing matched. See borg_core/recall/purge.py.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page
