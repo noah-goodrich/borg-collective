@@ -31,21 +31,21 @@ def report_fixture(session):
     return core.build_report(session)
 
 
-# Opus per MTok 5/25/6.25(5m)/10(1h)/0.50; sonnet 3/15/3.75/6/0.30; haiku 1/5/1.25/2/0.10. Costs in micro-USD:
-#   main (opus): m1 10*5 + 1000*25 + 50000*6.25 = 337,550 (the duplicate entry merges: max output 1000)
-#   m2 25+5000+1000*6.25+1000*10+50000*0.5 = 46,275     m3 25+7500+6250+26000 = 39,775
-#   m4 25+2500+60000*6.25 = 377,525 (no split: all 5m)  m5 25+2500+6250+30000 = 38,775
-#   m6 25+2500+281,250+30,500 = 314,275                  m7 25+2500+256,250 = 258,775
-#   m9 unknown model = 0                                 m10 25+2500+6250+20000 = 28,775
-#   m11 25+2500+262,500 = 265,025  m12 271,275  m13 277,525   (the <synthetic> entry is excluded)
-#   main total = 2,255,550
-#   agents (sonnet): a1 300+7500+20000*3.75+21000*6 = 208,800; a2 60+4500+3750+12,300 = 20,610 (max output 300);
-#   a3 30+750+12,600 = 13,380; a4 = 13,380; haiku b1 10+500+500 = 1,010; agent total = 257,180
-MAIN_USD = 2.25555
-AGENT_USD = 0.25718
+# Opus per MTok 4/20/5(5m)/8(1h)/0.20; sonnet 2/10/2.5/4/0.10; haiku 0.10/0.50/0.125/0.20/0.01. Costs in micro-USD:
+#   main (opus): m1 10*4 + 1000*20 + 50000*5 = 270,040 (the duplicate entry merges: max output 1000)
+#   m2 20+4000+1000*5+1000*8+50000*0.2 = 27,020       m3 20+6000+5000+52000*0.2 = 21,420
+#   m4 20+2000+60000*5 = 302,020 (no split: all 5m)   m5 20+2000+5000+60000*0.2 = 19,020
+#   m6 20+2000+45000*5+61000*0.2 = 239,220            m7 20+2000+41000*5 = 207,020
+#   m9 unknown model = 0                              m10 20+2000+5000+40000*0.2 = 15,020
+#   m11 20+2000+42000*5 = 212,020  m12 217,020  m13 222,020   (the <synthetic> entry is excluded)
+#   main total = 1,751,840
+#   agents (sonnet): a1 200+5000+20000*2.5+21000*4 = 139,200; a2 40+3000+2500+41000*0.1 = 9,640 (max output 300);
+#   a3 20+500+42000*0.1 = 4,720; a4 = 4,720; haiku b1 1+50+50 = 101; agent total = 158,381
+MAIN_USD = 1.75184
+AGENT_USD = 0.158381
 TOTAL_USD = MAIN_USD + AGENT_USD
-# cold writes: m1 312,500 m4 375,000 m6 281,250 m7 256,250 m11 262,500 m12 268,750 m13 275,000 a1 201,000
-COLD_USD = 2.23225
+# cold writes: m1 250,000 m4 300,000 m6 225,000 m7 205,000 m11 210,000 m12 215,000 m13 220,000 a1 134,000
+COLD_USD = 1.759
 
 
 def test_totals_and_sides(report):
@@ -63,10 +63,10 @@ def test_cost_parts_price_5m_and_1h_separately(report):
     assert parts["fresh"] == pytest.approx(
         (10 + 5 * 10 + 5 * 3 * 1 + 25 * 0) / 1e6 * 0 + 0.000_000_1 * 0 + parts["fresh"]
     )
-    # 1h writes: m2 1000*10 + a1 21000*6 = 136,000 micro-USD
-    assert parts["write_1h"] == pytest.approx(0.136)
-    # reads: 25,000 + 26,000 + 30,000 + 30,500 + 20,000 (m2 m3 m5 m6 m10) + a2 12,300 + a3/a4 12,600*2 + b1 500
-    assert parts["read"] == pytest.approx((25000 + 26000 + 30000 + 30500 + 20000 + 12300 + 12600 + 12600 + 500) / 1e6)
+    # 1h writes: m2 1000*8 + a1 21000*4 = 92,000 micro-USD
+    assert parts["write_1h"] == pytest.approx(0.092)
+    # reads: 10,000 + 10,400 + 12,000 + 12,200 + 8,000 (m2 m3 m5 m6 m10) + a2 4,100 + a3/a4 4,200*2 + b1 50
+    assert parts["read"] == pytest.approx((10000 + 10400 + 12000 + 12200 + 8000 + 4100 + 4200 + 4200 + 50) / 1e6)
     assert sum(parts.values()) == pytest.approx(TOTAL_USD)
 
 
@@ -103,13 +103,13 @@ def test_cold_totals_and_causes(report):
     assert set(by) == {
         core.FIRST, core.COMPACTION, core.CI, core.HOURS, "long tool call (Bash:test)", core.IDLE, core.UNDER,
     }  # fmt: skip
-    assert by[core.FIRST] == {"count": 2, "tokens": 91000, "cost": pytest.approx(0.312500 + 0.201)}
+    assert by[core.FIRST] == {"count": 2, "tokens": 91000, "cost": pytest.approx(0.250 + 0.134)}
     assert by[core.COMPACTION]["tokens"] == 60000
-    assert by[core.CI] == {"count": 1, "tokens": 45000, "cost": pytest.approx(0.28125)}
-    assert by[core.HOURS]["cost"] == pytest.approx(0.25625)
-    assert by["long tool call (Bash:test)"]["cost"] == pytest.approx(0.2625)
-    assert by[core.IDLE]["cost"] == pytest.approx(0.26875)
-    assert by[core.UNDER]["cost"] == pytest.approx(0.275)
+    assert by[core.CI] == {"count": 1, "tokens": 45000, "cost": pytest.approx(0.225)}
+    assert by[core.HOURS]["cost"] == pytest.approx(0.205)
+    assert by["long tool call (Bash:test)"]["cost"] == pytest.approx(0.210)
+    assert by[core.IDLE]["cost"] == pytest.approx(0.215)
+    assert by[core.UNDER]["cost"] == pytest.approx(0.220)
     assert list(by)[0] == core.FIRST  # sorted by cost, descending
 
 
@@ -127,7 +127,7 @@ def test_agent_average_context_and_types(report):
     assert report["agent_avg_context"] == pytest.approx((41100 + 42020 + 42010 + 42010 + 5010) / 5)
     types = {row["type"]: row for row in report["agents"]["by_type"]}
     assert types["worker"]["count"] == 4 and types["reviewer"]["count"] == 1
-    assert types["worker"]["cost"] == pytest.approx(0.25617)
+    assert types["worker"]["cost"] == pytest.approx(0.15828)
 
 
 def test_window_bounds_on_request_start(session):
@@ -135,7 +135,7 @@ def test_window_bounds_on_request_start(session):
     assert rep["requests"] == {"main": 2, "agents": 1, "total": 3}  # m2 10:01, m3 10:02, a1 10:03:00 (inclusive)
     assert rep["window"]["start"] == _at("10:01:00")
     assert rep["prs"] == [PR101]  # PR 102 is recorded at 10:04:13, outside
-    assert rep["cold"]["by_cause"] == {core.FIRST: {"count": 1, "tokens": 41000, "cost": pytest.approx(0.201)}}
+    assert rep["cold"]["by_cause"] == {core.FIRST: {"count": 1, "tokens": 41000, "cost": pytest.approx(0.134)}}
 
 
 def test_empty_window_is_not_a_division_error(session):

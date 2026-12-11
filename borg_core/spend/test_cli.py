@@ -22,7 +22,7 @@ def _run(capsys, *argv):
 def test_human_page(capsys):
     code, out, _ = _run(capsys, "--session", "11111111")
     assert code == 0
-    assert "total          $2.51  (17 requests)" in out
+    assert "total          $1.91  (17 requests)" in out
     assert "PRs opened     2" in out and "window         2026-11-27T10:00:00Z .. 2026-11-27T13:21:00Z" in out
 
 
@@ -217,7 +217,7 @@ def test_an_unreadable_transcript_exits_2_by_name(capsys, tmp_path):
     assert err.startswith("borg spend: cannot read transcript ") and "Traceback" not in err
 
 
-@pytest.mark.parametrize("rows", ['[null]', '[1, "x"]', '{"url": "u"}', '"x"', "5"])
+@pytest.mark.parametrize("rows", ["[null]", '[1, "x"]', '{"url": "u"}', '"x"', "5"])
 def test_gh_rows_that_are_not_objects_exit_2_by_name(capsys, monkeypatch, rows):
     monkeypatch.setattr(shell.gh, "run", lambda argv: (0, rows, ""))
     code, _, err = _run(capsys, "--session", "11111111", "--cross-check")
