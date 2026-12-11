@@ -1,10 +1,17 @@
-"""Per-MTok price table (the token-cost skill table; 5.x models use these rates as stand-ins)."""
+"""The one price table: per-MTok list prices, every row with its source and the date it was read.
+
+The 5.x models use these rates as stand-ins. A price literal anywhere else in `borg_core/` is a defect: read `rate_for`.
+`CACHE_TTL_S` is the 1-hour cache the cold-return guard's idle line is tied to, read on the same date as the rows.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 COLD_WRITE_TOKENS = 40_000
+CACHE_TTL_S = 3600
+PRICING_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
+PRICING_READ_ON = "2026-12-11"
 
 
 @dataclass(frozen=True)
@@ -16,6 +23,8 @@ class Rate:
     write_5m: float
     write_1h: float
     read: float
+    source: str = PRICING_SOURCE
+    read_on: str = PRICING_READ_ON
 
 
 RATES = (

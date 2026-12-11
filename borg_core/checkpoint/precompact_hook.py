@@ -42,7 +42,7 @@ def _in_scope(root: str, cwd: str) -> bool:
     return os.path.isdir(os.path.join(root, ".borg")) or os.path.isfile(os.path.join(root, ".borg-project"))
 
 
-def _newest_checkpoint(directory: str) -> tuple[str, str]:
+def newest_checkpoint(directory: str) -> tuple[str, str]:
     """`(name, body)` of the newest `*.md` by NAME (the readers' order), or ("", "")."""
     try:
         names = sorted((n for n in os.listdir(directory) if n.endswith(".md") and not n.startswith(".")), reverse=True)
@@ -98,7 +98,7 @@ def write_checkpoint(payload: dict) -> str:
     session = str(payload.get("session_id") or "")
     moment = prepare_shell.now()
     directory = os.path.join(root, ".borg", "checkpoints")
-    previous_name, previous = _newest_checkpoint(directory)
+    previous_name, previous = newest_checkpoint(directory)
     path = ""
     marker = precompact.auto_marker(previous)
     if marker and session and marker[0] == session:

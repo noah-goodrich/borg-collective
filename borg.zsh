@@ -2125,6 +2125,7 @@ typeset -ga _BORG_CORTEX_CLAUDE_ONLY=(
     "borg-dispatch-guard.sh|reads Claude /usage samples, which Cortex does not produce"
     "borg-workflow-model-guard.sh|guards Claude's Workflow tool; Cortex has no Workflow tool"
     "borg-memory-read-log.sh|logs reads of Claude project-memory paths; Cortex has no such memory"
+    "borg-cold-return-guard.sh|Cortex UserPromptSubmit is unverified: borg-cortex-restore.sh uses it for context only, and exit 2 blocking the prompt is not confirmed there"
     "borg-transcript-archive.sh|sweeps Claude Code's ~/.claude/projects; Cortex sessions are not archived"
 )
 
