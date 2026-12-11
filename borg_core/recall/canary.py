@@ -65,7 +65,10 @@ def check(root: Path | None = None, directory: Path | None = None, now: float | 
         return CanaryResult(stamp_missing=True)
     count = 0
     examples: list[str] = []
-    for _rel, full in archive.iter_sources(root):
+    tombstones = archive.read_tombstones(directory)
+    for rel, full in archive.iter_sources(root):
+        if archive.is_purged(rel, tombstones):
+            continue
         try:
             st = full.lstat()
         except OSError:
