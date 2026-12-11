@@ -1,6 +1,6 @@
 # Directive: Session spend, a cold-return guard and a weekly report
 
-*Filed: 2026-12-11 · Status: Accepted 2026-12-11 · Owner: Noah · Parent: none*
+*Filed: 2026-12-11 · Status: Accepted 2026-12-11 · Owner: Noah*
 
 **tl;dr** — About a fifth of main-session list-price spend is the write premium on returning to a session that sat idle past the 1-hour cache, and nothing measures it or stops it. Hold the first prompt on a cold, large session (exit 2) with `/clear` as the cheap path, and report the effect weekly from transcripts with a pre-registered keep-or-kill number.
 
