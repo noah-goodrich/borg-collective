@@ -1,0 +1,59 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#651",
+    "title": "transcript archive, recall purge, cold-return guard"
+  },
+  "desc": "borg 0.9.19: the transcript archive sweep and canary, borg recall purge, the cold-return guard hook, and the 5.x price table",
+  "program": "2026-12-11-release-0-9-19",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#651",
+      "status": "merged",
+      "why": "transcript archive sweep and hooks (R1a)"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#652",
+      "status": "merged",
+      "why": "archive coverage canary and briefing warning (R1b)"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#653",
+      "status": "merged",
+      "why": "borg recall purge (R1c)"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#650",
+      "status": "merged",
+      "why": "recall research, directive and R2 spec"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#656",
+      "status": "merged",
+      "why": "session spend directive, cold-return guard spec"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#658",
+      "status": "merged",
+      "why": "cold-return guard holds the first prompt on a cold session"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#660",
+      "status": "merged",
+      "why": "price table uses the 5.x list prices"
+    }
+  ]
+}
