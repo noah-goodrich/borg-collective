@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -152,8 +154,6 @@ def test_canary_stays_quiet_for_a_purged_session_whose_live_copy_remains(_env: P
     sources = _populate(_env)
     archive.sweep()
     purge.purge(session=SESSION)
-    import os
-    import time
 
     old = time.time() - 5 * 3600
     for path in sources.values():
