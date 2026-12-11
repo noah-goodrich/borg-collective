@@ -19,10 +19,12 @@ cd ~/dev/borg-collective && ./install.sh
 borg init
 ```
 
-`install.sh` installs the `borg` + `drone` CLIs and runs `borg setup`, which registers Claude Code
-hooks, installs skills, and configures the tmux keybinding. Safe to re-run.
+`install.sh` installs the `borg` + `drone` CLIs and runs `borg setup`, which refreshes the bin
+utilities, rebuilds the plugin mirror and configures the tmux keybinding. Safe to re-run. The hooks
+and skills come from the borg-collective Claude Code plugin, which also needs a claude-plugins clone
+and a registered marketplace, so the three lines above are not the whole install.
 
-Upgrading an existing machine, or setting one up from scratch? Follow [Upgrading borg on any machine](docs/upgrading.md).
+Setting up a machine from scratch, or upgrading one? Follow [Installing or upgrading borg on any machine](docs/upgrading.md).
 
 ### First run
 
@@ -33,10 +35,12 @@ borg init   # launch the Queen: morning briefing + Claude session
 
 ## Requirements
 
-- macOS (Apple Silicon or Intel)
-- zsh, tmux, jq, fzf
-- Claude Code CLI (`npm install -g @anthropic-ai/claude-code`)
-- Docker (optional, for devcontainer-based repositories)
+- macOS (Apple Silicon or Intel) with Homebrew
+- zsh, tmux, jq, fzf, fswatch, gh, and python3 3.11 or newer
+- Claude Code CLI, signed in
+- Docker or a `docker`-compatible runtime (optional, for devcontainer-based repositories)
+
+Section 3 of [the setup page](docs/upgrading.md) says what each one is for and how to install it.
 
 ## Commands
 

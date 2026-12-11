@@ -1,16 +1,18 @@
-# Upgrading borg on any machine
+# Installing or upgrading borg on any machine
 
-A runbook for bringing a machine from an older borg to the current release, or for installing borg on a fresh machine. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
+A runbook for installing borg on a fresh machine, or for bringing a machine from an older borg to the current release. It is the only setup page: the old `docs/work-machine-setup.md` was folded into section 3 on 2026-12-11. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.19 and main at bccfe977.
+This page was last checked against release 0.9.19 and main at fe297426.
 
 ## 1. Who this is for and how to use it with Claude Code
 
 Use this page if you run borg on more than one machine, if a machine fell behind, or if you are setting borg up somewhere new.
 
+How borg is installed: it ships in two forms that share one version number. The CLI (`borg`, `drone` and the helper commands in `~/.local/bin`) runs from a source clone of borg-collective through symlinks that `install.sh` makes, so pulling that clone updates it. The copies that `borg setup` makes under `~/.claude` (hooks, bin utilities, libraries) and the launchd agents that `install.sh` writes change only when `borg setup` or `install.sh` runs again. The Claude Code plugin (hooks, skills and agents) loads from the `borg-collective/` folder of a claude-plugins clone, which Claude Code reads as a local-folder marketplace and `borg setup` rebuilds from source. The plugin registers the hooks, so without it no borg hook fires. Homebrew installs only the prerequisites; there is no Homebrew formula for borg.
+
 To have a Claude Code session do the work, start a fresh session on the target machine and give it the raw URL of this file and nothing else: https://raw.githubusercontent.com/noah-goodrich/borg-collective/main/docs/upgrading.md. This page is the whole brief.
 
-If you are a Claude Code session that was handed this page: follow it top to bottom under the standing rules below. Do section 2, then section 3 on a fresh machine or section 4 on a machine that already has borg, then every row of section 5 that applies, then section 6. End by showing the person the output of the three commands in section 6, and give them the one thing in section 5 that only they can do (the 0.9.12 update order names it).
+If you are a Claude Code session that was handed this page: follow it top to bottom under the standing rules below. Do section 2, then section 3 on a fresh machine or section 4 on a machine that already has borg, then (on a machine that already had borg) every row of section 5 that applies, then section 6. End by showing the person the output of the three commands in section 6 and, on a machine that already had borg, give them the one thing in section 5 that only they can do (the 0.9.12 update order names it).
 
 Standing rules for that session (a person following the page by hand should keep them too):
 
@@ -19,26 +21,49 @@ Standing rules for that session (a person following the page by hand should keep
 - Never force-push and never discard local changes. If a step needs a file out of the way, stash it with a name (`git stash push -m "<what and why>"`) and say so.
 - Ask before running `install.sh` on a machine that already has borg.
 - The dotfiles installer (section 4, step 0) is the person's to run, never yours: it types into every tmux pane, including the one you are in.
-- Never edit files outside the three checkouts (the borg-collective checkout, the plugin mirror checkout and the dotfiles checkout). The exceptions are the dotfiles installer that the person runs in section 4, step 0, and the stack migration in section 5, which moves manifest files inside the repositories that `borg link` names, using `borg stack migrate` only, and which asks the person before committing in each one.
+- Never edit files outside the checkouts named in section 2 (borg-collective, every local-folder marketplace checkout and dotfiles). On a fresh machine, the installs in section 3, step 0 are the person's to approve one at a time. The exceptions are `install.sh` and `borg setup`, which write under `~/.local/bin`, `~/.claude`, `~/.config/borg` and `~/Library/LaunchAgents`; the git identity and Keychain entries of section 3, step 2, whose values the person supplies; the dotfiles installer that the person runs in section 4, step 0, and the stack migration in section 5, which moves manifest files inside the repositories that `borg link` names, using `borg stack migrate` only, and which asks the person before committing in each one.
 - If a command prompts for input (for example `borg setup` asking for a git identity, or `install.sh` asking whether to install the plugin), stop and ask the person what to answer.
 
 ## 2. Facts to collect first
 
 In the commands below, `<BORG>` is the borg-collective checkout, `<PLUGINS>` is the plugin mirror checkout (a clone of the claude-plugins repository), `<DOTFILES>` is the dotfiles checkout (normally `~/.config/dotfiles`), and `<MARKETPLACE>` is the name of the Claude Code marketplace that serves it. Collect these five facts before changing anything. Every marketplace whose source is a local folder is a `<PLUGINS>`-style checkout to pull in section 4, so collect all of them, not only the one that serves borg-collective.
 
-- Installed version: `borg version`. A good answer is a version number such as `0.9.5`. "command not found" means this is a fresh machine, so go to section 3.
+- Installed version: `borg version`. A good answer is a version number such as `0.9.5`. "command not found" means this is a fresh machine, unless `ls ~/.local/bin/borg` finds a link (then borg is installed but `~/.local/bin` is not on `PATH`: ask the person). On a fresh machine, stop collecting facts here and go to section 3; the other facts are for a machine that already has borg.
 - Where the installed borg lives: `command -v borg | xargs readlink -f`. A good answer is a path ending in `borg.zsh` inside a borg-collective checkout. The directory holding it is `<BORG>`. Pulling that checkout is what upgrades borg.
-- Where the plugin mirror is and which marketplace serves it: `claude plugin list` and `claude plugin marketplace list`. In the first, find the `borg-collective@<MARKETPLACE>` entry; its `Read from:` line is the mirror directory, and its parent directory is `<PLUGINS>`. In the second, the same marketplace name appears with a `Source: Folder (...)` line pointing at `<PLUGINS>`. If the source is a GitHub repository instead of a folder, there is no local `<PLUGINS>` checkout to pull; see the troubleshooting entry for a stale marketplace. Repeat this for every other marketplace in the second listing whose source is a folder. The known second one is `claude-plugins-private` (`~/dev/claude-plugins-private`), served as the `noah-private` marketplace and carrying the `noah-personal` plugin; call each such checkout `<PLUGINS-2>` and so on, and treat them like `<PLUGINS>` below, except that only `<PLUGINS>` holds the generated `borg-collective/` mirror.
+- Where the plugin mirror is and which marketplace serves it: `claude plugin list` and `claude plugin marketplace list`. In the first, find the `borg-collective@<MARKETPLACE>` entry; its `Read from:` line is the mirror directory, and its parent directory is `<PLUGINS>`. In the second, the same marketplace name appears with a `Source: Folder (...)` line pointing at `<PLUGINS>`. If the source is a GitHub repository instead of a folder, there is no local `<PLUGINS>` checkout to pull; see the troubleshooting entry for a stale marketplace. Repeat this for every other marketplace in the second listing whose source is a folder. The possible second one is `claude-plugins-private` (`~/dev/claude-plugins-private`), served as the `noah-private` marketplace for employer-specific skills; on 2026-12-11 its manifest on GitHub listed no plugins, so a machine without it is normal (section 3, step 4). Call each such checkout `<PLUGINS-2>` and so on, and treat them like `<PLUGINS>` below, except that only `<PLUGINS>` holds the generated `borg-collective/` mirror.
 - Whether either checkout has uncommitted changes: `git -C <BORG> status --short --branch` and `git -C <PLUGINS> status --short --branch`. A good answer is the branch name (normally `main`) with no file lines. Modified files under the `borg-collective/` directory of `<PLUGINS>` are expected and are handled in section 4. Any other modified file is the person's own work: leave it alone. If `<BORG>` is not on `main`, stop and ask.
 - Where the dotfiles checkout is and whether it is current: `readlink ~/.config/tmux/tmux.conf`. A good answer ends in `dotfiles/tmux/tmux.conf`, and the directory above `tmux/` is `<DOTFILES>`. If it is not a link, the machine never ran the dotfiles installer: step 0 of section 4 still applies, after cloning `https://github.com/noah-goodrich/dotfiles` to `~/.config/dotfiles` if that directory is missing (it is a private repository, so `gh auth status` must succeed first; if it does not, ask the person to run `gh auth login`). Then run `git -C <DOTFILES> status --short --branch`. A good answer is `main` with no file lines. A modified `tmux/tmux.conf` is expected on a machine that ran an older `borg setup`, and step 0 handles it. Any other modified file is the person's own work: leave it alone.
 
 ## 3. Fresh machine
 
-Requirements: macOS, zsh, git, tmux, jq, fzf, gh, Python 3.11 or newer, and the Claude Code CLI. See the Requirements section of the README for the list; `docs/work-machine-setup.md` covers prerequisites in more detail.
+Do these in order. A fresh machine starts at the current release, so it skips the migration rows of section 5. Before section 6, read "What `borg doctor` should show after 0.9.9" in section 5, because a fresh machine shows the same doctor rows.
 
-The dotfiles come first. Clone `https://github.com/noah-goodrich/dotfiles` to `~/.config/dotfiles` (a private repository: run `gh auth status` first and ask the person to run `gh auth login` if it fails). The clone must be at or after noah-goodrich/dotfiles#31: an older installer aborts when `~/.claude/settings.json` does not exist, which is the case on a fresh machine (`git -C ~/.config/dotfiles pull --ff-only` if in doubt), have the person run its installer as described in section 4, step 0, and then follow the identity steps in the dotfiles repository's own `docs/work-machine-setup.md` (the work email goes in `~/.gitconfig.local`, secrets go in the Keychain). Do that before step 1 below.
+0. Install the prerequisites (Apple Silicon or Intel macOS):
 
-1. Clone both repositories side by side. borg builds its plugin mirror into `claude-plugins` under the workspace root, which is `~/dev` unless `BORG_ORCHESTRATOR_ROOT` says otherwise, so `~/dev` is the simplest choice.
+   - The Xcode Command Line Tools: `xcode-select --install`.
+   - Homebrew (https://brew.sh), at its default prefix: `/opt/homebrew` on Apple Silicon, `/usr/local` on Intel. borg's launchd agents run with a fixed `PATH` (the usage watch, memory gate, PR watch and extension agents get `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`, and the other agents' scripts set a similar one), so they cannot see a Homebrew installed anywhere else.
+   - The packages, a GitHub sign-in (the dotfiles clone in step 1 and the `claude-plugins-private` clone in step 4 are private), and the Claude Code CLI, started once so the person can sign in:
+
+```
+brew install git gh jq fzf tmux fswatch python neovim
+gh auth login
+curl -fsSL https://claude.ai/install.sh | bash
+claude
+```
+
+   A Claude Code session following this page already has the CLI, so it skips the last two lines.
+
+   What each package is for:
+
+   - `jq`, `fzf` and `tmux` are required. `install.sh` installs them itself when they are missing.
+   - `fswatch` is required by the notification daemon. `install.sh` installs it when it is missing.
+   - `gh` runs every PR and CI feature. `borg doctor` fails a `gh` older than 2.97.0.
+   - `python` gives borg the `python3` 3.11 or newer it needs: `borg next` and `borg link` import `datetime.UTC`, and the model guards fail open without `python3`. Nothing checks the version, so an older one fails with an `ImportError`. The repository tests on 3.14. `borg.zsh` replaces `PATH` with its own (`$HOME/.local/bin:/opt/homebrew/bin:...:/usr/bin`), so Homebrew's python wins over the Xcode one. A tool installed elsewhere (pyenv, nvm, a corporate python) is invisible to borg unless `BORG_PATH_PREFIX` names its bin directory.
+   - `neovim` is optional. `borg setup` offers to install it.
+   - The Claude Code CLI must be signed in: `borg doctor` makes a real headless `claude -p` call, and `borg scan` (step 3) calls `claude` too. The account needs Opus at `xhigh` effort, plus Sonnet and Haiku (see "Model tiers" at the end of this section).
+   - A container runtime, only if you will use `drone` (devcontainers); borg itself runs without one. The code calls `docker` and nothing else, so Docker Desktop and OrbStack work as they are, and Podman works through its `docker` compatibility. Podman's VM does not start at login: run `podman machine start` after every reboot, before `drone up`.
+
+1. Clone the repositories. borg builds its plugin mirror into `claude-plugins` under the workspace root, which is `~/dev` unless `BORG_ORCHESTRATOR_ROOT` says otherwise, so keep both public clones in `~/dev`. The dotfiles repository is private, and the clone must be at or after noah-goodrich/dotfiles#31: an older installer aborts when `~/.claude/settings.json` does not exist, which is the case on a fresh machine.
 
 ```
 mkdir -p ~/dev
@@ -46,21 +71,52 @@ git clone https://github.com/noah-goodrich/borg-collective \
   ~/dev/borg-collective
 git clone https://github.com/noah-goodrich/claude-plugins \
   ~/dev/claude-plugins
+git clone https://github.com/noah-goodrich/dotfiles \
+  ~/.config/dotfiles
 ```
 
-2. Run `./install.sh` from inside the borg-collective checkout. It installs the `borg` and `drone` CLIs, the hooks, skills and agents, and the launchd agents, and it runs `borg setup`. It ends by offering to install the Claude Code plugin; answer `N`, because the marketplace is not registered yet. If it warns that `~/.local/bin` or `~/.claude/bin` is not on `PATH`, ask the person before editing their shell profile.
+2. The dotfiles. Have the person run `bash ~/.config/dotfiles/install.sh` themselves, as section 4, step 0 describes (it types into every tmux pane, so never from a session's own pane). Because `claude` is installed, it also registers the `noah-local` marketplace from `~/dev/claude-plugins` and installs every plugin in it, borg-collective included. Then do only the identity steps of the dotfiles repository's own `docs/work-machine-setup.md`: the machine's git email in `~/.gitconfig.local`, and on a work machine its `NEXUS_HOST` Keychain entry. Skip that guide's pull and installer steps, which steps 1 and 2 here already cover. Secrets go in the Keychain, with the service name equal to the environment variable that the dotfiles' `zsh/secrets.zsh` exports. borg itself reads none of those secrets. Store an Anthropic key for SDK scripts as `ANTHROPIC_SDK_KEY`, never as `ANTHROPIC_API_KEY`: Claude Code uses `ANTHROPIC_API_KEY` when it is set, and would bill that key instead of the subscription. The dotfiles `CLAUDE.md` imports `~/.claude/borg-managed.md`, which only `borg setup` writes, so that import dangles harmlessly until step 3.
 
-3. Register the plugin mirror as a marketplace and install the plugin.
+3. Run `./install.sh` from inside the borg-collective checkout. Run it as `./install.sh` (it is a zsh script), never with `sh`. It does three things:
+
+   - It links `borg`, `drone`, `borg-notifyd`, `borg-vinculum-watch`, `borg-cortex-watch`, `borg-usage-watch` and `borg-memory-gate` into `~/.local/bin`, as symlinks into the checkout.
+   - It writes and loads the launchd agents into `~/Library/LaunchAgents/`: the notification daemon, the Cortex wake agent, the usage watch, the hourly reaper, the daily memory gate and the resume watcher, plus any `.plist.tmpl` extension templates in `~/.config/borg/extensions/launchd/`. It writes the PR watch too, but arms it only with `BORG_PR_WATCH_ENABLED=1`. Labels are `<prefix>.borg.<agent>`, where the prefix comes from `LAUNCHD_LABEL_PREFIX` or the first line of `~/.config/launchd-prefix`, and are plain `borg.<agent>` with neither. Extension labels are `<prefix>.<name>`, or `local.<name>` with no prefix.
+   - It runs `borg setup`, which can ask for a git identity and offer to install neovim (stop and ask the person what to answer, as section 1 says). `borg setup` copies `bin/` into `~/.claude/bin` (copies, so a later change to `bin/` needs another `borg setup`), writes `~/.claude/borg-managed.md` and `~/.config/borg/config.zsh`, rebuilds the plugin mirror in `~/dev/claude-plugins/borg-collective/`, and fills the registry from past Claude Code and Cortex sessions with `borg scan`. That scan also writes a one-line summary per repository by calling `claude` (Haiku), so it can take a few minutes on a machine with many past sessions.
+
+   Switches go on the same command line, for example `BORG_USAGE_WATCH=0 ./install.sh`. `BORG_USAGE_WATCH=0` leaves out the usage watch, which samples `claude -p "/usage"` every 60 to 120 seconds without calling a model, so it costs nothing. `BORG_RESUME_WATCH=0` leaves out the resume watcher. Never set `BORG_EVAL_SWEEP=1` on a work machine (section 5, the 0.9.14 update order).
+
+   When it does not find the plugin, it ends with "Install it now? [y/N]": answer `N` and do step 4. If it warns that `~/.local/bin` or `~/.claude/bin` is not on `PATH`, ask the person before editing their shell profile. The check reads the current shell, so the warning repeats until a new shell starts, even after the profile is fixed.
+
+4. Check the plugins:
+
+```
+claude plugin marketplace list
+claude plugin list
+```
+
+   `noah-local` should show `Source: Folder (.../dev/claude-plugins)`, and `borg-collective@noah-local` should be in the plugin list. If the marketplace is missing (the dotfiles installer ran before `claude` was installed), add it and install the plugin:
 
 ```
 claude plugin marketplace add ~/dev/claude-plugins
-claude plugin marketplace list
-claude plugin install borg-collective@<MARKETPLACE>
+claude plugin install borg-collective@noah-local
 ```
 
-   The marketplace name is the name in `~/dev/claude-plugins/.claude-plugin/marketplace.json` (`jq -r .name` on that file prints it) and it is what `marketplace list` shows for the new entry. Use that name for `<MARKETPLACE>`.
+   The marketplace name is the `name` in `~/dev/claude-plugins/.claude-plugin/marketplace.json`; it is `noah-local`, the name the dotfiles installer hard-codes.
 
-4. Restart any open Claude Code session, then go to section 6.
+   Personal skills ship as plugins, not as folders dropped into `~/.claude/skills`: public ones in `claude-plugins` (`noah-local`), employer-specific ones in the private `claude-plugins-private` repository (marketplace `noah-private`). The dotfiles installer does not register `noah-private`. On 2026-12-11 its manifest listed no plugins. Clone it and count:
+
+```
+git clone https://github.com/noah-goodrich/claude-plugins-private \
+  ~/dev/claude-plugins-private
+jq '.plugins | length' \
+  ~/dev/claude-plugins-private/.claude-plugin/marketplace.json
+```
+
+   If the count is 0, stop here for this marketplace. Otherwise run `claude plugin marketplace add ~/dev/claude-plugins-private`, then `claude plugin install <name>@noah-private` for each plugin the manifest lists.
+
+5. Run section 6 and show the person its output. Then ask them to restart every open Claude Code session, this one last: a running session keeps the hooks and skills it loaded at start. After that, `borg link` shows the front page and `borg init` starts the Queen session.
+
+Model tiers. `borg init`, `borg claude` and `drone up` start `claude --model ${BORG_CLAUDE_MODEL:-opus} --effort ${BORG_CLAUDE_EFFORT:-xhigh}`; set those two variables to change the tier. The plugin's model guard (`hooks/borg-agent-model-guard.sh`) denies Agent spawns that are untyped, `general-purpose`, `Explore`, `Plan` or not on its allowed list, and the Workflow guard (`hooks/borg-workflow-model-guard.sh`) denies a Workflow script unless every `agent()` call names an allowed agent type or pins a Sonnet or Haiku model with a low, medium or high effort; it also denies a script it cannot parse. `BORG_AGENT_MODEL_GUARD=0` and `BORG_WORKFLOW_MODEL_GUARD=0` turn them off. Both guards skip the check, and so allow everything, when `python3` is not on `PATH`.
 
 ## 4. Existing machine: the normal upgrade
 
@@ -94,7 +150,7 @@ git -C <PLUGINS-2> pull --ff-only
 
    Omit the last line on a machine with no second local marketplace.
 
-c. Check what each plugin will load. A plugin from a local-folder marketplace (an entry's `Read from:` line points into a checkout on this machine) is read from its folder, so the pull in step b already updated it. `claude plugin update` is a no-op for these: it prints "read from its folder ... nothing to update. Edits there take effect at the next session start or /reload-plugins." Skip it for folder sources; step e restarts the sessions that apply the change. The marketplace checkout carries all of its plugins, and a release of the mirror can bump several at once, so check every plugin installed from each local-folder marketplace (for example `noah-personal@noah-private`), not only borg-collective:
+c. Check what each plugin will load. A plugin from a local-folder marketplace (an entry's `Read from:` line points into a checkout on this machine) is read from its folder, so the pull in step b already updated it. `claude plugin update` is a no-op for these: it prints "read from its folder ... nothing to update. Edits there take effect at the next session start or /reload-plugins." Skip it for folder sources; step e restarts the sessions that apply the change. The marketplace checkout carries all of its plugins, and a release of the mirror can bump several at once, so check every plugin installed from each local-folder marketplace (for example `<name>@noah-private`, when that marketplace lists any plugins), not only borg-collective:
 
 ```
 claude plugin list
@@ -114,7 +170,7 @@ d. Refresh what borg installs, right away, before anything else runs against the
 borg setup
 ```
 
-e. Restart every open Claude Code session and every open Cortex session. A running session keeps the hooks and skills it loaded at start, so it can report the new version while still running old code. A resumed conversation (`claude --resume` or `claude --continue`) loads the new instruction and skill files but keeps the old context. For a fresh conversation, start `claude` without a resume flag, or open a managed window with `borg init` or `drone up`.
+e. Restart every open Claude Code session and every open Cortex session. A running session keeps the hooks and skills it loaded at start, so it can report the new version while still running old code. A resumed conversation (`claude --resume` or `claude --continue`) loads the new instruction and skill files but keeps the old context. For a fresh conversation, start `claude` without a resume flag, or open a managed window with `borg init` or `drone up`. A session following this page asks the person to restart every other session now, runs step f and section 6 itself, and asks to be restarted last.
 
 f. Check the install with `borg doctor`, then read what it should show in section 6.
 
