@@ -112,8 +112,8 @@ def test_a_workflow_nested_agent_is_priced_and_counted_as_an_agent(tmp_path):
     (wf / "agent-1.meta.json").write_text('{"agentType": "workflow-subagent"}')
     found, agents = shell.find_session(tmp_path, "abc1")
     report = core.build_report(shell.load_session(found, agents))
-    # opus 1000 * 25 = 25,000 micro-USD; sonnet 2000 * 15 = 30,000 micro-USD
+    # opus 1000 * 20 = 20,000 micro-USD; sonnet 2000 * 10 = 20,000 micro-USD
     assert report["requests"] == {"main": 1, "agents": 1, "total": 2}
-    assert report["agents"]["cost"] == pytest.approx(0.03)
-    assert report["main"]["cost"] == pytest.approx(0.025)
+    assert report["agents"]["cost"] == pytest.approx(0.02)
+    assert report["main"]["cost"] == pytest.approx(0.02)
     assert report["agents"]["by_type"][0]["type"] == "workflow-subagent"

@@ -60,7 +60,7 @@ print((datetime.now() - timedelta(hours=float(sys.argv[1]))).strftime("%Y-%m-%d-
     [ "$status" -eq 2 ]
     [[ "$output" == *"idle 61 min"* ]] || false
     [[ "$output" == *"130K tokens"* ]] || false
-    [[ "$output" == *'$1.30 at list price'* ]] || false
+    [[ "$output" == *'$1.04 at list price'* ]] || false
     [[ "$output" == *"(2 h old)"* ]] || false
     [[ "$output" == *"/clear restores"* ]] || false
     [[ "$output" == *"/borg-link"* ]] || false

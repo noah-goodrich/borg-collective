@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from borg_core.spend.parse import SYNTHETIC, parse_ts
-from borg_core.spend.pricing import CACHE_TTL_S, rate_for
+from borg_core.spend.pricing import CACHE_TTL_S, PRICING_READ_ON, rate_for
 
 IDLE_LIMIT_S = CACHE_TTL_S
 CONTEXT_LIMIT_TOKENS = 120_000
@@ -105,7 +105,7 @@ def hold_message(found: Verdict, checkpoint_age: int | None) -> str:
         f"borg cold-return guard: this session sat idle {found.idle_s // 60} min, past the 1-hour cache, and carries "
         f"{found.context // 1000}K tokens of context.\n"
         f"Sending now rewrites that context: about ${found.cost_usd:.2f} at list price "
-        f"(stand-in rate: ${found.price_per_mtok:g} per MTok 1-hour cache write).\n"
+        f"(${found.price_per_mtok:g} per MTok 1-hour cache write, read {PRICING_READ_ON}).\n"
         f"Cheap path: /clear restores {where}, then /borg-link.\n"
         f"To continue anyway, send any prompt within {RESEND_WINDOW_S // 60} minutes.\n"
     )

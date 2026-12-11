@@ -1,8 +1,10 @@
-"""The one price table: per-MTok prices, every row with its source and the date it was checked.
+"""The one price table: per-MTok list prices, every row with its source and the date it was read.
 
-The rows are STAND-INS copied from the token-cost skill table (#563), not the 5.x list prices: checked against
-PRICING_SOURCE on PRICING_READ_ON and found stale (Opus 5.5 lists an $8 1-hour write, not $10). A follow-up PR
-replaces them. A price literal anywhere else in `borg_core/` is a defect: read `rate_for`.
+Rows are the 5.x list prices (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2) read from PRICING_SOURCE on PRICING_READ_ON.
+Keys match by family, so an older generation is priced at its 5.x successor's rate.
+Not modelled: Haiku 5.5's over-100K tier, and Fable 5.2's cache writes, which the page did not list and are taken
+at the standard 1.25x (5-minute) and 2x (1-hour) multipliers of its input price.
+A price literal anywhere else in `borg_core/` is a defect: read `rate_for`.
 `CACHE_TTL_S` is the 1-hour cache the cold-return guard's idle line is tied to.
 """
 
@@ -30,10 +32,10 @@ class Rate:
 
 
 RATES = (
-    ("opus", Rate(5, 25, 6.25, 10, 0.50)),
-    ("sonnet", Rate(3, 15, 3.75, 6, 0.30)),
-    ("haiku", Rate(1, 5, 1.25, 2, 0.10)),
-    ("fable", Rate(10, 50, 12.5, 20, 1)),
+    ("opus", Rate(4, 20, 5, 8, 0.20)),
+    ("sonnet", Rate(2, 10, 2.5, 4, 0.10)),
+    ("haiku", Rate(0.10, 0.50, 0.125, 0.20, 0.01)),
+    ("fable", Rate(8, 40, 10, 16, 0.20)),
 )
 
 

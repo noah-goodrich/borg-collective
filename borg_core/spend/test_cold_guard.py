@@ -18,7 +18,6 @@ import pytest
 from borg_core.spend import cold_guard, cold_guard_hook, pricing
 
 
-
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -79,7 +78,7 @@ def test_the_hold_message_is_four_lines_naming_idle_context_cost_age_and_the_che
     found = cold_guard.verdict([_line(83, read=186_000)], _now())
     message = cold_guard.hold_message(found, 7200)
     assert len(message.splitlines()) == 4
-    for part in ("83 min", "186K tokens", "$1.86 at list price", "(2 h old)", "/clear", "/borg-link", "10 minutes"):
+    for part in ("83 min", "186K tokens", "$1.49 at list price", "(2 h old)", "/clear", "/borg-link", "10 minutes"):
         assert part in message
 
 
@@ -140,7 +139,9 @@ def test_the_hook_holds_and_the_resend_passes(sandbox, monkeypatch, capsys):
     assert state.exists()
     assert _run(monkeypatch, _payload(transcript, prompt="reworded")) == 0
     assert not state.exists()
-    rows = [json.loads(row) for row in (sandbox / "state" / "borg" / "cold-guard.jsonl").read_text("utf-8").splitlines()]
+    rows = [
+        json.loads(row) for row in (sandbox / "state" / "borg" / "cold-guard.jsonl").read_text("utf-8").splitlines()
+    ]
     assert [row["event"] for row in rows] == ["hold", "pass"]
     assert rows[0]["context"] == 130_010 and rows[0]["idle_s"] >= 90 * 60
 
