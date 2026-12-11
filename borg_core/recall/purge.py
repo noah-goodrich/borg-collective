@@ -103,8 +103,16 @@ def _parse(argv: list[str]) -> argparse.Namespace | None:
     parser.add_argument("--all", action="store_true", dest="everything")
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    # Project directory names begin with "-" (``-Users-me-dev-x``), which argparse would read as a flag, so a value
+    # that follows --session or --project is glued on as ``--flag=value``.
+    glued: list[str] = []
+    for index, token in enumerate(argv):
+        if index > 0 and argv[index - 1] in {"--session", "--project"}:
+            glued[-1] = f"{argv[index - 1]}={token}"
+        else:
+            glued.append(token)
     try:
-        args = parser.parse_args(argv)
+        args = parser.parse_args(glued)
     except SystemExit:
         print(_USAGE, file=sys.stderr)
         return None
