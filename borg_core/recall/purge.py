@@ -122,6 +122,15 @@ def _parse(argv: list[str]) -> argparse.Namespace | None:
     return args
 
 
+def _closing_note(args: argparse.Namespace) -> str:
+    """The one line that says what a purge left alone, or an empty string."""
+    if args.everything:
+        return "the next sweep re-archives live transcripts unless BORG_TRANSCRIPT_ARCHIVE=0"
+    if args.session is not None and _live_session_exists(args.session):
+        return "Claude Code's own copy of this session is untouched and still on disk"
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI. Exit 0 on success (including nothing matched), 2 on bad usage or ``--all`` without ``--yes``."""
     args = _parse(sys.argv[1:] if argv is None else argv)
@@ -141,12 +150,9 @@ def main(argv: list[str] | None = None) -> int:
     for rel in removed if args.dry_run else []:
         print(archive.archive_dir() / rel)
     print(f"{verb} {len(removed)} archive names")
-    if args.dry_run:
-        return 0
-    if args.everything:
-        print("the next sweep re-archives live transcripts unless BORG_TRANSCRIPT_ARCHIVE=0")
-    elif args.session is not None and _live_session_exists(args.session):
-        print("Claude Code's own copy of this session is untouched and still on disk")
+    note = None if args.dry_run else _closing_note(args)
+    if note:
+        print(note)
     return 0
 
 
