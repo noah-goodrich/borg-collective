@@ -3,8 +3,9 @@
 UserPromptSubmit, main sessions only. Exit 2 holds the first prompt of a cold, large session (stderr is the message the
 user reads; Claude Code appends the original prompt); exit 0 lets it through. The decision is `cold_guard.verdict`.
 
-FAILS OPEN: `BORG_COLD_GUARD=0`, a subagent payload, a slash or bang prompt, a missing or garbled transcript, an empty
-tail, an unpriced model, an unwritable state directory and any crash all exit 0. A hold is only issued after its state
+FAILS OPEN: `BORG_COLD_GUARD=0` (the wrapper also honors `BORG_NO_SESSION_HOOKS=1`), a subagent payload, a slash or bang
+prompt, a missing or garbled transcript, an empty tail, an unpriced model, an unwritable state directory and any crash
+all exit 0. A hold is only issued after its state
 file is on disk, because without one the resend could never pass.
 
 State: `<state root>/cold-guard/<session_id>.json` records the hold; any prompt within RESEND_WINDOW_S of it passes.
@@ -35,7 +36,7 @@ def _tail(path: str) -> list[str]:
         size = handle.seek(0, os.SEEK_END)
         handle.seek(max(0, size - TAIL_BYTES))
         raw = handle.read().decode("utf-8", errors="replace")
-    lines = str.splitlines(raw)
+    lines = str.split(raw, "\n")  # not splitlines: U+2028 and friends can sit inside a JSON string
     return lines[1:] if size > TAIL_BYTES else lines
 
 
@@ -57,6 +58,16 @@ def _log(row: dict) -> None:
             handle.write(json.dumps(row, separators=(",", ":")) + "\n")
     except OSError:
         pass
+
+
+def _prune(directory: Path) -> None:
+    """Delete hold files past the resend window, so abandoned sessions leave nothing behind."""
+    for old in directory.glob("*.json"):
+        try:
+            if time.time() - old.stat().st_mtime > cold_guard.RESEND_WINDOW_S:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _held_at(state: Path) -> dict | None:
@@ -106,6 +117,7 @@ def run(payload: dict) -> int:
         "cost_usd": round(found.cost_usd, 4),
     }
     state.parent.mkdir(parents=True, exist_ok=True)
+    _prune(state.parent)
     state.write_text(json.dumps({"held_at": time.time(), "facts": facts}), encoding="utf-8")
     _log({"ts": datetime.isoformat(now), "event": "hold", "session_id": session, **facts})
     print(cold_guard.hold_message(found, _checkpoint_age(payload.get("cwd"), now)), end="", file=sys.stderr)
