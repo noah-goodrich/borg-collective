@@ -1322,6 +1322,24 @@ cmd_chores() {
     return 0
 }
 
+# borg recall archive [--quiet|--check]: sweep ~/.claude/projects transcripts into the hard-link archive (R1a of the past-session recall
+# directive). Thin wrapper over borg_core.recall.archive; exits non-zero on EXDEV. --check is the coverage canary (R1b): it
+# exits 1 with a warning when the last sweep missed a transcript or is over 24h old. BORG_TRANSCRIPT_ARCHIVE=0 disables both.
+# borg recall purge (R1c) removes archive names only (never ~/.claude/projects): borg_core.recall.purge owns the flags and exit codes.
+cmd_recall() {
+    case "${1:-}" in
+        archive)
+            if [[ "${2:-}" == "--check" && $# -eq 2 ]]; then
+                _borg_py borg_core.recall.canary
+            else
+                _borg_py borg_core.recall.archive "${@:2}"
+            fi
+            ;;
+        purge) _borg_py borg_core.recall.purge "${@:2}" ;;
+        *) die "usage: borg recall (archive [--quiet | --check] | purge --session <id> | --project <dir> | --all --yes)" ;;
+    esac
+}
+
 cmd_down() {
     info "Severing link to the Collective..."
 
@@ -1843,6 +1861,12 @@ EOF
             warn "Could not render the borg link document (exit $render_rc)${render_stderr:+: $render_stderr}" >&2
         fi
     fi
+    # R1b: ONE line when the transcript archive's coverage canary fires, nothing when healthy. It reads the canary's
+    # own output, never the document, so it neither adds a sweep nor changes this function's status. The canary exits 1
+    # when it fires, and its first line is the headline (example paths follow and are dropped here).
+    local canary_out=""
+    canary_out=$(_borg_py borg_core.recall.canary 2>/dev/null) || true
+    [[ -n "$canary_out" ]] && echo -e "  ${DIM}${canary_out%%$'\n'*}${NC}"
     echo ""
     # THE EXIT CODE CARRIES IT TOO. A caller that pipes or scripts `borg link --brief` cannot see the
     # stderr line; a non-zero status is the only signal it can act on, and "exited 0 having printed
@@ -2101,6 +2125,7 @@ typeset -ga _BORG_CORTEX_CLAUDE_ONLY=(
     "borg-dispatch-guard.sh|reads Claude /usage samples, which Cortex does not produce"
     "borg-workflow-model-guard.sh|guards Claude's Workflow tool; Cortex has no Workflow tool"
     "borg-memory-read-log.sh|logs reads of Claude project-memory paths; Cortex has no such memory"
+    "borg-transcript-archive.sh|sweeps Claude Code's ~/.claude/projects; Cortex sessions are not archived"
 )
 
 # Plugin hooks not yet registered for Cortex, as "<script>|<reason>" entries naming the work that adapts them. Empty
@@ -3943,6 +3968,7 @@ cmd_help() {
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
+    recall archive|purge  archive: hard-link every Claude Code transcript into borg's archive (--check warns if a sweep missed any; BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1). purge --session <id> | --project <dir> | --all --yes [--dry-run]: drop archive names only
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
@@ -4617,6 +4643,7 @@ case "${1:-help}" in
     resume)         cmd_resume "${@:2}" ;;
     canary)         cmd_canary "${@:2}" ;;
     chores)         cmd_chores "${@:2}" ;;
+    recall)         cmd_recall "${@:2}" ;;
     nanoprobes|np)  cmd_nanoprobes "${@:2}" ;;
     nanoprobe-log)  cmd_nanoprobe_log "${@:2}" ;;
     spend)          cmd_spend "${@:2}" ;;

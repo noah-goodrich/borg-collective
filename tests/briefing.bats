@@ -94,6 +94,11 @@ setup() {
 }
 EOF
 
+    # The transcript archive canary (R1b) fires on a missing stamp, so the sandbox starts with it off; the cases that
+    # drive it (below) switch it back on. CLAUDE_CONFIG_DIR is dropped so no case reads a real projects directory.
+    export BORG_TRANSCRIPT_ARCHIVE=0
+    unset CLAUDE_CONFIG_DIR
+
     # Default: stub claude to fail (simulates not-logged-in)
     cat > "$MOCK_BIN/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -807,4 +812,77 @@ EOF
     run cat "$PROMPT_FILE"
     [[ "$output" == *"NEXT ACTION: Build the synthetic widget (owner: mine)"* ]] || false
     [[ "$output" != *"nothing is ready"* ]] || false
+}
+
+# ── Transcript archive canary (R1b of the past-session recall directive) ──────
+
+_canary_fixture() {
+    export BORG_TRANSCRIPT_ARCHIVE=1
+    mkdir -p "$HOME/.claude/projects/-dev-a" "$XDG_STATE_HOME/borg/transcripts"
+    printf '{}\n' > "$HOME/.claude/projects/-dev-a/old.jsonl"
+    touch -t 202001010000 "$HOME/.claude/projects/-dev-a/old.jsonl"
+}
+
+@test "briefing: the canary adds one transcript archive line when a sweep missed a transcript" {
+    _canary_fixture
+    printf '{"version":1,"ts":%s}\n' "$(date +%s)" > "$XDG_STATE_HOME/borg/transcripts/.last-sweep.json"
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"transcript archive: 1 transcripts not archived, run borg recall archive"* ]] || false
+    [ "$(grep -c 'transcript archive:' <<<"$output")" -eq 1 ]
+    [[ "$output" != *"/.claude/projects/-dev-a/old.jsonl"* ]] || false
+}
+
+@test "briefing: the canary line says a missing stamp" {
+    _canary_fixture
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"transcript archive: no sweep on record, run borg recall archive"* ]] || false
+}
+
+@test "briefing: nothing is added when the archive is healthy" {
+    _canary_fixture
+    run "$BORG_CMD" recall archive --quiet
+    [ "$status" -eq 0 ]
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"transcript archive"* ]] || false
+}
+
+@test "briefing: nothing is added when the archive is switched off" {
+    _canary_fixture
+    export BORG_TRANSCRIPT_ARCHIVE=0
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"transcript archive"* ]] || false
+}
+
+@test "briefing: borg recall archive --check exits 1 with the headline, 0 and silent when healthy" {
+    _canary_fixture
+    run "$BORG_CMD" recall archive --check
+    [ "$status" -eq 1 ]
+    [[ "${lines[0]}" == "transcript archive: no sweep on record, run borg recall archive" ]] || false
+    run "$BORG_CMD" recall archive --quiet
+    [ "$status" -eq 0 ]
+    run "$BORG_CMD" recall archive --check
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "briefing: borg recall purge routes to the purge module: --session removes names, --all needs --yes" {
+    _canary_fixture
+    run "$BORG_CMD" recall archive --quiet
+    [ "$status" -eq 0 ]
+    [ -n "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
+    run "$BORG_CMD" recall purge --all
+    [ "$status" -eq 2 ]
+    [ -e "$XDG_STATE_HOME/borg/transcripts/.last-sweep.json" ]
+    run "$BORG_CMD" recall purge --session old --dry-run
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"would remove 1 archive names" ]] || false
+    run "$BORG_CMD" recall purge --session old
+    [ "$status" -eq 0 ]
+    [[ "${lines[0]}" == "removed 1 archive names" ]] || false
+    [ -f "$HOME/.claude/projects/-dev-a/old.jsonl" ]
+    [ -z "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
 }

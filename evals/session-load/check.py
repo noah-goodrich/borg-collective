@@ -23,8 +23,8 @@ from pathlib import Path
 # into the plugin's hooks.json (tests/session_load_floor.bats pins these against that file). Only the
 # events a headless `-p` session fires on its own are listed; Notification and the tool events need
 # a TTY or a tool call.
-# SessionStart is 3 since the arrival brief (matcher startup|resume): a headless `-p` session starts with source `startup`.
-AUTHORED_HOOKS = {"SessionStart": 3, "Stop": 3}
+# SessionStart is 4 since the transcript archive hook (matcher empty, #649); it was 3 with the arrival brief.
+AUTHORED_HOOKS = {"SessionStart": 4, "Stop": 3}
 PLUGIN_NAME = "borg-collective"
 
 
