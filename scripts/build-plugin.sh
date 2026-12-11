@@ -449,6 +449,15 @@ if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-precompact-checkpoint.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-precompact-checkpoint.sh"
 fi
 
+# borg-transcript-archive.sh (SessionStart, PreCompact, SessionEnd) starts the transcript archive sweep detached and returns
+# at once (past-session recall R1a, borg_core/recall/archive.py). Same shape as the precompact hook: copied as-is and
+# WITHOUT the "borg on PATH" guard, silent and fail-open. Fires in every session on the machine, which is intended: the
+# archive must see every transcript. BORG_TRANSCRIPT_ARCHIVE=0 disables it. tests/transcript_archive_hook.bats.
+_copy_if_changed "$HOOKS_SRC/borg-transcript-archive.sh" "$HOOKS_DST/borg-transcript-archive.sh" "hooks/borg-transcript-archive.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-transcript-archive.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-transcript-archive.sh"
+fi
+
 # borg-decision-gate.sh (Stop) is a thin wrapper like the two above: it finds borg_core, is copied WITHOUT the
 # "borg on PATH" guard, and is silent and fail-open on any miss. It blocks a final message that asks Noah to decide
 # as plain text when the turn made no AskUserQuestion call (once, never twice in a row), and passes a /borg-link
@@ -522,6 +531,16 @@ HOOKS_JSON='{
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-link-down.sh",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-transcript-archive.sh",
+            "timeout": 5
           }
         ]
       },
@@ -740,6 +759,11 @@ HOOKS_JSON='{
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-precompact-checkpoint.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-transcript-archive.sh",
+            "timeout": 5
           }
         ]
       }
@@ -850,6 +874,11 @@ HOOKS_JSON='{
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/borg-resume-hook.sh\" SessionEnd",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-transcript-archive.sh",
+            "timeout": 2
           }
         ]
       }
