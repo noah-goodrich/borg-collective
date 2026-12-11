@@ -1,6 +1,7 @@
 # Directive: Recall catalog design (R2)
 
-*Filed: 2026-12-10 · Status: Proposed · Parent: 2026-12-10-past-session-recall.md*
+*Parent plan: 2026-12-10-past-session-recall*
+*Filed: 2026-12-10 · Status: Proposed*
 
 *Revised 2026-12-11 after the scaling and cairn review.*
 
