@@ -41,7 +41,7 @@ borg chores run [--base <ref>] [-C <path>]
                          The hook borg-chores-gate.sh denies a
                          nanoprobe's first push once unless this ran.
                          BORG_CHORES_GATE=0 is off, =dry only logs.
-borg recall archive [--quiet]
+borg recall archive [--quiet | --check]
                          Hard-link every ~/.claude/projects *.jsonl and
                          *.jsonl.superseded-* into <state root>/transcripts/
                          as <relative path>@<inode>, never dropping an
@@ -51,6 +51,14 @@ borg recall archive [--quiet]
                          borg-transcript-archive.sh (SessionStart,
                          PreCompact, SessionEnd; detached). Layout and
                          stamp: borg_core/recall/archive.py docstring.
+                         --check runs the coverage canary instead of a
+                         sweep: exit 1 with a headline line plus up to 3
+                         example paths when a live transcript older than
+                         the stamp still has link count 1, or the stamp is
+                         over 24h old or missing; silent exit 0 when
+                         healthy or switched off. `borg link --brief`
+                         prints the headline as one line. See
+                         borg_core/recall/canary.py.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page

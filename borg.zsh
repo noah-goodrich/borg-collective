@@ -1322,12 +1322,19 @@ cmd_chores() {
     return 0
 }
 
-# borg recall archive [--quiet]: sweep ~/.claude/projects transcripts into the hard-link archive (R1a of the past-session recall
-# directive). Thin wrapper over borg_core.recall.archive; exits non-zero on EXDEV. BORG_TRANSCRIPT_ARCHIVE=0 disables it.
+# borg recall archive [--quiet|--check]: sweep ~/.claude/projects transcripts into the hard-link archive (R1a of the past-session recall
+# directive). Thin wrapper over borg_core.recall.archive; exits non-zero on EXDEV. --check is the coverage canary (R1b): it
+# exits 1 with a warning when the last sweep missed a transcript or is over 24h old. BORG_TRANSCRIPT_ARCHIVE=0 disables both.
 cmd_recall() {
     case "${1:-}" in
-        archive) _borg_py borg_core.recall.archive "${@:2}" ;;
-        *) die "usage: borg recall archive [--quiet]" ;;
+        archive)
+            if [[ "${2:-}" == "--check" && $# -eq 2 ]]; then
+                _borg_py borg_core.recall.canary
+            else
+                _borg_py borg_core.recall.archive "${@:2}"
+            fi
+            ;;
+        *) die "usage: borg recall archive [--quiet | --check]" ;;
     esac
 }
 
@@ -1852,6 +1859,12 @@ EOF
             warn "Could not render the borg link document (exit $render_rc)${render_stderr:+: $render_stderr}" >&2
         fi
     fi
+    # R1b: ONE line when the transcript archive's coverage canary fires, nothing when healthy. It reads the canary's
+    # own output, never the document, so it neither adds a sweep nor changes this function's status. The canary exits 1
+    # when it fires, and its first line is the headline (example paths follow and are dropped here).
+    local canary_out=""
+    canary_out=$(_borg_py borg_core.recall.canary 2>/dev/null) || true
+    [[ -n "$canary_out" ]] && echo -e "  ${DIM}${canary_out%%$'\n'*}${NC}"
     echo ""
     # THE EXIT CODE CARRIES IT TOO. A caller that pipes or scripts `borg link --brief` cannot see the
     # stderr line; a non-zero status is the only signal it can act on, and "exited 0 having printed
@@ -3953,7 +3966,7 @@ cmd_help() {
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
-    recall archive      Hard-link every Claude Code transcript into borg's archive (BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1)
+    recall archive      (--check: warn if the sweep missed any) Hard-link every Claude Code transcript into borg's archive (BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1)
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
