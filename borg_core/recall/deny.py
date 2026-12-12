@@ -151,6 +151,7 @@ def decide(payload: Any, env: dict[str, str] | None = None) -> int:
             override=override,
             env=env,
         )
+    # JUSTIFICATION: a logging failure must never undo a deny; swallow it and keep the deny.
     except Exception:  # pylint: disable=broad-exception-caught  # a logging failure must never undo a deny
         pass
     if override:
@@ -164,6 +165,7 @@ def main() -> int:
     try:
         # JUSTIFICATION: sys.stdin.read is the standard library's own stream, not a stranger's object graph.
         return decide(json.loads(sys.stdin.read()))  # pylint: disable=clean-arch-demeter
+    # JUSTIFICATION: a hook error must never crash the tool call it guards; fail open (allow) and exit 0.
     except Exception:  # pylint: disable=broad-exception-caught
         return 0
 

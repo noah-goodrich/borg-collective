@@ -111,6 +111,7 @@ def _append(path: Path, row: dict[str, Any]) -> None:
         pass
 
 
+# JUSTIFICATION: keyword-only fields of one log row; a wrapper type per event kind would add nothing.
 def log_event(  # pylint: disable=too-many-arguments
     ev: str,
     *,
@@ -138,6 +139,7 @@ def log_event(  # pylint: disable=too-many-arguments
     return row
 
 
+# JUSTIFICATION: keyword-only fields of one log row; a wrapper type per event kind would add nothing.
 def log_miss(  # pylint: disable=too-many-arguments
     kind: str,
     *,
@@ -180,6 +182,7 @@ def log_reworded(terms: str, **kwargs: Any) -> dict[str, Any]:
     return log_miss("reworded", subject=terms, **kwargs)
 
 
+# JUSTIFICATION: keyword-only fields of one log row; a wrapper type per event kind would add nothing.
 def log_deny(  # pylint: disable=too-many-arguments
     *,
     tool: str,
@@ -327,6 +330,7 @@ def _health(windowed: list[Pair]) -> dict[str, Any]:
     }
 
 
+# JUSTIFICATION: one pass over the log; each local is one metric the spec lists.
 def compute_stats(  # pylint: disable=too-many-locals
     events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None
 ) -> dict[str, Any]:
