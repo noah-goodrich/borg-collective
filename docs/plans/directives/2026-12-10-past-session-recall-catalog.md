@@ -3,9 +3,9 @@
 *Parent plan: 2026-12-10-past-session-recall*
 *Filed: 2026-12-10 · Status: Proposed*
 
-*Revised 2026-12-11 after the scaling and cairn review.*
+*Revised 2026-12-11 after the scaling and cairn review. Revised 2026-12-12 with Noah's decisions: `BORG_RECALL_DENY=0` ships, no keep-or-kill verdict, a retro for every miss, and the PR split.*
 
-**tl;dr** — The parent directive says what `borg recall` does but not how its database, sync and queries are built, how fast they must be, how the agent is made to use it, or how anyone will know whether it works. This document specifies all five. Adoption is hardwired: a PreToolUse hook denies hand-grepping of past transcripts and names the command, because cairn showed that nudges and prose never reach compliance. Bm25 ranking costs time in proportion to the most common query term, so broad single-word queries are refused and only the matched set is ranked; that step is unmeasured and gated by a bench. A briefing check and a daily verdict stop the catalog from going stale or dying silently, and a label loop grows the golden set from real misses.
+**tl;dr** — The parent directive says what `borg recall` does but not how its database, sync and queries are built, how fast they must be, how the agent is made to use it, or how anyone will know whether it works. This document specifies all five. Adoption is hardwired: a PreToolUse hook denies hand-grepping of past transcripts and names the command, because cairn showed that nudges and prose never reach compliance. Bm25 ranking costs time in proportion to the most common query term, so broad single-word queries are refused and only the matched set is ranked; that step is unmeasured and gated by a bench. A briefing check stops the catalog from going stale silently. There is no keep-or-kill verdict: four diagnostic numbers get a data review after a week, and every miss gets a retro that finds the root cause and fixes it by PR.
 
 ## Problem
 
@@ -49,7 +49,7 @@
 
 - `<state>` is `paths.state_root()`: `${XDG_STATE_HOME:-~/.local/state}/borg`. `<cache>` is a new `paths.cache_root()`: `${XDG_CACHE_HOME:-~/.cache}/borg`.
 - Deleting `recall.db` loses nothing. The next call rebuilds it from the archive.
-- The usage log is evidence for the adoption and retirement decisions. That is why it lives in state, not in the disposable catalog. `borg recall purge --all` removes it too.
+- The usage log is the evidence for the data review and the retros. That is why it lives in state, not in the disposable catalog. `borg recall purge --all` removes it too.
 
 ### Database
 
@@ -198,7 +198,7 @@ The agent will not choose `borg recall` by prose. Cairn's adoption by prose and 
   - Subagents and nanoprobes. The guard is scoped by `agent_type`, and main sessions carry none (see the `hooks/borg-chores-gate.sh` header). A payload with an `agent_type` passes.
   - `borg recall` itself. It reads the archive inside its own process, so no tool call names the path, and the hook never sees it.
   - Borg tooling. A command whose first word is `borg` or `drone` passes even when an argument names the path, as `borg recall purge` does.
-  - Anyone who needs the raw files, such as a session building transcript tooling (the base rate below includes those): `BORG_RECALL_DENY=0` turns the deny into a logged event. This switch is proposed.
+  - Anyone who needs the raw files, such as a session building transcript tooling (the base rate below includes those): `BORG_RECALL_DENY=0` turns the deny into a logged event. Noah approved the switch on 2026-12-12, so it ships. The hook reads it only from its own process environment, which is set when the session launches, and never from a prefix in the command text, so the agent cannot use it to bypass the block. An override is logged as a `deny` event with `override: true`.
 - **The PostToolUse nudge is dropped.** The parent's "nudges outnumber calls" trigger goes with it. A nudge is the mechanism cairn's post-mortem ruled out.
 - **Option E (prompt injection) is rejected as an adoption fix.** Cairn's SessionStart injection fired 98.9% of the time in July and produced no value. Firing is not the problem; the agent not acting on it is.
 - **The nanoprobe stays useful, as a multi-hop wrapper.** A question that needs several lookups (find the decision, then the PR it names) can run in a nanoprobe that calls `borg recall`. It is a wrapper over the command, not a substitute for it.
@@ -213,20 +213,23 @@ Cairn's ingestion stalled on 2026-07-09 and nothing noticed for weeks. The brief
 - **Zero-yield alarm:** a sync that read new bytes from a non-empty archive and extracted zero rows is a failure, not a no-op. It is the signature of the format drift the parent names.
 - Each line names the repair command, `borg recall rebuild`.
 
-### Keep or kill: a daily verdict
+### Data review: four numbers, no verdict
 
-Three keep-or-kill gates in cairn produced no kill decision, because nobody was asked. R2's verdict is delivered by `bin/borg-memory-gate`, the existing daily launchd gate that already reports unattended (`memory-gate.log` has PASS lines through 2026-12-11). It computes the pre-registered numbers from `usage.jsonl`, logs PASS, WARN or FAIL, and from week 4 puts the verdict in the briefing until a decision is recorded.
+There is no keep-or-kill verdict. Noah, 2026-12-12: "I don't think its a keep or kill verdict though - There is something here that we need to get working. If the current implementation isn't working, then we need to identify why and fix the bug or fill the gap." Cairn's three keep-or-kill gates produced no kill decision because nobody was asked; here the question is never whether to keep recall, only what to fix.
 
-- **Pre-registered numbers:** denies per week; recall calls after a deny; show-after-recall rate; deny-or-grep-after-recall rate.
-- **Organic is counted apart.** Every logged call carries an `origin`: `organic` (a main session), `eval`, `subagent` or `cron`. Only organic calls count toward a verdict.
+`bin/borg-memory-gate`, the existing daily launchd gate that already reports unattended (`memory-gate.log` has PASS lines through 2026-12-11), computes the four numbers from organic calls in `usage.jsonl` and reports them. It has no PASS, WARN or FAIL path and nothing can retire R2.
+
+- **Review after 7 days.** Noah: "I'd like to review with even just a week's worth of data." He reviews the numbers through `borg recall stats` and one briefing line, which appears 7 days after the first organic call and stays until he marks the review done.
+- **A failing number triggers a root-cause fix, never retirement.** A number below its reference value is a diagnostic: it says where to look, and the fix goes through a PR like a retro's.
+- **The four numbers:** denies per week; recall calls after a deny; show-after-recall rate; deny-or-grep-after-recall rate.
+- **Organic is counted apart.** Every logged call carries an `origin`: `organic` (a main session), `eval`, `subagent` or `cron`. Only organic calls count toward the four numbers.
 - **Base rate (rough):** 22 of 213 main sessions from 2026-11-12 to 2026-12-10 ran a Bash, Grep or Glob over the transcript JSONL, about 10% or 5 a week. The count includes sessions building transcript tooling, so it overstates the need.
-- **Proposed thresholds, for Noah to approve before R2 merges:**
-  - Denies per week: 2 or more, averaged over weeks 3 and 4. Under 2 means the need is below the base rate.
-  - Recall calls after a deny: at least 80% of denies are followed by a `borg recall` in the same session within 5 minutes. Under 50% means the deny message is failing, and the message is what gets fixed.
+- **Reference values, as diagnostics, not gates:**
+  - Denies per week: 2 or more. Under 2 means the need is below the base rate, or the hook is not firing.
+  - Recall calls after a deny: at least 80% of denies are followed by a `borg recall` in the same session within 5 minutes. Under 50% points at the deny message, and the message is what gets fixed.
   - Show-after-recall: at least 40% of queries are followed by a `show` of their own pointer.
   - Deny-or-grep-after-recall: at most 30% of queries are followed, in the same session, by a deny.
-  - **PASS** when all four hold at week 4. **WARN** when one fails: fix that piece, check again in 2 weeks. **FAIL** when denies per week stay under 1 for 8 weeks, or two or more numbers fail at week 8: the briefing asks Noah to retire R2, hook first.
-- A hook that denies zero times in a week with sessions running is itself a failure of the hook, not a sign that nobody needed it. The same verdict raises it as a WARN.
+- A hook that denies zero times in a week with sessions running is itself a failure of the hook, not a sign that nobody needed it. The review flags it for a root-cause fix.
 
 ### Performance budget
 
@@ -281,7 +284,7 @@ Every call appends one line to `usage.jsonl`. Nothing leaves the machine. Query 
 - Event types:
   - `query`;
   - `show` (the pointer, plus the call and rank it came from when the same session listed it);
-  - `deny` (the PreToolUse hook blocked a manual read of past transcripts; it records the tool, the session and the `agent`, never the denied command's contents);
+  - `deny` (the PreToolUse hook blocked a manual read of past transcripts; it records the tool, the session and the `agent`, never the denied command's contents; an override under `BORG_RECALL_DENY=0` is the same event with `override: true`);
   - `rewrite` (an in-place change was detected);
   - `rebuild`;
   - `refused` (a single term over 5% df was refused as too broad).
@@ -292,7 +295,7 @@ Every call appends one line to `usage.jsonl`. Nothing leaves the machine. Query 
 
 `borg recall stats [--weeks N]` reads the log, with no model, and prints:
 
-- **Adoption:** organic calls per week by agent, denies per week, and recall calls after a deny. These feed the daily verdict above, which replaces the parent's "adopt E at week 4, retire after 8 weeks" triggers.
+- **Adoption:** organic calls per week by agent, denies per week, and recall calls after a deny. These feed the data review above, which replaces the parent's "adopt E at week 4, retire after 8 weeks" triggers.
 - **Zero-hit rate:** queries with no result even after OR relaxation.
 - **Follow-through:** the share of queries followed by a `show` of one of their own pointers in the same session. The agent found something worth opening.
 - **Opened rank:** the mean reciprocal rank of opened pointers. A good ranker puts the opened card first.
@@ -313,20 +316,40 @@ These are implicit signals: they show where recall struggles, not whether an ans
 - **Real golden set:** `<state>/recall-eval/golden.jsonl`, private and never committed. It starts as the probe's 10 questions, each with expected pointers, and is graded by recall@5 and MRR. `borg recall eval` runs it locally because CI cannot see real transcripts. Results go to the eval history (`BORG_EVAL_HISTORY`) for trends with Wilson intervals.
 - **Invocation:** recall-shaped tasks in Claude Code and in Cortex, with only the always-loaded line. Should-fire cases are paired with near-misses, such as "search this repository's code", which should use `rg`. Reported as k/n with an interval.
 - **Answer probe:** a Haiku searcher answers each golden question. A script checks the expected key string (a PR number, a date, a setting) and the pointer. A Tier 3 judge is added only for a question no regex can grade.
-- **The golden set grows from real misses, through `/borg-recall-label`.** The set must reach at least 30 questions before anyone tunes ranking, per the hillclimbing rules. The loop is below.
-- **Regression gate:** a PR that changes the extractor or ranking must not lower recall@5 on either golden set. The private result goes in the PR body.
+- **The golden set grows from real misses, through the retro loop.** Each retro's fix PR adds a row, so the set fills with questions that actually failed. The retro loop is below.
+- **Regression gate:** a PR that changes the extractor or ranking must not lower recall@5 on either golden set. The private result goes in the PR body. It applies to every retro fix PR.
 
-### The label loop: `/borg-recall-label`
+### Retros: every miss gets a root cause
 
-Labeling must cost a few clicks, or the golden set stays at 10.
+Noah, 2026-12-12: "I would prefer if you were reviewing every time a direct call gets made for the data from the raw files or there's a db miss and a direct search finds the answer ... to trigger immediate retros with the root cause identified and immediately fixed via pr." This replaces `/borg-recall-label` and its human labelling: nobody labels a miss, the retro fixes it.
 
-- **Capture.** A miss is recorded into `<state>/recall-eval/misses.jsonl` (private, never committed) when a call has zero hits, when a second query follows within 2 minutes with no `show` between, or when a `deny` follows a `query` in the same session.
-- **Proposal.** For each miss, the card the agent eventually opened (`show`) or used in the same session is proposed as the answer. With none, there is no proposal.
-- **Prompt.** `borg link --brief` shows one line, `recall: N misses to label`, when 4 or more wait.
-- **Question.** The skill asks through AskUserQuestion in rounds of 4. Each question shows the original words, the date and repository, and how it missed. The options are the proposed card (Recommended), the next-best card, "not in history", and "bad question, drop".
-- **Write.** One pick writes one row to `golden.jsonl`, except "drop", which only closes the miss. Fields: `id`, `q` (the original words), `expect` (the chosen pointers, empty for "not in history"), `expect_none` (true for "not in history"), `key` (an optional regex for the answer probe, such as a PR number), `miss` (zero-hit, reworded or deny), `repo`, `labeled` (date).
-- **Re-grade.** After a round, the skill runs `borg recall eval`. A weekly launchd job runs it too. A briefing line appears only when recall@5 or MRR fell against the last run.
-- **Cap.** At most 8 misses are offered a week, two rounds. The rest wait.
+- **Triggers.** Each is written to `<state>/recall-eval/misses.jsonl` (private, never committed), with a `signature` that dedupes repeats of the same miss:
+  - a `deny`;
+  - an override under `BORG_RECALL_DENY=0`;
+  - a zero-hit query, even after OR relaxation;
+  - a reworded re-query: a second query within 2 minutes with no `show` between;
+  - a direct search that finds what recall missed: a `deny` or a hand-run search after a `query` in the same session, with the answer found.
+- **Start.** Same session, at turn end. Noah chose this on 2026-12-12 over a headless timer and over a Queen-spawned retro.
+  - A Stop hook sees an unreviewed miss from this session and has the session spawn a background retro nanoprobe.
+  - At most 2 retros per session, deduped by miss `signature`.
+  - Misses that never got a retro (Cortex, a closed session) show on `borg link` for the Queen.
+- **The retro.**
+  - Reproduce the miss.
+  - Classify the root cause: not archived; not indexed, or a stale sync; the extractor drops that content; tokenizing; ranked below the top 5; query terms; deny message unclear.
+  - Open a fix PR.
+  - Add a `golden.jsonl` row so the miss stays fixed. Fields: `id`, `q` (the original words), `expect` (the pointers that answered it), `key` (an optional regex for the answer probe, such as a PR number), `miss` (the trigger), `repo`, `retro` (date and PR).
+- **The regression gate applies to every fix PR.** No drop in recall@5 on either golden set. A retro may change the extractor or ranking when its PR passes the gate.
+- **Re-grade.** `borg recall eval` runs after each fix and weekly under launchd. A briefing line appears only when recall@5 or MRR fell against the last run.
+
+### Build order
+
+Five PRs, each acceptance criterion in exactly one. Numbers are the criteria below, counted from 1.
+
+- **R2a: schema and sync** (criteria 1-3).
+- **R2b: query and the CLI** (criteria 4-6), stacked on R2a.
+- **R2c: deny hook, usage and misses logs, `purge --all`** (criteria 8, 11), merged with R2b in the same release.
+- **R2d: freshness check, the turn-end retro trigger, the day-7 review line** (criteria 9, 10, 12).
+- **R2e: eval, golden sets and matched-set ranking** (criteria 7, 13).
 
 ## Acceptance criteria
 
@@ -339,14 +362,14 @@ Labeling must cost a few clicks, or the golden set stays at 10.
 - [ ] Matched-set ranking (b) passes its bench gate: top-5 parity with FTS5 bm25 on the golden set, and a lower time for a rare-AND-common query at 16 times than FTS5 rank (`california collect` took 9.73 ms). Verify: `borg recall bench` output in the PR. Until it passes, step 3 stays on FTS5 rank.
 - [ ] The PreToolUse hook denies main-session Bash, Grep, Glob and Read on transcript JSONL and the archive dir, with the exact `borg recall` command in the reason, and logs a `deny` event. It passes subagents, nanoprobes, `borg recall` itself and `borg`/`drone` commands. It is registered in `HOOKS_JSON`. Verify: hook tests for each case, plus `build-plugin.sh` diff.
 - [ ] The briefing shows the catalog check on a file-count gap, a stale sync, or a zero-row extraction from a non-empty archive, and shows nothing when healthy. Verify: tests, including a fixture extractor that yields zero rows.
-- [ ] `bin/borg-memory-gate` computes the four pre-registered numbers from organic calls only and logs a verdict. Verify: a test with mixed organic, eval, subagent and cron lines.
-- [ ] `usage.jsonl` gets `query`, `show`, `deny`, `refused`, `rewrite` and `rebuild` events, each call carrying `origin`. `borg recall stats` prints every metric listed above. `purge --all` removes the log. Verify: tests.
-- [ ] `/borg-recall-label` reads `misses.jsonl`, asks in rounds of 4 with the four options, writes one `golden.jsonl` row with the listed fields per pick, caps at 8 a week, and `borg link --brief` shows the line at 4 or more waiting. Verify: tests on the writer and the line, plus one live round pasted in the PR.
+- [ ] `bin/borg-memory-gate` computes the four numbers from organic calls only and reports them, with no PASS, WARN or FAIL kill path. A briefing line appears 7 days after the first organic call and stays until Noah marks the review done. Verify: a test with mixed organic, eval, subagent and cron lines, and a test that the line persists until marked.
+- [ ] `usage.jsonl` gets `query`, `show`, `deny`, `refused`, `rewrite` and `rebuild` events, each call carrying `origin`. `borg recall stats` prints every metric listed above. `purge --all` removes the log and `misses.jsonl`. Each retro trigger writes a `misses.jsonl` row with a `signature`. Verify: tests.
+- [ ] The retro loop runs on the misses criterion 11 writes. A Stop hook sees an unreviewed miss from its own session and has the session spawn a background retro nanoprobe, at most 2 per session and deduped by `signature`. Misses with no retro show on `borg link`. A retro reproduces the miss, classifies the root cause, opens a fix PR and adds a `golden.jsonl` row. Verify: tests on the Stop-hook trigger, the dedupe and the cap, plus one live retro PR linked in the PR.
 - [ ] `borg recall eval` grades the private golden set, prints recall@5 and MRR, and appends to the eval history. The invocation and answer harnesses are registered in `evals/ledger.json` with their tiers. Verify: a run pasted in the PR, plus the ledger check.
 
 ## Non-Goals
 
-- No ranking tuning until the golden set has at least 30 questions.
+- No ranking tuning outside a retro. A retro may change ranking when its fix PR passes the regression gate (no drop in recall@5 on either golden set). This replaces "no ranking tuning until the golden set has at least 30 questions", which conflicts with fixing a miss immediately.
 - No embeddings or vector index.
 - No full rebuild on the query path.
 - No usage data sent off the machine, and none in the disposable catalog.
@@ -372,8 +395,6 @@ Labeling must cost a few clicks, or the golden set stays at 10.
 ## Open items
 
 - **The R1b canary (#652) walks the tree inside the briefing.** It is a walk plus one `lstat` per transcript, measured at 123 to 149 ms on 1,658 transcripts. That is fine today, but it grows to an estimated 1.5 s by December 2027. Before then, the sweep (already detached) should write the unarchived count into its stamp, so the briefing reads one file. This goes in #652's follow-up issue, not a merge blocker.
-- **The thresholds in "Keep or kill" are proposed**, drawn from a rough base rate (22 of 213 sessions) that includes sessions building transcript tooling. Noah approves or changes them before R2 merges.
 - **The 80-times figures are linear extrapolation**, and matched-set ranking (b) is unmeasured. Both are marked so in the table and the acceptance criteria.
 - **The deny block is unverified in Cortex.** A live Cortex deny, with the exact command in the reason, is a follow-up before Cortex numbers count.
-- **`BORG_RECALL_DENY=0` is a proposed escape hatch** for sessions that build transcript tooling. The alternative is to run them in a subagent.
 - The retention policy from the parent is still due before December 2027. The catalog is 604 MB at a year's volume.
