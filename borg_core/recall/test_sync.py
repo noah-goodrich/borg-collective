@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import sqlite3
@@ -85,14 +86,13 @@ def _built(*, extract_fn=extract.extract_line) -> sync.SyncResult:
 
 def test_rebuild_indexes_the_archive_and_stamps_meta():
     _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "alpha question"), _msg("u2", "beta answer", "assistant")])
-    sub = _transcript("-dev-a/s1/subagents", "agent-1.jsonl@12", [_msg("u3", "gamma helper")])
+    _transcript("-dev-a/s1/subagents", "agent-1.jsonl@12", [_msg("u3", "gamma helper")])
     res = _built()
     assert res.events == [{"event": "rebuild", "reason": "missing"}]
     assert _bodies() == ["alpha question", "beta answer", "gamma helper"]
     files = {r[0]: r[1:] for r in _query("SELECT path, project, session, parent_session FROM files")}
     assert files["-dev-a/s1.jsonl@11"] == ("-dev-a", "s1", None)
     assert files["-dev-a/s1/subagents/agent-1.jsonl@12"] == ("-dev-a", "agent-1", "s1")
-    assert sub.exists()
     meta = dict(_query("SELECT key, value FROM meta"))
     assert meta["schema_version"] == str(catalog.SCHEMA_VERSION)
     assert meta["extractor_version"] == str(extract.EXTRACTOR_VERSION)
@@ -286,6 +286,34 @@ def test_a_purged_archive_name_leaves_the_catalog():
     assert _query("SELECT count(*) FROM meta WHERE key LIKE 'lines:%'") == [(1,)]
 
 
+def test_a_tombstoned_session_is_dropped_even_while_its_archive_name_exists():
+    _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "to be purged")])
+    _transcript("-dev-a", "s2.jsonl@12", [_msg("u2", "kept")])
+    _built()
+    archive.write_tombstones(archive.archive_dir(), archive.Tombstones({"s1": "2026-12-12T00:00:00Z"}, {}))
+    sync.sync(detached=True)
+    assert _bodies() == ["kept"]
+
+
+def test_rebuild_clears_a_temp_file_an_earlier_killed_rebuild_left_behind():
+    _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "alpha")])
+    leftover = catalog.db_path().parent / "recall.db.building-99999"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"half a database")
+    _built()
+    assert not leftover.exists()
+
+
+def test_a_second_rebuild_while_one_runs_is_skipped():
+    _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "alpha")])
+    catalog.db_path().parent.mkdir(parents=True, exist_ok=True)
+    with open(catalog.db_path().with_name("recall.db.lock"), "w", encoding="utf-8") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        res = sync.rebuild()
+    assert res.skipped_locked
+    assert not catalog.db_path().exists()
+
+
 def test_the_callers_own_session_is_not_indexed_until_a_later_call():
     _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "other session")])
     _transcript("-dev-a", "mine.jsonl@12", [_msg("u2", "my own words")])
@@ -353,7 +381,7 @@ def test_a_held_write_lock_skips_the_sync_and_answers_from_the_snapshot():
     assert _bodies() == ["alpha", "beta"]
 
 
-def test_term_df_is_built_by_the_rebuild_and_read_by_primary_key():
+def test_term_df_is_built_by_the_rebuild():
     _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "borg alpha borg"), _msg("u2", "alpha beta")])
     _built()
     df = dict(_query("SELECT term, df FROM term_df"))

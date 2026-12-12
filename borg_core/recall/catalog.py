@@ -82,9 +82,13 @@ def connect(path: Path, *, busy_timeout_ms: int = 100, wal: bool = True) -> sqli
     no -wal sidecar to carry across the rename.
     """
     conn = sqlite3.connect(path, timeout=busy_timeout_ms / 1000, isolation_level=None)
-    conn.execute("PRAGMA foreign_keys=ON")
-    if wal:
-        conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        if wal:
+            conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.Error:
+        conn.close()
+        raise
     return conn
 
 

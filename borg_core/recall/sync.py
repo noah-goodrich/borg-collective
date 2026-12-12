@@ -11,7 +11,10 @@ detached, after the sweep). The design is docs/plans/directives/2026-12-10-past-
               names the file in ``SyncResult.stale_paths`` and leaves it
     stop      at the deadline, between 200-row chunks, at a line boundary; ``files_pending`` counts what is left
 
-A trailing line without a newline is never indexed; ``indexed_bytes`` stops before it. The result record is
+A trailing line without a newline is never indexed; ``indexed_bytes`` stops before it. KNOWN LIMITS: a row is stored once
+per ``(uuid, part)``, so when a resumed session's copy of a line was skipped as a duplicate and the original file is
+later purged or rewritten, that line leaves the catalog until its copy is rewritten; and an append made only of skipped
+line types (tool results) trips ``zero_yield`` once, which the next sync that extracts a row clears. The result record is
 ``SyncResult``: ``events`` carries one ``{"event": "rewrite", ...}`` per rewrite and one ``{"event": "rebuild", ...}``
 per rebuild, so the CALLER logs them (R2b); this module writes no usage log.
 """
@@ -462,8 +465,9 @@ def rebuild(
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             return SyncResult(skipped_locked=True)
+        for stale in db.parent.glob(f"{db.name}.building-*"):
+            stale.unlink(missing_ok=True)
         tmp = db.with_name(f"{db.name}.building-{os.getpid()}")
-        tmp.unlink(missing_ok=True)
         res = SyncResult()
         try:
             conn = catalog.create(tmp, busy_timeout_ms=DETACHED_BUSY_MS, wal=False)
@@ -477,12 +481,15 @@ def rebuild(
                 Path(str(db) + suffix).unlink(missing_ok=True)
             os.replace(tmp, db)
         finally:
-            tmp.unlink(missing_ok=True)
+            for leftover in db.parent.glob(f"{db.name}.building-*"):
+                leftover.unlink(missing_ok=True)
     res.events.append({"event": "rebuild", "reason": reason})
     return res
 
 
 def _summary(res: SyncResult) -> str:
+    if res.skipped_locked:
+        return "skipped: another rebuild or writer holds the lock"
     head = f"rebuilt ({res.events[-1]['reason']}); " if any(e["event"] == "rebuild" for e in res.events) else ""
     rewrites = sum(1 for e in res.events if e["event"] == "rewrite")
     return f"{head}{res.rows_added} rows added from {res.files_changed} files, {rewrites} rewrites"

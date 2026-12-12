@@ -29,7 +29,9 @@ class Row(NamedTuple):
 
 
 def _tool_body(block: dict[str, Any]) -> str:
-    strings = [v for v in (block.get("input") or {}).values() if isinstance(v, str) and v.strip()]
+    tool_input = block.get("input")
+    values = tool_input.values() if isinstance(tool_input, dict) else []
+    strings = [v for v in values if isinstance(v, str) and v.strip()]
     return f"{block.get('name', '')} {' '.join(strings)}".strip()[:_TOOL_INPUT_CAP]
 
 

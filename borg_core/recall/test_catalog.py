@@ -146,6 +146,12 @@ def test_extract_skips_non_whitelisted_lines(obj):
     assert extract.extract_line(_line(obj)) == []
 
 
+def test_extract_survives_a_tool_use_with_a_non_dict_input():
+    block = {"type": "tool_use", "name": "X", "input": 5}
+    line = _line({"type": "assistant", "uuid": "a", "message": {"content": [block]}})
+    assert [r.body for r in extract.extract_line(line)] == ["X"]
+
+
 def test_extract_survives_garbage():
     assert extract.extract_line(b"not json\n") == []
     assert extract.extract_line(b"[1, 2]\n") == []
