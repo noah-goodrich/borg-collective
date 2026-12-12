@@ -58,6 +58,7 @@ def misses_path() -> Path:
 
 
 def now_iso() -> str:
+    """UTC now as ``YYYY-MM-DDTHH:MM:SSZ``."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
@@ -110,7 +111,7 @@ def _append(path: Path, row: dict[str, Any]) -> None:
         pass
 
 
-def log_event(
+def log_event(  # pylint: disable=too-many-arguments
     ev: str,
     *,
     session_id: str | None = None,
@@ -137,7 +138,7 @@ def log_event(
     return row
 
 
-def log_miss(
+def log_miss(  # pylint: disable=too-many-arguments
     kind: str,
     *,
     subject: str,
@@ -179,7 +180,7 @@ def log_reworded(terms: str, **kwargs: Any) -> dict[str, Any]:
     return log_miss("reworded", subject=terms, **kwargs)
 
 
-def log_deny(
+def log_deny(  # pylint: disable=too-many-arguments
     *,
     tool: str,
     target: str,
@@ -326,7 +327,9 @@ def _health(windowed: list[Pair]) -> dict[str, Any]:
     }
 
 
-def compute_stats(events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None) -> dict[str, Any]:
+def compute_stats(  # pylint: disable=too-many-locals
+    events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None
+) -> dict[str, Any]:
     """The spec's metrics over the last ``weeks`` weeks. Adoption and quality count ``organic`` rows only; ``origins``
     shows every origin so a flood of eval calls is visible."""
     now = time.time() if now is None else now
@@ -374,6 +377,7 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 
 
 def render_stats(stats: dict[str, Any]) -> str:
+    """The ``borg recall stats`` text for the dict ``compute_stats`` returns."""
     health = stats["health"]
     agents = ", ".join(f"{a} {n}" for a, n in sorted(stats["organic_queries_by_agent"].items())) or "none"
     origins = ", ".join(f"{o} {n}" for o, n in sorted(stats["origins"].items())) or "none"
@@ -405,10 +409,10 @@ def stats_text(weeks: int = 4, *, path: Path | None = None, now: float | None = 
 
 
 def main(argv: list[str] | None = None) -> int:
+    """``python3 -m borg_core.recall.usage stats [--weeks N]``; 2 on bad usage."""
     parser = argparse.ArgumentParser(prog="python3 -m borg_core.recall.usage")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-    stats = sub.add_parser("stats", help="print the usage metrics")
-    stats.add_argument("--weeks", type=int, default=4)
+    parser.add_argument("cmd", choices=["stats"], help="print the usage metrics")
+    parser.add_argument("--weeks", type=int, default=4)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.weeks < 1:
         print("borg recall stats: --weeks must be at least 1", file=sys.stderr)

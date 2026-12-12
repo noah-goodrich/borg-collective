@@ -59,7 +59,7 @@ def _mentions(text: str) -> bool:
         start = 0
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
-            run = rest.group(0) if rest else ""
+            run = rest[0] if rest else ""
             if "/memory/" not in run + "/":
                 return True
             start = at + len(needle)
@@ -116,6 +116,7 @@ def names_transcript(tool: str, tool_input: dict[str, Any], cwd: str | None = No
 
 
 def reason() -> str:
+    """The deny message: both ``borg recall`` commands, and how to turn the deny off for a whole session."""
     return (
         "Past session transcripts are not read by hand: use the catalog.\n"
         '  - Search:  borg recall "<terms>"\n'
@@ -150,18 +151,20 @@ def decide(payload: Any, env: dict[str, str] | None = None) -> int:
             override=override,
             env=env,
         )
-    except Exception:  # a logging failure must never turn a deny into an allow
+    except Exception:  # pylint: disable=broad-exception-caught  # a logging failure must never undo a deny
         pass
     if override:
         return 0
-    sys.stderr.write(f"borg recall: {tool} denied.\n{reason()}\n")
+    print(f"borg recall: {tool} denied.\n{reason()}", file=sys.stderr)
     return 2
 
 
 def main() -> int:
+    """Hook entry: the payload on stdin, exit 2 to deny, 0 otherwise (every error allows)."""
     try:
-        return decide(json.loads(sys.stdin.read()))
-    except Exception:
+        # JUSTIFICATION: sys.stdin.read is the standard library's own stream, not a stranger's object graph.
+        return decide(json.loads(sys.stdin.read()))  # pylint: disable=clean-arch-demeter
+    except Exception:  # pylint: disable=broad-exception-caught
         return 0
 
 
