@@ -59,3 +59,15 @@ _wait_for_stamp() {
     done
     [ -s "$XDG_STATE_HOME/borg/recall-archive.log" ]
 }
+
+@test "archive hook: the detached sync follows the sweep and builds the catalog from the new link" {
+    run "$HOOK"
+    [ "$status" -eq 0 ]
+    local db="$XDG_CACHE_HOME/borg/recall.db" i
+    for i in $(seq 1 50); do
+        [ -s "$db" ] && break
+        sleep 0.1
+    done
+    [ -s "$db" ]
+    [ -f "$STAMP" ]
+}
