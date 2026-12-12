@@ -155,8 +155,8 @@ def test_stats_metrics_from_a_hand_built_log() -> None:
     assert stats["zero_hit_rate"] == 0.25
     assert stats["follow_through"] == 0.25
     assert stats["opened_rank_mrr"] == 0.5
-    assert stats["reformulation"] == 0.5
-    assert stats["deny_after_recall"] == 0.25
+    assert stats["reformulation"] == 0.25
+    assert stats["deny_after_recall"] == 0.75
     health = stats["health"]
     assert health["p50_ms"] == 300 and health["p95_ms"] == 500
     assert health["deadline_rate"] == pytest.approx(1 / 5) and health["window_rate"] == pytest.approx(1 / 5)

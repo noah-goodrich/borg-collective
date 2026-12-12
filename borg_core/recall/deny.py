@@ -5,9 +5,11 @@ exit 2 with the reason on stderr denies, exit 0 allows. Every error allows.
 
 DENIED (main session only): a Bash, Grep, Glob or Read call whose command or path names a transcript, that is
 ``~/.claude/projects/**.jsonl`` (also under ``CLAUDE_CONFIG_DIR``) or anything in the archive dir ``<state>/transcripts/``.
-  - Bash: a segment that mentions one of those AND runs a reader or searcher (grep, rg, find, cat, jq, python, ...).
-    ``git`` and ``gh`` segments, and any command whose first word is ``borg`` or ``drone``, are never denied.
-  - A path under a ``memory`` directory is Claude Code's project memory, not a transcript, and is never denied.
+  - Bash: a command that mentions one of those AND runs a reader or searcher (grep, rg, find, cat, jq, python, ...).
+    ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
+    ``drone``, are never denied.
+  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
 
@@ -43,15 +45,15 @@ def _project_needles() -> tuple[str, ...]:
     return (".claude/projects", str(archive.source_root()), "CLAUDE_CONFIG_DIR}/projects", "CLAUDE_CONFIG_DIR/projects")
 
 
-def _archive_needles() -> tuple[str, ...]:
-    return ("borg/transcripts", str(archive.archive_dir()))
+def _archive_pattern() -> re.Pattern[str]:
+    """``borg/transcripts`` or the real archive dir, as a whole path component (not ``docs/borg/transcripts.md``)."""
+    return re.compile(f"(?:borg/transcripts|{re.escape(str(archive.archive_dir()))})(?![\\w.-])")
 
 
 def _mentions(text: str) -> bool:
     """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
-    for needle in _archive_needles():
-        if needle in text:
-            return True
+    if _archive_pattern().search(text):
+        return True
     for needle in _project_needles():
         start = 0
         while (at := text.find(needle, start)) != -1:
@@ -64,16 +66,20 @@ def _mentions(text: str) -> bool:
 
 
 def _bash_names_transcript(command: str) -> bool:
+    """True when the command, minus ``git``/``gh``/``echo``/``printf`` segments, names a transcript and runs a reader
+    somewhere (``cd ~/.claude/projects && cat x.jsonl`` and ``ls <dir> | xargs cat`` count). A ``$(`` or backtick keeps
+    a segment in, since it can run a reader inside an exempt command."""
     first = command.split(None, 1)[0] if command.strip() else ""
     if os.path.basename(first) in ("borg", "drone"):
         return False
+    kept = []
     for segment in _SEGMENT_SPLIT.split(command):
-        words = [w for w in _WORD_SPLIT.split(segment) if w]
-        if not words or os.path.basename(words[0]) in EXEMPT_FIRST_WORDS:
-            continue
-        if _mentions(segment) and any(os.path.basename(w) in READERS for w in words):
-            return True
-    return False
+        words = _WORD_SPLIT.split(segment.strip())
+        exempt = os.path.basename(words[0]) in EXEMPT_FIRST_WORDS and "$(" not in segment and "`" not in segment
+        if not exempt:
+            kept.append(segment)
+    text = " ".join(kept)
+    return _mentions(text) and any(os.path.basename(w) in READERS for w in _WORD_SPLIT.split(text))
 
 
 def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool:
@@ -87,7 +93,7 @@ def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool
     for candidate in candidates:
         if not _mentions(candidate):
             continue
-        if search or archive.is_transcript(Path(candidate).name) or any(n in candidate for n in _archive_needles()):
+        if search or archive.is_transcript(Path(candidate).name) or _archive_pattern().search(candidate):
             return True
     return False
 
@@ -100,9 +106,9 @@ def names_transcript(tool: str, tool_input: dict[str, Any], cwd: str | None = No
     if tool == "Read":
         value = tool_input.get("file_path")
         return value if isinstance(value, str) and _path_names_transcript(value, cwd, search=False) else None
-    keys = ("path", "glob") if tool == "Grep" else ("path", "pattern")
-    for key in keys:
-        value = tool_input.get(key)
+    # A search with no path runs in the cwd, which may itself sit under the projects directory.
+    values = [tool_input.get("path") or cwd, tool_input.get("glob" if tool == "Grep" else "pattern")]
+    for value in values:
         if isinstance(value, str) and value and _path_names_transcript(value, cwd, search=True):
             return value
     return None

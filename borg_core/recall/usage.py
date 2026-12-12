@@ -147,10 +147,10 @@ def log_miss(
     agent_type: str | None = None,
     origin: str | None = None,
     env: Mapping[str, str] | None = None,
-    normalized: str | None = None,
 ) -> dict[str, Any]:
     """Append one ``misses.jsonl`` row. ``subject`` is the terms (zero_hit, reworded) or the denied command or path
-    (deny, override); ``normalized`` overrides the text the signature hashes (the hook passes the matched path)."""
+    (deny, override). The signature hashes the kind plus the sorted lowercase terms, or the whitespace-collapsed
+    command or path."""
     if kind not in MISS_KINDS:
         raise ValueError(f"unknown miss kind {kind!r}; expected one of {MISS_KINDS}")
     is_query = kind in ("zero_hit", "reworded")
@@ -163,7 +163,7 @@ def log_miss(
         "cwd": cwd,
         "terms" if is_query else "target": subject[:limit],
         "origin": origin or detect_origin(env, agent_type),
-        "signature": signature(kind, normalized if normalized is not None else normalize_terms(subject)),
+        "signature": signature(kind, normalize_terms(subject) if is_query else " ".join(subject.split())),
     }
     _append(misses_path(), row)
     return row
@@ -187,8 +187,6 @@ def log_deny(
     transcript_path: str = "",
     cwd: str = "",
     override: bool = False,
-    agent_type: str | None = None,
-    normalized: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> None:
     """The hook's one call: a ``deny`` event (never the command's text) and a misses row (the text, for the retro)."""
@@ -198,7 +196,6 @@ def log_deny(
     log_event(
         "deny",
         session_id=session_id,
-        agent_type=agent_type,
         agent=detect_agent(env, transcript_path),
         env=env,
         **fields,
@@ -209,8 +206,6 @@ def log_deny(
         session_id=session_id,
         transcript_path=transcript_path,
         cwd=cwd,
-        agent_type=agent_type,
-        normalized=normalized,
         env=env,
     )
 

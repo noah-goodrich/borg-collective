@@ -47,6 +47,9 @@ JSONL = "~/.claude/projects/-Users-me-dev-x/abc.jsonl"
         ("Bash", {"command": "python3 -c \"open('/Users/me/.claude/projects/-x/s.jsonl')\""}),
         ("Bash", {"command": "ls ~/.claude/projects && grep x ~/.claude/projects/-x/s.jsonl"}),
         ("Bash", {"command": "rg x ~/.local/state/borg/transcripts"}),
+        ("Bash", {"command": "cd ~/.claude/projects && cat -x/s.jsonl"}),
+        ("Bash", {"command": "ls ~/.claude/projects | xargs cat"}),
+        ("Bash", {"command": "echo $(cat ~/.claude/projects/-x/s.jsonl)"}),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/s.jsonl"}),
         ("Read", {"file_path": "~/.local/state/borg/transcripts/-x/s.jsonl@123"}),
         ("Grep", {"pattern": "cairn", "path": "/Users/me/.claude/projects"}),
@@ -65,7 +68,7 @@ def test_main_session_call_naming_a_transcript_is_denied_with_the_commands(
     assert "borg recall show <pointer>" in err
 
 
-def test_the_configured_source_root_and_the_real_archive_dir_are_denied(tmp_path: Path) -> None:
+def test_the_configured_source_root_and_the_real_archive_dir_are_denied() -> None:
     source = archive.source_root() / "-x" / "s.jsonl"
     assert deny.decide(_payload("Read", {"file_path": str(source)})) == 2
     assert deny.decide(_payload("Bash", {"command": f"head {archive.archive_dir()}/-x/s.jsonl@9"})) == 2
@@ -83,6 +86,7 @@ def test_the_configured_source_root_and_the_real_archive_dir_are_denied(tmp_path
         ("Bash", {"command": "rm -f ~/.claude/projects/-x/old.txt"}),
         ("Bash", {"command": "grep -r foo ~/.claude/projects/-x/memory/"}),
         ("Bash", {"command": "grep -r foo src/"}),
+        ("Bash", {"command": "cat docs/borg/transcripts.md"}),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/memory/MEMORY.md"}),
         ("Read", {"file_path": "/Users/me/dev/repo/README.md"}),
         ("Grep", {"pattern": "x", "path": "/Users/me/.claude/projects/-x/memory"}),
@@ -101,6 +105,13 @@ def test_any_payload_with_an_agent_type_passes_and_logs_nothing(agent_type: str)
     payload = _payload("Bash", {"command": f"grep a {JSONL}"}, agent_type=agent_type)
     assert deny.decide(payload) == 0
     assert _rows(usage.usage_path()) == []
+
+
+def test_a_search_with_no_path_checks_the_cwd(_env: Path) -> None:
+    under = str(archive.source_root() / "-x")
+    assert deny.decide(_payload("Glob", {"pattern": "**/*.jsonl"}, cwd=under)) == 2
+    assert deny.decide(_payload("Grep", {"pattern": "x"}, cwd=under)) == 2
+    assert deny.decide(_payload("Grep", {"pattern": "x"}, cwd="/Users/me/dev/repo")) == 0
 
 
 def test_non_dict_payload_and_malformed_input_allow() -> None:
