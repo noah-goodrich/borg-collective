@@ -82,6 +82,18 @@ def test_state_root_treats_blank_xdg_state_home_as_unset(state_env, monkeypatch)
     assert paths.state_root() == state_env / ".local" / "state" / "borg"
 
 
+def test_cache_root_derives_default_from_home(state_env, monkeypatch):
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    assert paths.cache_root() == state_env / ".cache" / "borg"
+
+
+def test_cache_root_honours_xdg_cache_home_and_treats_blank_as_unset(state_env, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(state_env / "xc"))
+    assert paths.cache_root() == state_env / "xc" / "borg"
+    monkeypatch.setenv("XDG_CACHE_HOME", "")
+    assert paths.cache_root() == state_env / ".cache" / "borg"
+
+
 # ── operational_file: the reader-side dual lookup (expand phase) ─────────────────────────────────
 
 

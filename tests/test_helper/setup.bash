@@ -12,6 +12,7 @@ setup_temp_dirs() {
     export HOME="$BORG_TEST_HOME"
     export XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/config"
     export XDG_STATE_HOME="${BATS_TEST_TMPDIR}/state"
+    export XDG_CACHE_HOME="${BATS_TEST_TMPDIR}/cache"
     export XDG_DATA_HOME="${BATS_TEST_TMPDIR}/data"
     # The orchestrator root defaults to "$HOME/dev", which the HOME line above already sandboxes. A
     # value EXPORTED by the invoking shell beats that default and points every case at a directory

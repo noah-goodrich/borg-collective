@@ -64,6 +64,15 @@ def state_root() -> Path:
     return Path(xdg) / "borg"
 
 
+def cache_root() -> Path:
+    """Resolve the machine-local cache root: `${XDG_CACHE_HOME:-$HOME/.cache}/borg`. Disposable data only.
+
+    A blank XDG_CACHE_HOME is treated as unset, same as state_root().
+    """
+    xdg = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(xdg) / "borg"
+
+
 def operational_file(name: str) -> Path:
     """Resolve an operational file for READING: the state root's copy if it exists, else the old
     config-dir location (`borg_dir() / name`).
