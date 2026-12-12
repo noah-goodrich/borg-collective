@@ -149,7 +149,7 @@ EOF
     local tmp="$HOOKS_JSON.old"
     jq '.hooks.PreToolUse |= map(select(.hooks[0].command | endswith("borg-agent-model-guard.sh") | not))' \
         "$HOOKS_JSON" > "$tmp" && mv "$tmp" "$HOOKS_JSON"
-    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 25 ]
+    [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 26 ]
     _register
     [ "$status" -eq 0 ]
     [ "$(jq '[.hooks[][] | .hooks[]] | length' "$HOOKS_JSON")" -eq 27 ]

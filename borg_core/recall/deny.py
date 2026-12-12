@@ -139,7 +139,7 @@ def decide(payload: Any, env: dict[str, str] | None = None) -> int:
     if target is None:
         return 0
     override = env.get(ENV_SWITCH) == "0"
-    transcript = payload.get("transcript_path") if isinstance(payload.get("transcript_path"), str) else ""
+    transcript: str = payload["transcript_path"] if isinstance(payload.get("transcript_path"), str) else ""
     try:
         usage.log_deny(
             tool=tool,
