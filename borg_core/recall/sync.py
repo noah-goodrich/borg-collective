@@ -111,6 +111,12 @@ def _load_dirs(conn: sqlite3.Connection) -> dict[str, int]:
     return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, int)} if isinstance(raw, dict) else {}
 
 
+def _is_archive_name(name: str) -> bool:
+    """``<source name>@<inode>``: an archive link, as opposed to a temp name or a sidecar such as ``.last-sweep.json``."""
+    source, sep, inode = name.rpartition("@")
+    return bool(sep) and inode.isdigit() and archive.is_transcript(source)
+
+
 def _list_dir(root: Path, rel: str, state: dict[str, int], found: list[str]) -> list[str]:
     """List one directory: record its mtime (taken before the listing), collect transcripts, return new subdirs."""
     full = root / rel if rel else root
@@ -122,7 +128,7 @@ def _list_dir(root: Path, rel: str, state: dict[str, int], found: list[str]) -> 
             if entry.is_dir(follow_symlinks=False):
                 if child not in state:
                     new_dirs.append(child)
-            elif archive.is_transcript(entry.name) and not entry.name.startswith(".tmp-"):
+            elif _is_archive_name(entry.name):
                 found.append(child)
     return new_dirs
 
