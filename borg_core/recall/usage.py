@@ -263,6 +263,69 @@ def _share(num: int, den: int) -> float | None:
     return None if den == 0 else num / den
 
 
+Pair = tuple[dict[str, Any], float]
+
+
+def _is_real_deny(event: dict[str, Any]) -> bool:
+    return event["ev"] == "deny" and not event.get("override")
+
+
+def _query_outcomes(event: Pair, later: list[Pair]) -> dict[str, bool]:
+    """What happened after one query, from the same session's later events."""
+    row, t = event
+    hits = [h for h in row.get("hits", []) if isinstance(h, str)]
+    nxt = next(((e, t2) for e, t2 in later if e["ev"] in ("query", "show")), None)
+    return {
+        "zero_hit": row.get("matches") == 0,
+        "followed": any(e["ev"] == "show" and e.get("pointer") in hits for e, _t2 in later),
+        "deny_after_recall": any(_is_real_deny(e) for e, _t2 in later),
+        "reformulated": bool(nxt and nxt[0]["ev"] == "query" and nxt[1] - t <= REFORMULATION_SECONDS),
+    }
+
+
+def _session_metrics(by_session: dict[str, list[Pair]]) -> tuple[dict[str, int], list[float]]:
+    counts = {"recall_after_deny": 0, "zero_hit": 0, "followed": 0, "reformulated": 0, "deny_after_recall": 0}
+    reciprocal: list[float] = []
+    for session_events in by_session.values():
+        for index, (event, t) in enumerate(session_events):
+            later = session_events[index + 1 :]
+            recalled = any(e["ev"] == "query" and t2 - t <= RECALL_AFTER_DENY_SECONDS for e, t2 in later)
+            if _is_real_deny(event) and recalled:
+                counts["recall_after_deny"] += 1
+            if event["ev"] == "query":
+                for key, hit in _query_outcomes((event, t), later).items():
+                    counts[key] += hit
+            rank = event.get("rank")
+            if event["ev"] == "show" and isinstance(rank, int) and rank >= 1:
+                reciprocal.append(1 / rank)
+    return counts, reciprocal
+
+
+def _health(windowed: list[Pair]) -> dict[str, Any]:
+    """Timings and index health over every origin."""
+    all_queries = [e for e, _t in windowed if e["ev"] == "query"]
+    totals = [
+        float(e["ms"]["total"])
+        for e in all_queries
+        if isinstance(e.get("ms"), dict) and isinstance(e["ms"].get("total"), (int, float))
+    ]
+    stale = [
+        int(e["index"]["stale_files"])
+        for e in all_queries
+        if isinstance(e.get("index"), dict) and isinstance(e["index"].get("stale_files"), int)
+    ]
+    return {
+        "p50_ms": _pct(totals, 0.5),
+        "p95_ms": _pct(totals, 0.95),
+        "deadline_rate": _share(sum(1 for e in all_queries if e.get("deadline")), len(all_queries)),
+        "window_rate": _share(sum(1 for e in all_queries if e.get("window")), len(all_queries)),
+        "stale_files_max": max(stale) if stale else 0,
+        "rewrites": sum(1 for e, _t in windowed if e["ev"] == "rewrite"),
+        "refused": sum(1 for e, _t in windowed if e["ev"] == "refused"),
+        "rebuilds": sum(1 for e, _t in windowed if e["ev"] == "rebuild"),
+    }
+
+
 def compute_stats(events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None) -> dict[str, Any]:
     """The spec's metrics over the last ``weeks`` weeks. Adoption and quality count ``organic`` rows only; ``origins``
     shows every origin so a flood of eval calls is visible."""
@@ -275,54 +338,18 @@ def compute_stats(events: Iterable[dict[str, Any]], *, weeks: int = 4, now: floa
         origins[str(event.get("origin", "organic"))] += 1
     organic = [(e, t) for e, t in windowed if e.get("origin", "organic") == "organic"]
 
-    by_session: dict[str, list[tuple[dict[str, Any], float]]] = defaultdict(list)
+    by_session: dict[str, list[Pair]] = defaultdict(list)
     for pair in organic:
         by_session[str(pair[0].get("session_id", "unknown"))].append(pair)
 
     queries = [(e, t) for e, t in organic if e["ev"] == "query"]
-    denies = [(e, t) for e, t in organic if e["ev"] == "deny" and not e.get("override")]
+    denies = [(e, t) for e, t in organic if _is_real_deny(e)]
     by_agent: dict[str, int] = defaultdict(int)
     for event, _t in queries:
         by_agent[str(event.get("agent", "claude"))] += 1
 
-    recall_after_deny = followed = reformulated = deny_after_recall = zero_hit = 0
-    reciprocal: list[float] = []
-    for session_events in by_session.values():
-        for index, (event, t) in enumerate(session_events):
-            later = session_events[index + 1 :]
-            if event["ev"] == "deny" and not event.get("override"):
-                if any(e["ev"] == "query" and t2 - t <= RECALL_AFTER_DENY_SECONDS for e, t2 in later):
-                    recall_after_deny += 1
-            if event["ev"] != "query":
-                continue
-            if event.get("matches") == 0:
-                zero_hit += 1
-            hits = [h for h in event.get("hits", []) if isinstance(h, str)]
-            opened = [e for e, _t2 in later if e["ev"] == "show" and e.get("pointer") in hits]
-            if opened:
-                followed += 1
-            if any(e["ev"] == "deny" and not e.get("override") for e, _t2 in later):
-                deny_after_recall += 1
-            nxt = next(((e, t2) for e, t2 in later if e["ev"] in ("query", "show")), None)
-            if nxt and nxt[0]["ev"] == "query" and nxt[1] - t <= REFORMULATION_SECONDS:
-                reformulated += 1
-        for event, _t in session_events:
-            if event["ev"] == "show":
-                rank = event.get("rank")
-                if isinstance(rank, int) and rank >= 1:
-                    reciprocal.append(1 / rank)
-
-    totals = [
-        float(e["ms"]["total"])
-        for e, _t in windowed
-        if e["ev"] == "query" and isinstance(e.get("ms"), dict) and isinstance(e["ms"].get("total"), (int, float))
-    ]
-    all_queries = [e for e, _t in windowed if e["ev"] == "query"]
-    stale = [
-        int(e["index"]["stale_files"])
-        for e in all_queries
-        if isinstance(e.get("index"), dict) and isinstance(e["index"].get("stale_files"), int)
-    ]
+    counts, reciprocal = _session_metrics(by_session)
+    health = _health(windowed)
     return {
         "weeks": weeks,
         "origins": dict(origins),
@@ -330,22 +357,13 @@ def compute_stats(events: Iterable[dict[str, Any]], *, weeks: int = 4, now: floa
         "organic_queries_by_agent": dict(by_agent),
         "denies_per_week": len(denies) / weeks,
         "overrides": sum(1 for e, _t in organic if e["ev"] == "deny" and e.get("override")),
-        "recall_after_deny": _share(recall_after_deny, len(denies)),
-        "zero_hit_rate": _share(zero_hit, len(queries)),
-        "follow_through": _share(followed, len(queries)),
+        "recall_after_deny": _share(counts["recall_after_deny"], len(denies)),
+        "zero_hit_rate": _share(counts["zero_hit"], len(queries)),
+        "follow_through": _share(counts["followed"], len(queries)),
         "opened_rank_mrr": (sum(reciprocal) / len(reciprocal)) if reciprocal else None,
-        "reformulation": _share(reformulated, len(queries)),
-        "deny_after_recall": _share(deny_after_recall, len(queries)),
-        "health": {
-            "p50_ms": _pct(totals, 0.5),
-            "p95_ms": _pct(totals, 0.95),
-            "deadline_rate": _share(sum(1 for e in all_queries if e.get("deadline")), len(all_queries)),
-            "window_rate": _share(sum(1 for e in all_queries if e.get("window")), len(all_queries)),
-            "stale_files_max": max(stale) if stale else 0,
-            "rewrites": sum(1 for e, _t in windowed if e["ev"] == "rewrite"),
-            "refused": sum(1 for e, _t in windowed if e["ev"] == "refused"),
-            "rebuilds": sum(1 for e, _t in windowed if e["ev"] == "rebuild"),
-        },
+        "reformulation": _share(counts["reformulated"], len(queries)),
+        "deny_after_recall": _share(counts["deny_after_recall"], len(queries)),
+        "health": health,
     }
 
 

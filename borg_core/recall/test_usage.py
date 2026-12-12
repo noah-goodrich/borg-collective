@@ -1,4 +1,4 @@
-"""Tier 1 tests for the recall usage logs (AC 10): event writer, misses writer, stats, purge --all."""
+"""Tier 1 tests for the recall usage logs (AC 11): event writer, misses writer, stats, purge --all."""
 
 from __future__ import annotations
 
