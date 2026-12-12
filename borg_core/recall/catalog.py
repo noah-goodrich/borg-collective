@@ -22,6 +22,9 @@ from pathlib import Path
 from borg_core import paths
 from borg_core.recall import extract
 
+# JUSTIFICATION: the sqlite3 connection is a stdlib handle this module opened itself, not cross-layer reach
+# pylint: disable=clean-arch-demeter
+
 SCHEMA_VERSION = 1
 DB_NAME = "recall.db"
 
@@ -129,7 +132,7 @@ def version_problem(conn: sqlite3.Connection) -> str | None:
 
 
 def stale_reason(path: Path) -> str | None:
-    """Why the catalog at ``path`` must be rebuilt: ``missing``, ``unreadable``, ``schema`` or ``extractor``; else None."""
+    """Why the catalog at ``path`` must be rebuilt (missing, unreadable, schema, extractor); None when current."""
     if not path.exists():
         return "missing"
     try:

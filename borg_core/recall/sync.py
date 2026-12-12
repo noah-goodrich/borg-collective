@@ -11,10 +11,11 @@ detached, after the sweep). The design is docs/plans/directives/2026-12-10-past-
               names the file in ``SyncResult.stale_paths`` and leaves it
     stop      at the deadline, between 200-row chunks, at a line boundary; ``files_pending`` counts what is left
 
-A trailing line without a newline is never indexed; ``indexed_bytes`` stops before it. KNOWN LIMITS: a row is stored once
-per ``(uuid, part)``, so when a resumed session's copy of a line was skipped as a duplicate and the original file is
-later purged or rewritten, that line leaves the catalog until its copy is rewritten; and an append made only of skipped
-line types (tool results) trips ``zero_yield`` once, which the next sync that extracts a row clears. The result record is
+A trailing line without a newline is never indexed; ``indexed_bytes`` stops before it. KNOWN LIMITS: a row is stored
+once per ``(uuid, part)``, so when a resumed session's copy of a line was skipped as a duplicate and the original file
+is later purged or rewritten, that line leaves the catalog until its copy is rewritten; and an append made only of
+skipped line types (tool results) trips ``zero_yield`` once, which the next sync that extracts a row clears. The result
+record is
 ``SyncResult``: ``events`` carries one ``{"event": "rewrite", ...}`` per rewrite and one ``{"event": "rebuild", ...}``
 per rebuild, so the CALLER logs them (R2b); this module writes no usage log.
 """
@@ -34,6 +35,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from borg_core.recall import archive, catalog, extract
+
+# JUSTIFICATION: sqlite3 connections, files and Paths are stdlib handles opened here, not cross-layer reach
+# pylint: disable=clean-arch-demeter
+# JUSTIFICATION: SyncResult is a flat result record; chunk helpers pass state explicitly, a bundle would rename it
+# pylint: disable=too-many-instance-attributes,too-many-arguments,too-many-positional-arguments
 
 SYNC_DEADLINE_S = 0.5
 QUERY_BUSY_MS = 100
@@ -276,6 +282,7 @@ def _index_file(ctx: _Ctx, rel: str) -> bool:
         return True
     row = _FileRow(*row)
     try:
+        # JUSTIFICATION: the handle is closed by the with block below; the open sits in a try to catch a vanished file
         f = open(ctx.root / rel, "rb")  # pylint: disable=consider-using-with
     except OSError:
         return True
