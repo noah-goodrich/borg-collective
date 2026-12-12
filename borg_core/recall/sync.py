@@ -248,7 +248,8 @@ def _reset_file(ctx: _Ctx, rel: str, fid: int, reason: str) -> None:
 def _parse_from(ctx: _Ctx, f, fid: int, start: int, lineno: int, st: os.stat_result) -> bool:
     """Parse complete lines from ``start``, flushing every CHUNK_ROWS rows. False when the deadline stopped it."""
     f.seek(start)
-    offset, batch = start, []
+    offset = start
+    batch: list[tuple] = []
     while True:
         line = f.readline()
         if not line.endswith(b"\n"):
