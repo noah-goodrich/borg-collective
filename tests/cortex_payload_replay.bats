@@ -61,8 +61,8 @@ _run_hook() {
         bash "${BATS_TEST_DIRNAME}/../hooks/$1" < "$2" 2>"${BATS_TEST_TMPDIR}/err") || RC=$?
 }
 
-@test "replay: the registered hook list is the twenty borg hooks plus the two Cortex-only ones" {
-    [ "$(wc -l < "${BATS_TEST_TMPDIR}/hooks.txt" | tr -d ' ')" -eq 22 ]
+@test "replay: the registered hook list is the twenty-one borg hooks plus the two Cortex-only ones" {
+    [ "$(wc -l < "${BATS_TEST_TMPDIR}/hooks.txt" | tr -d ' ')" -eq 23 ]
     grep -qx 'borg-cortex-plan.sh' "${BATS_TEST_TMPDIR}/hooks.txt"
     grep -qx 'borg-cortex-restore.sh' "${BATS_TEST_TMPDIR}/hooks.txt"
     grep -qx 'bash-guard.sh' "${BATS_TEST_TMPDIR}/hooks.txt"

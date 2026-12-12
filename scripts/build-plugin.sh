@@ -488,6 +488,17 @@ if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-chores-gate.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-chores-gate.sh"
 fi
 
+# borg-recall-deny.sh (PreToolUse, Bash|Grep|Glob|Read) is a thin wrapper like borg-chores-gate.sh: it finds borg_core, is
+# copied WITHOUT the "borg on PATH" guard, and allows on any miss. It fires in every session on the machine, so its cheap
+# bash path exits before python for any payload that names neither `projects` nor `transcripts` or carries an agent_type.
+# A main session's manual read of ~/.claude/projects/**.jsonl or the transcript archive is denied with the exact
+# `borg recall` commands in the reason. BORG_RECALL_DENY=0 (process environment only) allows and logs an override.
+# tests/recall_deny.bats, borg_core/recall/test_deny.py.
+_copy_if_changed "$HOOKS_SRC/borg-recall-deny.sh" "$HOOKS_DST/borg-recall-deny.sh" "hooks/borg-recall-deny.sh"
+if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-recall-deny.sh" ]]; then
+    chmod +x "$HOOKS_DST/borg-recall-deny.sh"
+fi
+
 # ── Phase 3: Agent definition ─────────────────────────────────────────────────
 
 _info "Phase 3: Agents"
@@ -746,6 +757,16 @@ HOOKS_JSON='{
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-nanoprobe-guard.sh",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Grep|Glob|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/borg-recall-deny.sh",
             "timeout": 5
           }
         ]

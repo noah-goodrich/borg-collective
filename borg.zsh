@@ -2109,6 +2109,9 @@ typeset -ga _BORG_CORTEX_HOOKS=(
     # Cortex's subagent payload (tests/fixtures/cortex/pretooluse-in-subagent.json). Whether Cortex honors exit 2 on a
     # Bash PreToolUse in a subagent is NOT confirmed live; the gate is fail-open, so a miss only means no stop.
     "PreToolUse|borg-chores-gate.sh|Bash"
+    # Past-session recall deny. Gates on the absence of agent_type (a main session). Whether Cortex honors exit 2 here is
+    # NOT confirmed live (its hook payloads use Claude-style names); the hook is fail-open.
+    "PreToolUse|borg-recall-deny.sh|Bash|Grep|Glob|Read"
     # #516 S3, Cortex only (not in HOOKS_JSON). Cortex's SessionStart context never reaches its model, UserPromptSubmit's
     # does, so this delivers borg-link-down.sh's checkpoint restore on the first prompt of a session (marker file keyed
     # by session_id). The SessionStart entry resets that marker on source "compact" so the restore comes back after a

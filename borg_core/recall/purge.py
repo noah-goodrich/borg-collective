@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from borg_core.recall import archive
+from borg_core.recall import archive, usage
 
 _USAGE = "usage: borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]"
 
@@ -154,10 +154,17 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         print(f"borg recall purge: {exc}", file=sys.stderr)
         return 1
+    logs = [p for p in (usage.usage_path(), usage.misses_path()) if p.exists()] if args.everything else []
+    if args.everything and not args.dry_run:
+        logs = usage.purge_logs()
     verb = "would remove" if args.dry_run else "removed"
     for rel in removed if args.dry_run else []:
         print(archive.archive_dir() / rel)
+    for log in logs if args.dry_run else []:
+        print(log)
     print(f"{verb} {len(removed)} archive names")
+    if logs:
+        print(f"{verb} {len(logs)} recall usage logs ({', '.join(p.name for p in logs)})")
     note = None if args.dry_run else _closing_note(args)
     if note:
         print(note)

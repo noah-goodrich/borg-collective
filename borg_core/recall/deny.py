@@ -1,0 +1,174 @@
+"""The recall deny hook's decision: a main session may not read past transcripts by hand.
+
+Wrapped by ``hooks/borg-recall-deny.sh`` (PreToolUse, matcher ``Bash|Grep|Glob|Read``). Reads the hook payload on stdin;
+exit 2 with the reason on stderr denies, exit 0 allows. Every error allows.
+
+DENIED (main session only): a Bash, Grep, Glob or Read call whose command or path names a transcript, that is
+``~/.claude/projects/**.jsonl`` (also under ``CLAUDE_CONFIG_DIR``) or anything in the archive dir
+``<state>/transcripts/``.
+  - Bash: a command that mentions one of those AND runs a reader or searcher (grep, rg, find, cat, jq, python, ...).
+    ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
+    ``drone``, are never denied.
+  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
+ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
+``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
+
+``BORG_RECALL_DENY=0`` is read ONLY from this process's environment (set when the session launched). It turns the deny
+into a logged event: the call is allowed and logged as ``deny`` with ``override: true``. A ``BORG_RECALL_DENY=0``
+prefix inside the command text does nothing; the text is never parsed for it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+from borg_core.recall import archive, usage
+
+ENV_SWITCH = "BORG_RECALL_DENY"
+TOOLS = ("Bash", "Grep", "Glob", "Read")
+READERS = frozenset(
+    "grep egrep fgrep rg ag ack ugrep zgrep find fd cat bat head tail less more tac nl od strings xxd jq yq sed awk "
+    "gawk wc sort cut tr xargs python python3 node ruby perl cp rsync scp tar zcat gzcat open vim nvim vi".split()
+)
+EXEMPT_FIRST_WORDS = frozenset({"borg", "drone", "git", "gh", "echo", "printf"})
+_WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")
+_SEGMENT_SPLIT = re.compile(r"\n|;|&&|\|\||\||&")
+_RUN = re.compile(r"[^\s'\"`;|&()<>]*")
+
+
+def _project_needles() -> tuple[str, ...]:
+    return (".claude/projects", str(archive.source_root()), "CLAUDE_CONFIG_DIR}/projects", "CLAUDE_CONFIG_DIR/projects")
+
+
+def _archive_pattern() -> re.Pattern[str]:
+    """``borg/transcripts`` or the real archive dir, as a whole path component (not ``docs/borg/transcripts.md``)."""
+    return re.compile(f"(?:borg/transcripts|{re.escape(str(archive.archive_dir()))})(?![\\w.-])")
+
+
+def _mentions(text: str) -> bool:
+    """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
+    if _archive_pattern().search(text):
+        return True
+    for needle in _project_needles():
+        start = 0
+        while (at := text.find(needle, start)) != -1:
+            rest = _RUN.match(text, at + len(needle))
+            run = rest[0] if rest else ""
+            if "/memory/" not in run + "/":
+                return True
+            start = at + len(needle)
+    return False
+
+
+def _bash_names_transcript(command: str) -> bool:
+    """True when the command, minus ``git``/``gh``/``echo``/``printf`` segments, names a transcript and runs a reader
+    somewhere (``cd ~/.claude/projects && cat x.jsonl`` and ``ls <dir> | xargs cat`` count). A ``$(`` or backtick keeps
+    a segment in, since it can run a reader inside an exempt command."""
+    first = command.split(None, 1)[0] if command.strip() else ""
+    if os.path.basename(first) in ("borg", "drone"):
+        return False
+    kept = []
+    for segment in _SEGMENT_SPLIT.split(command):
+        words = _WORD_SPLIT.split(segment.strip())
+        exempt = os.path.basename(words[0]) in EXEMPT_FIRST_WORDS and "$(" not in segment and "`" not in segment
+        if not exempt:
+            kept.append(segment)
+    text = " ".join(kept)
+    return _mentions(text) and any(os.path.basename(w) in READERS for w in _WORD_SPLIT.split(text))
+
+
+def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool:
+    candidates = {value}
+    if os.path.isabs(value) or value.startswith("~"):
+        expanded = os.path.expanduser(value)
+        candidates.add(expanded)
+        candidates.add(os.path.realpath(expanded))
+    elif cwd:
+        candidates.add(os.path.realpath(os.path.join(cwd, value)))
+    for candidate in candidates:
+        if not _mentions(candidate):
+            continue
+        if search or archive.is_transcript(Path(candidate).name) or _archive_pattern().search(candidate):
+            return True
+    return False
+
+
+def names_transcript(tool: str, tool_input: dict[str, Any], cwd: str | None = None) -> str | None:
+    """The offending command or path when this call names a transcript, else None."""
+    if tool == "Bash":
+        command = tool_input.get("command")
+        return command if isinstance(command, str) and _bash_names_transcript(command) else None
+    if tool == "Read":
+        value = tool_input.get("file_path")
+        return value if isinstance(value, str) and _path_names_transcript(value, cwd, search=False) else None
+    # A search with no path runs in the cwd, which may itself sit under the projects directory.
+    values = [tool_input.get("path") or cwd, tool_input.get("glob" if tool == "Grep" else "pattern")]
+    for value in values:
+        if isinstance(value, str) and value and _path_names_transcript(value, cwd, search=True):
+            return value
+    return None
+
+
+def reason() -> str:
+    """The deny message: both ``borg recall`` commands, and how to turn the deny off for a whole session."""
+    return (
+        "Past session transcripts are not read by hand: use the catalog.\n"
+        '  - Search:  borg recall "<terms>"\n'
+        "  - Open a hit:  borg recall show <pointer>\n"
+        "A command whose first word is borg or drone is never blocked. If you are building transcript tooling and need "
+        "the raw files, start the session with BORG_RECALL_DENY=0 (a prefix on the command does nothing); the call is "
+        "then allowed and logged."
+    )
+
+
+def decide(payload: Any, env: dict[str, str] | None = None) -> int:
+    """0 to allow, 2 to deny. Logs a ``deny`` event (and a miss row) for every denial and every override."""
+    env = dict(os.environ) if env is None else env
+    if not isinstance(payload, dict) or payload.get("agent_type"):
+        return 0
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
+    if tool not in TOOLS or not isinstance(tool_input, dict):
+        return 0
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    target = names_transcript(tool, tool_input, cwd)
+    if target is None:
+        return 0
+    override = env.get(ENV_SWITCH) == "0"
+    transcript: str = payload["transcript_path"] if isinstance(payload.get("transcript_path"), str) else ""
+    try:
+        usage.log_deny(
+            tool=tool,
+            target=target,
+            session_id=payload.get("session_id") if isinstance(payload.get("session_id"), str) else None,
+            transcript_path=transcript,
+            cwd=cwd or "",
+            override=override,
+            env=env,
+        )
+    # JUSTIFICATION: a logging failure must never undo a deny; swallow it and keep the deny.
+    except Exception:  # pylint: disable=broad-exception-caught  # a logging failure must never undo a deny
+        pass
+    if override:
+        return 0
+    print(f"borg recall: {tool} denied.\n{reason()}", file=sys.stderr)
+    return 2
+
+
+def main() -> int:
+    """Hook entry: the payload on stdin, exit 2 to deny, 0 otherwise (every error allows)."""
+    try:
+        # JUSTIFICATION: sys.stdin.read is the standard library's own stream, not a stranger's object graph.
+        return decide(json.loads(sys.stdin.read()))  # pylint: disable=clean-arch-demeter
+    # JUSTIFICATION: a hook error must never crash the tool call it guards; fail open (allow) and exit 0.
+    except Exception:  # pylint: disable=broad-exception-caught
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
