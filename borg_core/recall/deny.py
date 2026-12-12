@@ -4,7 +4,8 @@ Wrapped by ``hooks/borg-recall-deny.sh`` (PreToolUse, matcher ``Bash|Grep|Glob|R
 exit 2 with the reason on stderr denies, exit 0 allows. Every error allows.
 
 DENIED (main session only): a Bash, Grep, Glob or Read call whose command or path names a transcript, that is
-``~/.claude/projects/**.jsonl`` (also under ``CLAUDE_CONFIG_DIR``) or anything in the archive dir ``<state>/transcripts/``.
+``~/.claude/projects/**.jsonl`` (also under ``CLAUDE_CONFIG_DIR``) or anything in the archive dir
+``<state>/transcripts/``.
   - Bash: a command that mentions one of those AND runs a reader or searcher (grep, rg, find, cat, jq, python, ...).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
@@ -32,8 +33,8 @@ from borg_core.recall import archive, usage
 ENV_SWITCH = "BORG_RECALL_DENY"
 TOOLS = ("Bash", "Grep", "Glob", "Read")
 READERS = frozenset(
-    "grep egrep fgrep rg ag ack ugrep zgrep find fd cat bat head tail less more tac nl od strings xxd jq yq sed awk gawk "
-    "wc sort cut tr xargs python python3 node ruby perl cp rsync scp tar zcat gzcat open vim nvim vi".split()
+    "grep egrep fgrep rg ag ack ugrep zgrep find fd cat bat head tail less more tac nl od strings xxd jq yq sed awk "
+    "gawk wc sort cut tr xargs python python3 node ruby perl cp rsync scp tar zcat gzcat open vim nvim vi".split()
 )
 EXEMPT_FIRST_WORDS = frozenset({"borg", "drone", "git", "gh", "echo", "printf"})
 _WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")

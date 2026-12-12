@@ -128,7 +128,8 @@ def test_a_deny_logs_a_usage_event_without_the_command_and_a_miss_row_with_it() 
     assert "SECRET-TERM" not in json.dumps(event)
     assert "override" not in event
     (miss,) = _rows(usage.misses_path())
-    assert (miss["kind"], miss["target"], miss["cwd"], miss["transcript_path"]) == ("deny", command, "/work", "/t/s1.jsonl")
+    assert (miss["kind"], miss["target"]) == ("deny", command)
+    assert (miss["cwd"], miss["transcript_path"]) == ("/work", "/t/s1.jsonl")
     assert miss["origin"] == "organic"
     assert miss["signature"]
 
