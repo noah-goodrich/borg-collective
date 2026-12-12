@@ -1,0 +1,408 @@
+"""Recall usage logs: ``usage.jsonl`` (every call), ``misses.jsonl`` (the retro queue) and ``stats`` over the first.
+
+    <state>/recall/usage.jsonl          one line per call, durable, local only (``paths.state_root()``)
+    <state>/recall-eval/misses.jsonl    one line per miss, private, never committed
+
+Writers (R2b's ``borg recall`` calls these, the PreToolUse hook in ``deny.py`` calls ``log_deny``):
+
+    log_event(ev, session_id=..., **fields)         any of EVENTS; stamps ts, origin, agent and session_id
+    log_deny(tool=..., ...)                          a ``deny`` event plus its ``deny`` or ``override`` miss row
+    log_zero_hit(terms, ...)                         a ``zero_hit`` miss row (a query with no result after relaxation)
+    log_reworded(terms, ...)                         a ``reworded`` miss row (a second query within 2 minutes, no show)
+
+Every writer is best effort: it returns the row it built and swallows ``OSError``, so a full disk never breaks a call.
+
+ORIGIN is ``organic`` (a main session) unless something else is declared: ``BORG_RECALL_ORIGIN`` in
+{eval, subagent, cron} wins; an ``agent_type`` (a subagent or nanoprobe payload) means ``subagent``; the headless SDK
+entrypoint (``CLAUDE_CODE_ENTRYPOINT=sdk-cli``, which every ``claude -p`` eval run uses) means ``eval``. Launchd jobs
+that call recall set ``BORG_RECALL_ORIGIN=cron``. Only ``organic`` counts toward the keep-or-kill verdict.
+
+``python3 -m borg_core.recall.usage stats [--weeks N]`` prints the metrics (R2b wires it as ``borg recall stats``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import hashlib
+import json
+import os
+import sys
+import time
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from borg_core import paths
+
+EVENTS = ("query", "show", "deny", "refused", "rewrite", "rebuild")
+ORIGINS = ("organic", "eval", "subagent", "cron")
+MISS_KINDS = ("deny", "override", "zero_hit", "reworded")
+ENV_ORIGIN = "BORG_RECALL_ORIGIN"
+ENV_AGENT = "BORG_RECALL_AGENT"
+QUERY_MAX = 200
+SUBJECT_MAX = 500
+REFORMULATION_SECONDS = 120
+RECALL_AFTER_DENY_SECONDS = 300
+
+
+def usage_path() -> Path:
+    """``<state>/recall/usage.jsonl``."""
+    return paths.state_root() / "recall" / "usage.jsonl"
+
+
+def misses_path() -> Path:
+    """``<state>/recall-eval/misses.jsonl``."""
+    return paths.state_root() / "recall-eval" / "misses.jsonl"
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def detect_origin(env: Mapping[str, str] | None = None, agent_type: str | None = None) -> str:
+    """organic / eval / subagent / cron, by the rules in the module docstring."""
+    env = os.environ if env is None else env
+    declared = env.get(ENV_ORIGIN, "")
+    if declared in ORIGINS:
+        return declared
+    if agent_type:
+        return "subagent"
+    if env.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":
+        return "eval"
+    return "organic"
+
+
+def detect_agent(env: Mapping[str, str] | None = None, transcript_path: str | None = None) -> str:
+    """claude / cortex / shell. Cortex transcripts end ``.json``; a bare shell has no Claude Code marker."""
+    env = os.environ if env is None else env
+    declared = env.get(ENV_AGENT, "")
+    if declared in ("claude", "cortex", "shell"):
+        return declared
+    if transcript_path:
+        return "cortex" if transcript_path.endswith(".json") else "claude"
+    return "claude" if env.get("CLAUDECODE") or env.get("CLAUDE_CODE_ENTRYPOINT") else "shell"
+
+
+def resolve_session(session_id: str | None = None, env: Mapping[str, str] | None = None) -> str:
+    """The given id, else ``CLAUDE_SESSION_ID`` / ``BORG_SESSION_ID`` from the environment, else ``unknown``."""
+    env = os.environ if env is None else env
+    return session_id or env.get("CLAUDE_SESSION_ID") or env.get("BORG_SESSION_ID") or "unknown"
+
+
+def normalize_terms(terms: str) -> str:
+    """Lowercase, whitespace split, deduplicated and sorted, so a reordered query shares a signature."""
+    return " ".join(sorted(set(terms.lower().split())))
+
+
+def signature(kind: str, subject: str) -> str:
+    """Stable dedupe key: a hash of the kind plus the normalized terms (or the normalized path or command)."""
+    return hashlib.sha1(f"{kind}\0{subject}".encode(), usedforsecurity=False).hexdigest()[:16]
+
+
+def _append(path: Path, row: dict[str, Any]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def log_event(
+    ev: str,
+    *,
+    session_id: str | None = None,
+    agent_type: str | None = None,
+    origin: str | None = None,
+    agent: str | None = None,
+    env: Mapping[str, str] | None = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """Append one ``usage.jsonl`` line. ``ev`` must be one of EVENTS. ``q`` is truncated to 200 characters."""
+    if ev not in EVENTS:
+        raise ValueError(f"unknown usage event {ev!r}; expected one of {EVENTS}")
+    if isinstance(fields.get("q"), str):
+        fields["q"] = fields["q"][:QUERY_MAX]
+    row: dict[str, Any] = {
+        "ev": ev,
+        "ts": now_iso(),
+        "session_id": resolve_session(session_id, env),
+        "agent": agent or detect_agent(env),
+        "origin": origin or detect_origin(env, agent_type),
+        **fields,
+    }
+    _append(usage_path(), row)
+    return row
+
+
+def log_miss(
+    kind: str,
+    *,
+    subject: str,
+    session_id: str | None = None,
+    transcript_path: str = "",
+    cwd: str = "",
+    agent_type: str | None = None,
+    origin: str | None = None,
+    env: Mapping[str, str] | None = None,
+    normalized: str | None = None,
+) -> dict[str, Any]:
+    """Append one ``misses.jsonl`` row. ``subject`` is the terms (zero_hit, reworded) or the denied command or path
+    (deny, override); ``normalized`` overrides the text the signature hashes (the hook passes the matched path)."""
+    if kind not in MISS_KINDS:
+        raise ValueError(f"unknown miss kind {kind!r}; expected one of {MISS_KINDS}")
+    is_query = kind in ("zero_hit", "reworded")
+    limit = QUERY_MAX if is_query else SUBJECT_MAX
+    row = {
+        "ts": now_iso(),
+        "kind": kind,
+        "session_id": resolve_session(session_id, env),
+        "transcript_path": transcript_path,
+        "cwd": cwd,
+        "terms" if is_query else "target": subject[:limit],
+        "origin": origin or detect_origin(env, agent_type),
+        "signature": signature(kind, normalized if normalized is not None else normalize_terms(subject)),
+    }
+    _append(misses_path(), row)
+    return row
+
+
+def log_zero_hit(terms: str, **kwargs: Any) -> dict[str, Any]:
+    """R2b: a query returned nothing even after OR relaxation."""
+    return log_miss("zero_hit", subject=terms, **kwargs)
+
+
+def log_reworded(terms: str, **kwargs: Any) -> dict[str, Any]:
+    """R2b: a second query followed within 2 minutes with no ``show`` between (``terms`` is the second query)."""
+    return log_miss("reworded", subject=terms, **kwargs)
+
+
+def log_deny(
+    *,
+    tool: str,
+    target: str,
+    session_id: str | None = None,
+    transcript_path: str = "",
+    cwd: str = "",
+    override: bool = False,
+    agent_type: str | None = None,
+    normalized: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """The hook's one call: a ``deny`` event (never the command's text) and a misses row (the text, for the retro)."""
+    fields: dict[str, Any] = {"tool": tool}
+    if override:
+        fields["override"] = True
+    log_event(
+        "deny",
+        session_id=session_id,
+        agent_type=agent_type,
+        agent=detect_agent(env, transcript_path),
+        env=env,
+        **fields,
+    )
+    log_miss(
+        "override" if override else "deny",
+        subject=target,
+        session_id=session_id,
+        transcript_path=transcript_path,
+        cwd=cwd,
+        agent_type=agent_type,
+        normalized=normalized,
+        env=env,
+    )
+
+
+def purge_logs() -> list[Path]:
+    """Remove both logs (``borg recall purge --all``); returns the files that existed."""
+    removed: list[Path] = []
+    for path in (usage_path(), misses_path()):
+        try:
+            path.unlink()
+            removed.append(path)
+        except FileNotFoundError:
+            pass
+    return removed
+
+
+# --- stats ---------------------------------------------------------------------------------------------------------
+
+
+def read_events(path: Path | None = None) -> list[dict[str, Any]]:
+    """Every parseable line of ``usage.jsonl``; a missing file or a torn line is skipped."""
+    path = path or usage_path()
+    rows: list[dict[str, Any]] = []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and isinstance(row.get("ev"), str):
+                    rows.append(row)
+    except OSError:
+        pass
+    return rows
+
+
+def _epoch(ts: Any) -> float | None:
+    if not isinstance(ts, str):
+        return None
+    try:
+        return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return None
+
+
+def _pct(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(q * len(ordered)))]
+
+
+def _share(num: int, den: int) -> float | None:
+    return None if den == 0 else num / den
+
+
+def compute_stats(events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None) -> dict[str, Any]:
+    """The spec's metrics over the last ``weeks`` weeks. Adoption and quality count ``organic`` rows only; ``origins``
+    shows every origin so a flood of eval calls is visible."""
+    now = time.time() if now is None else now
+    cutoff = now - weeks * 7 * 86400
+    windowed = [(e, t) for e in events if (t := _epoch(e.get("ts"))) is not None and t >= cutoff]
+    windowed.sort(key=lambda pair: pair[1])
+    origins: dict[str, int] = defaultdict(int)
+    for event, _t in windowed:
+        origins[str(event.get("origin", "organic"))] += 1
+    organic = [(e, t) for e, t in windowed if e.get("origin", "organic") == "organic"]
+
+    by_session: dict[str, list[tuple[dict[str, Any], float]]] = defaultdict(list)
+    for pair in organic:
+        by_session[str(pair[0].get("session_id", "unknown"))].append(pair)
+
+    queries = [(e, t) for e, t in organic if e["ev"] == "query"]
+    denies = [(e, t) for e, t in organic if e["ev"] == "deny" and not e.get("override")]
+    by_agent: dict[str, int] = defaultdict(int)
+    for event, _t in queries:
+        by_agent[str(event.get("agent", "claude"))] += 1
+
+    recall_after_deny = followed = reformulated = deny_after_recall = zero_hit = 0
+    reciprocal: list[float] = []
+    for session_events in by_session.values():
+        for index, (event, t) in enumerate(session_events):
+            later = session_events[index + 1 :]
+            if event["ev"] == "deny" and not event.get("override"):
+                if any(e["ev"] == "query" and t2 - t <= RECALL_AFTER_DENY_SECONDS for e, t2 in later):
+                    recall_after_deny += 1
+            if event["ev"] != "query":
+                continue
+            if event.get("matches") == 0:
+                zero_hit += 1
+            hits = [h for h in event.get("hits", []) if isinstance(h, str)]
+            opened = [e for e, _t2 in later if e["ev"] == "show" and e.get("pointer") in hits]
+            if opened:
+                followed += 1
+            if any(e["ev"] == "deny" and not e.get("override") for e, _t2 in later):
+                deny_after_recall += 1
+            nxt = next(((e, t2) for e, t2 in later if e["ev"] in ("query", "show")), None)
+            if nxt and nxt[0]["ev"] == "query" and nxt[1] - t <= REFORMULATION_SECONDS:
+                reformulated += 1
+        for event, _t in session_events:
+            if event["ev"] == "show":
+                rank = event.get("rank")
+                if isinstance(rank, int) and rank >= 1:
+                    reciprocal.append(1 / rank)
+
+    totals = [
+        float(e["ms"]["total"])
+        for e, _t in windowed
+        if e["ev"] == "query" and isinstance(e.get("ms"), dict) and isinstance(e["ms"].get("total"), (int, float))
+    ]
+    all_queries = [e for e, _t in windowed if e["ev"] == "query"]
+    stale = [
+        int(e["index"]["stale_files"])
+        for e in all_queries
+        if isinstance(e.get("index"), dict) and isinstance(e["index"].get("stale_files"), int)
+    ]
+    return {
+        "weeks": weeks,
+        "origins": dict(origins),
+        "organic_queries_per_week": len(queries) / weeks,
+        "organic_queries_by_agent": dict(by_agent),
+        "denies_per_week": len(denies) / weeks,
+        "overrides": sum(1 for e, _t in organic if e["ev"] == "deny" and e.get("override")),
+        "recall_after_deny": _share(recall_after_deny, len(denies)),
+        "zero_hit_rate": _share(zero_hit, len(queries)),
+        "follow_through": _share(followed, len(queries)),
+        "opened_rank_mrr": (sum(reciprocal) / len(reciprocal)) if reciprocal else None,
+        "reformulation": _share(reformulated, len(queries)),
+        "deny_after_recall": _share(deny_after_recall, len(queries)),
+        "health": {
+            "p50_ms": _pct(totals, 0.5),
+            "p95_ms": _pct(totals, 0.95),
+            "deadline_rate": _share(sum(1 for e in all_queries if e.get("deadline")), len(all_queries)),
+            "window_rate": _share(sum(1 for e in all_queries if e.get("window")), len(all_queries)),
+            "stale_files_max": max(stale) if stale else 0,
+            "rewrites": sum(1 for e, _t in windowed if e["ev"] == "rewrite"),
+            "refused": sum(1 for e, _t in windowed if e["ev"] == "refused"),
+            "rebuilds": sum(1 for e, _t in windowed if e["ev"] == "rebuild"),
+        },
+    }
+
+
+def _fmt(value: float | None, pct: bool = True) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value * 100:.0f}%" if pct else f"{value:.2f}"
+
+
+def render_stats(stats: dict[str, Any]) -> str:
+    health = stats["health"]
+    agents = ", ".join(f"{a} {n}" for a, n in sorted(stats["organic_queries_by_agent"].items())) or "none"
+    origins = ", ".join(f"{o} {n}" for o, n in sorted(stats["origins"].items())) or "none"
+    lines = [
+        f"borg recall stats (last {stats['weeks']} weeks, organic calls only unless noted)",
+        f"origins (all):         {origins}",
+        "Adoption",
+        f"  queries per week:    {stats['organic_queries_per_week']:.1f} ({agents})",
+        f"  denies per week:     {stats['denies_per_week']:.1f} (overrides: {stats['overrides']})",
+        f"  recall after deny:   {_fmt(stats['recall_after_deny'])} of denies, within 5 minutes",
+        "Quality",
+        f"  zero-hit rate:       {_fmt(stats['zero_hit_rate'])}",
+        f"  follow-through:      {_fmt(stats['follow_through'])} of queries, a show of their own pointer",
+        f"  opened rank (MRR):   {_fmt(stats['opened_rank_mrr'], pct=False)}",
+        f"  reformulation:       {_fmt(stats['reformulation'])} of queries, re-queried within 2 minutes, no show",
+        f"  deny after recall:   {_fmt(stats['deny_after_recall'])} of queries (undercounts hand-run rg)",
+        "Health (all origins)",
+        f"  query ms:            p50 {health['p50_ms']:.0f}, p95 {health['p95_ms']:.0f}",
+        f"  deadline rate:       {_fmt(health['deadline_rate'])}, window retry rate: {_fmt(health['window_rate'])}",
+        f"  stale files (max):   {health['stale_files_max']}",
+        f"  rewrites {health['rewrites']}, refused {health['refused']}, rebuilds {health['rebuilds']}",
+    ]
+    return "\n".join(lines)
+
+
+def stats_text(weeks: int = 4, *, path: Path | None = None, now: float | None = None) -> str:
+    """What ``borg recall stats`` prints."""
+    return render_stats(compute_stats(read_events(path), weeks=weeks, now=now))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python3 -m borg_core.recall.usage")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    stats = sub.add_parser("stats", help="print the usage metrics")
+    stats.add_argument("--weeks", type=int, default=4)
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if args.weeks < 1:
+        print("borg recall stats: --weeks must be at least 1", file=sys.stderr)
+        return 2
+    print(stats_text(args.weeks))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
