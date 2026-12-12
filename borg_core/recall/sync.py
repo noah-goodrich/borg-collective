@@ -112,7 +112,7 @@ def _load_dirs(conn: sqlite3.Connection) -> dict[str, int]:
 
 
 def _is_archive_name(name: str) -> bool:
-    """``<source name>@<inode>``: an archive link, as opposed to a temp name or a sidecar such as ``.last-sweep.json``."""
+    """``<source name>@<inode>``: an archive link, not a temp name or a sidecar like ``.last-sweep.json``."""
     source, sep, inode = name.rpartition("@")
     return bool(sep) and inode.isdigit() and archive.is_transcript(source)
 
