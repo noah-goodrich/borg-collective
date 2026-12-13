@@ -282,9 +282,9 @@ _ledger_rows() {
     _turn_wrote card-gate-oneliner
     BORG_CARD_GATE=block _fire "$TRANSCRIPT"
     _blocks
-    [[ "$output" == *"Which of #12 or #13 should ship first"* ]]
-    [[ "$output" == *"drop the flaky eval"* ]]
-    [[ "$output" == *"references/decision-card.md"* ]]
+    [[ "$output" == *"Which of #12 or #13 should ship first"* ]] || false
+    [[ "$output" == *"drop the flaky eval"* ]] || false
+    [[ "$output" == *"references/decision-card.md"* ]] || false
     BORG_CARD_GATE=block _fire "$TRANSCRIPT"
     _passes
     [ "$(_ledger_rows)" = "0" ]
@@ -294,8 +294,8 @@ _ledger_rows() {
     _turn_wrote card-gate-oneliner $'Done.\n\n## Needs Noah\n- #97, close or restate scope\n'
     BORG_CARD_GATE=block _fire "$TRANSCRIPT"
     _blocks
-    [[ "$output" == *"AskUserQuestion"* ]]
-    [[ "$output" == *"drop the flaky eval"* ]]
+    [[ "$output" == *"AskUserQuestion"* ]] || false
+    [[ "$output" == *"drop the flaky eval"* ]] || false
     BORG_CARD_GATE=block _fire "$TRANSCRIPT"
     _passes
 }
