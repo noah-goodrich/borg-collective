@@ -19,6 +19,7 @@ The block above is the prepared document, printed by `borg checkpoint-prepare` b
 - `GIT_STATUS` is `git status --short --branch`, the source of §3. `unavailable: <reason>` means say so; do not guess.
 - `MANIFEST_RESOLVE` is a manifest stem or `refused: "<reason>"`. `PR_REF` is `owner/repo#N <url>` derived from `gh`, or `none: "<reason>"`.
 - `PREFER_TOOL`: one line per hook with a resolved prefer-tool preference (machine layer already applied).
+- `CARRY_FORWARD`: `none`, or the previous checkpoint's one-line decisions (see 4. Blockers).
 - `EXTENSION_01_CONTEXT`, `EXTENSION_02_OUTPUT`, `EXTENSION_03_FOLLOWUP` carry the extension files (see "References").
 - `STATUS` is `ok`, or `fallback: <reason>` (see "References").
 
@@ -73,7 +74,7 @@ What prevented completion? List specific issues, missing information, or depende
 
 After the blockers, write the line `Waits on you:` ON ITS OWN LINE, then one item per thing only the user can do. Write `Waits on you: none` when there is nothing. The spelling is exact because `borg next`, `borg link` and the arrival brief read this list as the user's rows.
 
-**A decision is a decision card, never a one-liner**: read `references/decision-card.md` before writing one; it holds the shape and an example. A chore stays one line:
+**A decision is a decision card, never a one-liner**: read `references/decision-card.md` before writing one; it holds the shape and an example. Carry each `CARRY_FORWARD` item forward as a card in that format, unless this session settled it. A chore stays one line:
 
 ```markdown
 Waits on you:
