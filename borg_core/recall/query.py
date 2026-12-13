@@ -24,6 +24,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from borg_core.recall import catalog
 
@@ -159,9 +160,9 @@ WITH c AS (
     AND (:role = '' OR r.role = :role)
     AND (:repo = '' OR f.project = :repo OR f.project LIKE '%-' || :repo)
 ), k AS (
-  SELECT *, ROW_NUMBER() OVER (PARTITION BY session ORDER BY score) AS n, COUNT(*) OVER () AS total FROM s
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY session ORDER BY score) AS n, COUNT(*) OVER () AS total, (SELECT count(*) FROM c) AS cand FROM s
 )
-SELECT id, uuid, ts, role, project, session, score, total FROM k WHERE n <= :per ORDER BY score LIMIT :cards
+SELECT id, uuid, ts, role, project, session, score, total, cand FROM k WHERE n <= :per ORDER BY score LIMIT :cards
 """
 
 _NEWEST_SQL = """
@@ -200,11 +201,17 @@ def _hit(row: tuple) -> Hit:
     return Hit(row[0], row[1] or "", row[2] or "", row[3], row[4], row[5], row[6])
 
 
-def _ranked(conn: sqlite3.Connection, match: str, flt: _Filters, floor: int, cap: int) -> tuple[list[Hit], int]:
+class _Ranked(NamedTuple):
+    hits: list[Hit]
+    total: int
+    capped: bool
+
+
+def _ranked(conn: sqlite3.Connection, match: str, flt: _Filters, floor: int, cap: int) -> _Ranked:
     rows = conn.execute(
         _RANKED_SQL, {**flt.params(), "q": match, "floor": floor, "cap": cap, "per": PER_SESSION, "cards": CARDS}
     ).fetchall()
-    return [_hit(r) for r in rows], (rows[0][7] if rows else 0)
+    return _Ranked([_hit(r) for r in rows], rows[0][7] if rows else 0, bool(rows) and rows[0][8] >= cap)
 
 
 def _newest(conn: sqlite3.Connection, match: str, flt: _Filters) -> list[Hit]:
@@ -213,7 +220,7 @@ def _newest(conn: sqlite3.Connection, match: str, flt: _Filters) -> list[Hit]:
 
 def _attempt(
     conn: sqlite3.Connection, match: str, flt: _Filters, floor: int, cap: int, seconds: float, every: int
-) -> tuple[list[Hit], int] | None:
+) -> _Ranked | None:
     """One ranked attempt under a deadline; None when the deadline interrupted it."""
     with _deadline(conn, seconds, every) as clock:
         try:
@@ -226,17 +233,17 @@ def _attempt(
 
 def _answer(
     conn: sqlite3.Connection, match: str, flt: _Filters, cap: int, query_s: float, window_s: float, every: int
-) -> tuple[list[Hit], int, str]:
-    """(hits, matches, path): ranked under the query deadline, else the window retry, else the newest five."""
+) -> tuple[_Ranked, str]:
+    """(answer, path): ranked under the query deadline, else the window retry, else the newest five."""
     done = _attempt(conn, match, flt, 0, cap, query_s, every)
     if done is not None:
-        return done[0], done[1], "ranked"
+        return done, "ranked"
     top = conn.execute("SELECT COALESCE(max(id), 0) FROM records").fetchone()[0]
     done = _attempt(conn, match, flt, top - WINDOW_ROWS, cap, window_s, every)
     if done is not None:
-        return done[0], done[1], "window"
+        return done, "window"
     hits = _newest(conn, match, flt)
-    return hits, len(hits), "newest"
+    return _Ranked(hits, len(hits), False), "newest"
 
 
 def _row_count(conn: sqlite3.Connection) -> int:
@@ -297,7 +304,8 @@ def search(
     words = terms.split()
     if not words:
         return result
-    broad = None if raw or len(words) != 1 else _broad_df(conn, words[0])
+    filtered = bool(since or until or repo or role)
+    broad = None if raw or filtered or len(words) != 1 else _broad_df(conn, words[0])
     if broad is not None:
         match = match_expr(terms)
         # the match count is the cached df: a live count(*) over the posting list is linear in the corpus
@@ -305,16 +313,16 @@ def search(
         result.hits = _newest(conn, match, flt)
         _snippets(conn, result.hits, match, ranked=False)
         return result
-    cap = CANDIDATES_FILTERED if (since or until or repo or role) else CANDIDATES
+    cap = CANDIDATES_FILTERED if filtered else CANDIDATES
     match = match_expr(terms, raw=raw)
-    hits, total, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
-    if not hits and len(words) > 1 and not raw:
+    answer, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
+    if not answer.hits and len(words) > 1 and not raw:
         match = match_expr(terms, any_term=True)
-        hits, total, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
+        answer, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
         result.relaxed = True
-    result.hits, result.matches, result.path = hits, total, path
-    result.candidates_capped = total >= cap
-    _snippets(conn, hits, match, ranked=path != "newest")
+    result.hits, result.matches, result.path = answer.hits, answer.total, path
+    result.candidates_capped = answer.capped
+    _snippets(conn, answer.hits, match, ranked=path != "newest")
     return result
 
 
@@ -423,7 +431,7 @@ def show(conn: sqlite3.Connection, pointer: str, context: int | None = None) -> 
     if rec is None:
         return f"recall: no record matches pointer {pointer!r}"
     parts = [f"{rec[6]}:{rec[2]}  {rec[4] or ''} {rec[3]}"]
-    if context:
+    if context and context > 0:
         around = conn.execute(
             "SELECT role, body FROM records WHERE file_id = ? AND id BETWEEN ? AND ? ORDER BY id",
             (rec[1], rec[0] - context, rec[0] + context),

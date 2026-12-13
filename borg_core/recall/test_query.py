@@ -176,3 +176,10 @@ def test_show_unknown_pointer_and_cap() -> None:
     assert "no record" in query.show(conn, "deadbeef0000").lower()
     hit = query.search(conn, "zebra").hits[0]
     assert len(query.show(conn, hit.pointer).encode()) <= 4096
+
+
+def test_a_filtered_single_term_is_ranked_not_refused() -> None:
+    conn = _broad_corpus()
+    result = query.search(conn, "common", since="2026-01-01")
+    assert result.path == "ranked"
+    assert result.hits

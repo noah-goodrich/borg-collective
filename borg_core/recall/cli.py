@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import sqlite3
+import shlex
 import statistics
 import subprocess
 import sys
@@ -82,7 +83,7 @@ def _log_sync_events(res: sync.SyncResult, session: str) -> None:
 
 
 def _building_text(terms: str) -> str:
-    recipe = f"rg -l -F {terms!r} {archive.archive_dir()}"
+    recipe = f"rg -l -F {shlex.quote(terms)} {shlex.quote(str(archive.archive_dir()))}"
     return (
         "recall: the catalog is building (missing or built by older code); try again in a minute.\n"
         f"meanwhile, the manual route: {recipe}"
@@ -210,7 +211,7 @@ def run_show(pointer: str, context: int | None = None) -> str:
     """One ``borg recall show <pointer>`` call, logged as a ``show`` event."""
     session = _caller()
     db = catalog.db_path()
-    if not db.exists():
+    if catalog.stale_reason(db):
         spawn_rebuild()
         return _building_text(pointer)
     conn = _open_catalog(db)

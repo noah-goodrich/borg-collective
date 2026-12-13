@@ -132,7 +132,7 @@ def test_stale_extractor_spawns_a_rebuild(spawned: list[str], monkeypatch: pytes
 def test_changed_in_place_file_answers_from_the_snapshot_and_says_so() -> None:
     path = _session("-proj-a", "s1", ["alpha beta one", "alpha beta two", "alpha beta three"])
     sync.rebuild()
-    path.write_text(_line(_uuid("x", 1), "totally different") + "\n" * 0, encoding="utf-8")
+    path.write_text(_line(_uuid("x", 1), "totally different"), encoding="utf-8")
     when = time.time_ns() + 5 * 10**9
     os.utime(path, ns=(when, when))
     out = cli.run_query("alpha beta")
@@ -172,11 +172,12 @@ def test_rebuild_command_rebuilds_and_logs_the_rebuild_event() -> None:
     assert event["reason"] == "forced"
 
 
-def test_stats_is_wired_to_usage_stats_text() -> None:
+def test_stats_is_wired_to_usage_stats_text(capsys: pytest.CaptureFixture[str]) -> None:
     _catalog_with("alpha")
     cli.run_query("alpha")
+    capsys.readouterr()
     assert cli.main(["stats", "--weeks", "2"]) == 0
-    assert usage.stats_text(2)
+    assert capsys.readouterr().out.strip() == usage.stats_text(2).strip()
 
 
 def test_main_routes_terms_and_prints(capsys: pytest.CaptureFixture[str]) -> None:
