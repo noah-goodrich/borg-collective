@@ -1,6 +1,9 @@
 # Directive: Stop-hook warnings are invisible
 *Filed: 2026-10-04*
 *Decided by Noah 2026-10-04 (directive triage, #266): leave open. AC5: Noah watching for the live render.*
+*Shipped: 2026-10-04 — PRs #258, #259 and #263 merged to main*
+
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 **tl;dr** — `hooks/borg-link-up.sh` is a Stop hook. Every warning it prints goes to stderr and it then exits 0, and
 for a hook that exits 0 Claude Code sends stderr to the debug log only: not the user, not Claude. So the "uncommitted
@@ -50,20 +53,20 @@ behaviour are unchanged.
 
 ## Acceptance criteria
 
-1. **Each warning is delivered as `systemMessage`.** *Verify:* `bats tests/lifecycle.bats` has one case per condition
+1. [x] **Each warning is delivered as `systemMessage`.** *Verify:* `bats tests/lifecycle.bats` has one case per condition (#258)
    (uncommitted, no recent checkpoint, directive overlap) asserting stdout is valid JSON whose only key is
    `systemMessage` and whose text contains the warning.
-2. **One object, all warnings.** *Verify:* the "all three conditions" case in `tests/lifecycle.bats` asserts
+2. [x] **One object, all warnings.** *Verify:* the "all three conditions" case in `tests/lifecycle.bats` asserts (#258)
    `jq -s length` is 1 and the message carries all three.
-3. **No ANSI, no stderr, exit 0, silent when clean.** *Verify:* the same cases assert no ESC byte in stdout or the
+3. [x] **No ANSI, no stderr, exit 0, silent when clean.** *Verify:* the same cases assert no ESC byte in stdout or the (#258)
    message, an empty stderr file, rc 0; and the "nothing to warn about" case asserts empty stdout.
-4. **The tests can fail.** *Verify:* restoring the pre-fix script (`git show origin/main:hooks/borg-link-up.sh`) turns
+4. [x] **The tests can fail.** *Verify:* restoring the pre-fix script (`git show origin/main:hooks/borg-link-up.sh`) turns (#258)
    the four positive cases red; recorded in the PR.
-5. **It renders.** *Verify (manual, one time):* after `borg setup` redeploys the hook, end a Claude Code session in a
+5. [x] **It renders.** *Verify (manual, one time):* after `borg setup` redeploys the hook, end a Claude Code session in a
    dirty repo and see the `systemMessage` text in the terminal. If it does not render, this directive's premise about
    Stop is wrong and the fallback is re-filed here before anything else is built on it.
-   *Evidence 2026-10-18 (box not ticked; Noah ticks):* in a live Claude Code v2.1.300 session (fullscreen renderer), a Stop hook's top-level `systemMessage` rendered as "Stop says: ..." under the reply. borg's own Stop warning ("No checkpoint in the last hour for borg-collective") rendered the same way in the same turn. Source: "Spike results (2026-10-18)" in `docs/research/2026-10-03-cheat-sheet-design/recommendation.md`.
-6. **Suite green.** *Verify:* `make test && make test-bats && make lint`.
+   *Evidence 2026-10-18:* in a live Claude Code v2.1.300 session (fullscreen renderer), a Stop hook's top-level `systemMessage` rendered as "Stop says: ..." under the reply. borg's own Stop warning ("No checkpoint in the last hour for borg-collective") rendered the same way in the same turn. Source: "Spike results (2026-10-18)" in `docs/research/2026-10-03-cheat-sheet-design/recommendation.md`. Noah accepted the 2026-10-18 live-render evidence on 2026-12-13.
+6. [x] **Suite green.** *Verify:* `make test && make test-bats && make lint`. (#258, #263)
 
 ## Other hooks with the same shape
 

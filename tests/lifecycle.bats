@@ -701,7 +701,7 @@ _verdict_ctx() {
 # ─── stop hook warnings reach the user: systemMessage JSON on stdout ─────────
 # A Stop hook that exits 0 has stderr sent to the debug log only (Claude Code hooks reference,
 # "Exit code 0"), so these nudges used to be invisible. The channel is ONE JSON object on stdout.
-# Directive: docs/plans/directives/2026-10-04-stop-hook-warnings-are-invisible.md
+# Directive: docs/plans/assimilated/2026-10-04-stop-hook-warnings-are-invisible.md
 
 # A non-final `[[ ]]` does not fail a test on bash 3.2 (macOS), so assert through functions.
 _has() { [[ "$1" == *"$2"* ]] || { echo "missing: $2"; return 1; }; }
@@ -846,7 +846,7 @@ _inflight_nudge_repo() {  # link target as written
 # ─── stop fires every TURN: each distinct warning shows once per session ─────
 # Regression from #258: systemMessage made the (correct) per-turn warnings user-visible, so they
 # repeated after every reply. Dedupe key = session_id + sha12(message + fingerprint), stored under
-# <state root>/stop-warnings/. Directive: docs/plans/directives/2026-10-04-stop-hook-warnings-are-invisible.md
+# <state root>/stop-warnings/. Directive: docs/plans/assimilated/2026-10-04-stop-hook-warnings-are-invisible.md
 
 _run_stop_sid() {
     STOP_OUT=$(bash "$BORG_STOP" <<< "$(printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s"}' \

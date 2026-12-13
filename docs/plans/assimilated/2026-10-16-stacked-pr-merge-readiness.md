@@ -1,9 +1,11 @@
 # Directive: A stacked PR is not mergeable now
 *Filed: 2026-10-16 · Status: Accepted 2026-10-16 · Owner: Noah*
+*Shipped: 2026-10-19 — PR #436 merged to main*
 
 **tl;dr** — `borg next` and `borg link` offer "merge ✔ now" (owner YOU) for a PR whose base branch is the head branch of another open PR, so following the advice merges into a feature branch and not the default branch. One PR fixes the one ranker both commands read: such a child now says `await #<parent>`, owner `—`, ready `… wait`, and every other PR row stays as it is today.
 
 - Plan-slug: `2026-10-16-stacked-pr-merge-readiness`
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 ## Problem
 
@@ -34,13 +36,13 @@ One PR, one rule, no adapter change.
 
 ## Acceptance criteria
 
-- [ ] A PR whose base is another open PR's head never reads "merge ✔ now".
+- [x] A PR whose base is another open PR's head never reads "merge ✔ now". (#436)
   - Verify: `python3 -m pytest borg_core/nextpick/test_core.py -k stacked_child_waits -q` passes, and fails when the `parent is not None` branch in `_pr_row` is disabled.
-- [ ] A stacked child that is a draft, conflicting, failing CI, pending CI or changes-requested keeps that row.
+- [x] A stacked child that is a draft, conflicting, failing CI, pending CI or changes-requested keeps that row. (#436)
   - Verify: `python3 -m pytest borg_core/nextpick/test_core.py -k keeps_its_own_work -q` passes.
-- [ ] A base that is the default branch, matches no open PR, matches only a closed PR, is empty or is absent behaves as today, and a parent in another repository is ignored.
+- [x] A base that is the default branch, matches no open PR, matches only a closed PR, is empty or is absent behaves as today, and a parent in another repository is ignored. (#436)
   - Verify: `python3 -m pytest borg_core/nextpick/test_core.py -k "without_an_open_parent or same_repository" -q` passes.
-- [ ] The tests feed raw items (`head_ref`, `base_ref`) through `core.work_items`, never a precomputed parent.
+- [x] The tests feed raw items (`head_ref`, `base_ref`) through `core.work_items`, never a precomputed parent. (#436)
   - Verify: `git diff origin/main...HEAD -- borg_core/nextpick/test_core.py | grep -c '^+.*_pr_row('` prints 0, and `python3 -m pytest borg_core/nextpick/test_core.py -k stack -q` passes.
-- [ ] The rest of the nextpick and link suites are unchanged.
+- [x] The rest of the nextpick and link suites are unchanged. (#436)
   - Verify: `python3 -m pytest borg_core/nextpick borg_core/link -q` passes.

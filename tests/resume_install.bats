@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # S12 (borg-resume): launchd watcher job, installed lib layout, loud-failure of the dark hook, D10 allowlist merge.
-# Directive: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md (slice S12, Decision 10).
+# Directive: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md (slice S12, Decision 10).
 #
 # Everything runs in a sandbox: HOME, XDG dirs, and launchctl/plutil stubs on PATH. install.sh and borg setup are
 # NEVER run against the real HOME; their resume plumbing lives in lib/resume-install.sh and is exercised directly,

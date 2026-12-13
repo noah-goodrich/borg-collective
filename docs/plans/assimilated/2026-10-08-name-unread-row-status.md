@@ -1,9 +1,11 @@
 # Directive: Name the row status words borg does not read as PR state
 *Filed: 2026-10-08 · Status: Accepted 2026-10-08 · Owner: Noah*
+*Shipped: 2026-10-08 — PR #282 merged to main*
 
 **tl;dr** — borg reads only `open`, `merged` and `closed` from a row's `status`, so when nothing live answers for a ref, a team stamper's `review` or `stacked` renders like a row that declared nothing, and the page never says a word was dropped. One PR, sharing no file with #276, names those words in `▸ SIGNALS`, fixes the detail line that calls them "not declared" and stops reconcile calling them stale; option C, reader side first, is the accepted next step.
 
 - Plan-slug: `2026-10-08-name-unread-row-status`
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 ## Problem
 
@@ -34,15 +36,15 @@ Step 1, this PR: one PR from a worktree off main. It touches none of the nine fi
 
 ## Acceptance criteria
 
-- [ ] SIGNALS names the unread words once, and only when nothing live answered.
+- [x] SIGNALS names the unread words once, and only when nothing live answered. (#282)
   - Verify: `python3 -m pytest borg_core/link/test_grid.py -q -k unread_status` passes: one line for several rows, words quoted with counts and capped at three, nothing when the sweep or fetch answers the ref, nothing for `MERGED` or a blank `status`, no `unknown` in the text.
-- [ ] The `--local` page shows the line, and its last word is pinned.
+- [x] The `--local` page shows the line, and its last word is pinned. (#282)
   - Verify: `bats tests/cli_contract.bats -f 'link --local'` passes, with a new case finding one line naming `"review"` above `declared refs unresolved`, and the case at `tests/cli_contract.bats:3292-3305` unedited. `python3 -m pytest borg_core/link/test_render.py -q -k last_word_on_a_local_page` passes.
-- [ ] The detail line stops claiming "not declared".
+- [x] The detail line stops claiming "not declared". (#282)
   - Verify: `rg -n "not declared" borg_core/link/picture.py` prints nothing, and `python3 -m pytest borg_core/link/test_picture.py -q` passes with `:464-493` unedited.
-- [ ] reconcile flags only a disagreement in the three words.
+- [x] reconcile flags only a disagreement in the three words. (#282)
   - Verify: `python3 -m pytest borg_core/reconcile -q` passes, with new cases: `Merged` on a merged ref and `review` on an open ref yield no finding, `open` on a merged ref stays `stale_declared`, and the literal equals `grid.DECLARABLE_STATES`.
-- [ ] Regression: nothing pinned moves, and nothing is shared with #276.
+- [x] Regression: nothing pinned moves, and nothing is shared with #276. (#282)
   - Verify: CI is green (`make lint`, `make test`, `bats tests/*.bats`). `git diff --quiet main...HEAD -- 'tests/fixtures/link/*.golden' 'tests/fixtures/link/*.expected' tests/link_sweep.bats` exits 0. The asserts at `test_grid.py:441-445` and `DOCUMENT_VERSION = 2` (`borg_core/link/core.py:52`) are unchanged. `git diff --name-only main...HEAD | grep -Fxf <(git diff --name-only main...origin/feat/manifest-stacks-dir)` prints nothing.
 
 ## Non-Goals

@@ -123,7 +123,7 @@ setup() {
 # ─── warnings reach the user: systemMessage JSON on stdout ───────────────────
 # A SubagentStop hook that exits 0 has stderr sent to the debug log only (Claude Code hooks
 # reference, "Exit code 0"), so these warnings used to be invisible. The channel is ONE JSON object
-# on stdout. Directive: docs/plans/directives/2026-10-04-stop-hook-warnings-are-invisible.md
+# on stdout. Directive: docs/plans/assimilated/2026-10-04-stop-hook-warnings-are-invisible.md
 
 # A non-final `[[ ]]` does not fail a test on bash 3.2 (macOS), so assert through functions.
 _has() { [[ "$1" == *"$2"* ]] || { echo "missing: $2"; return 1; }; }
