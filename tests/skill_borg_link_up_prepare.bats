@@ -233,3 +233,9 @@ _first_line() {
     grep -qF "No checkpoint in the last hour for" "$HOOK"
     grep -qF "Run /borg-link-up next session to save state for future resumption." "$HOOK"
 }
+
+@test "carry-forward: the skill names CARRY_FORWARD and tells the session to write each item as a card" {
+    grep -q '^- `CARRY_FORWARD`:' "$SKILL"
+    grep -q 'Carry each `CARRY_FORWARD` item forward as a card in that format' "$SKILL"
+    grep -q 'references/decision-card.md' "$SKILL"
+}
