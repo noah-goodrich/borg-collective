@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests for hooks/borg-verifier-guard.sh — PreToolUse (Bash): borg-verifier may run any verification command,
 # but git and gh only through a read-only allowlist, and nothing the guard cannot see through. Every other
-# caller is a no-op. Bypass classes follow docs/plans/directives/2026-10-10-scout-shell-allowlist.md.
+# caller is a no-op. Bypass classes follow docs/plans/severed/2026-10-10-scout-shell-allowlist.md.
 
 load test_helper/setup
 

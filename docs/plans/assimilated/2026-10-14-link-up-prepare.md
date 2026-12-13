@@ -1,7 +1,9 @@
 # Directive: One-call inputs for the link-up turn
 *Established: 2026-10-14*
+*Shipped: 2026-10-14 — PRs #401 and #402 merged to main*
 
 - Plan-slug: `2026-10-14-link-up-prepare`
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 Filed as a directive because `PROJECT_PLAN.md` holds another plan; see Promotion Trigger. Two slices, one PR each: S1 builds the host command and this plan of record, S2 rewrites `skills/borg-link-up/SKILL.md` to use it.
 
@@ -54,25 +56,25 @@ A fenced block is the line `----- BEGIN QUOTED DATA: <HEADER> -----`, the body, 
 
 ## Acceptance Criteria
 
-- [ ] **AC1: The verb prints the ten fields, exits 0 always, and never writes.** In a real temporary repository with no plan, no manifest, no extensions and `gh` hidden, the output carries every field in order and the exit code is 0; a failed internal step yields `STATUS: fallback: ...` and still exit 0; the printed checkpoint path does not exist and advances to `-2` when the base name exists; a before and after listing of the repository (names and mtimes) is identical. (this PR)
+- [x] **AC1: The verb prints the ten fields, exits 0 always, and never writes.** In a real temporary repository with no plan, no manifest, no extensions and `gh` hidden, the output carries every field in order and the exit code is 0; a failed internal step yields `STATUS: fallback: ...` and still exit 0; the printed checkpoint path does not exist and advances to `-2` when the base name exists; a before and after listing of the repository (names and mtimes) is identical. (#401)
   - Verify: `bats tests/checkpoint_prepare.bats`; `pytest borg_core/checkpoint/test_prepare.py`.
   - Evidence: `bats:tests/checkpoint_prepare.bats`
-- [ ] **AC2: Time and size are bounded, with markers.** The total output stays at or under 24,576 bytes even with a huge extension body, each body is cut at 6,144 bytes with a `TRUNCATED` marker, `git status` is limited to 60 lines with a marker, and every subprocess runs under a timeout clamped to the 20-second budget. (this PR)
+- [x] **AC2: Time and size are bounded, with markers.** The total output stays at or under 24,576 bytes even with a huge extension body, each body is cut at 6,144 bytes with a `TRUNCATED` marker, `git status` is limited to 60 lines with a marker, and every subprocess runs under a timeout clamped to the 20-second budget. (#401)
   - Verify: the pure assembler's truncation cases in pytest; the huge-body case in bats.
   - Evidence: `pytest:borg_core/checkpoint/test_prepare.py`
-- [ ] **AC3: External strings are fenced as quoted data.** Extension bodies and git output sit between fence lines that a body cannot forge; single-line external text is a JSON string. (this PR)
+- [x] **AC3: External strings are fenced as quoted data.** Extension bodies and git output sit between fence lines that a body cannot forge; single-line external text is a JSON string. (#401)
   - Verify: the fence-escape and JSON-quote cases in pytest; the both-layers-present case in bats.
   - Evidence: `pytest:borg_core/checkpoint/test_prepare.py`
-- [ ] **AC4: The skill loads the verb through dynamic injection, fails open, and keeps a fallback.** `skills/borg-link-up/SKILL.md` injects `borg checkpoint-prepare` with a fail-open wrapper (`|| true`), declares the command in `allowed-tools`, and keeps a short paragraph for the case where the injected block is missing. (S2)
+- [x] **AC4: The skill loads the verb through dynamic injection, fails open, and keeps a fallback.** `skills/borg-link-up/SKILL.md` injects `borg checkpoint-prepare` with a fail-open wrapper (`|| true`), declares the command in `allowed-tools`, and keeps a short paragraph for the case where the injected block is missing. (#402)
   - Verify: prose-contract bats on the SKILL.md text.
   - Evidence: `bats:tests/skill_borg_link_up_prepare.bats`
-- [ ] **AC5: The skill's turn is three requests.** One combined Bash call (manifest add-row, then the planstate engine, each with a per-command marker and an explicit timeout), one Write with no separate display of the body, and one closing reply that carries the tl;dr, the path, the Ready-to-Commit line and the Blockers line. (S2)
+- [x] **AC5: The skill's turn is three requests.** One combined Bash call (manifest add-row, then the planstate engine, each with a per-command marker and an explicit timeout), one Write with no separate display of the body, and one closing reply that carries the tl;dr, the path, the Ready-to-Commit line and the Blockers line. (#402)
   - Verify: prose-contract bats; one transcript measurement of requests per link-up turn, before and after, in the S2 PR.
   - Evidence: `bats:tests/skill_borg_link_up_prepare.bats`
-- [ ] **AC6: Every honesty rule and the three extension hook points survive verbatim.** No rule in the current SKILL.md is dropped or reworded; the prose-contract tests that pin them are repointed, never deleted. (S2)
+- [x] **AC6: Every honesty rule and the three extension hook points survive verbatim.** No rule in the current SKILL.md is dropped or reworded; the prose-contract tests that pin them are repointed, never deleted. (#402)
   - Verify: the existing prose-contract tests stay green.
   - Evidence: `bats:tests/skill_borg_link_up_prepare.bats`
-- [ ] **AC7: The Stop hook's no-checkpoint nudge says to checkpoint before the session goes idle, while its cache is warm.** (S2)
+- [x] **AC7: The Stop hook's no-checkpoint nudge says to checkpoint before the session goes idle, while its cache is warm.** (#402)
   - Verify: a bats case on the hook's output text.
   - Evidence: `bats:tests/skill_borg_link_up_prepare.bats`
 

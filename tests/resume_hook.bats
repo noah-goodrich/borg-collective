@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # S4 (borg-resume): hooks/borg-resume-hook.sh and its plugin wiring.
-# Directive: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md (slice S4, "Hook wiring").
+# Directive: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md (slice S4, "Hook wiring").
 #
 # The hook is a thin, silent, fail-open forwarder: it maps the Claude Code event to a ledger event and pipes the
 # payload into `~/.claude/bin/borg-resume record <event>`. Hooks only append; nothing here transitions state.

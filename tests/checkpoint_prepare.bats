@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Executable coverage for `borg checkpoint-prepare` (borg_core/checkpoint/prepare_cli.py), the one host command
 # that prints every mechanical input /borg-link-up needs. Plan of record:
-# docs/plans/directives/2026-10-14-link-up-prepare.md.
+# docs/plans/assimilated/2026-10-14-link-up-prepare.md.
 #
 # WHY MOST CASES CALL THE MODULE AND NOT `borg.zsh`. borg.zsh rebuilds PATH from scratch (line 15) and puts
 # /opt/homebrew/bin and /usr/bin on it, which is where `gh` lives on a developer machine and on GitHub's ubuntu

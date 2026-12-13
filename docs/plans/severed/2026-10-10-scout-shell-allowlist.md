@@ -1,3 +1,5 @@
+> Severed 2026-12-13 (Noah approved, directive audit): the goal shipped differently as #508 (issue #502), a quote-aware lexer in hooks/scout-readonly-guard.sh with tests/scout_readonly_guard.bats. This directive's reject-every-quote design and tests/scout_shell_allowlist.bats were never built.
+
 # Directive: Give borg-scout read-only git/gh through an allowlist
 *Filed: 2026-10-10 · Status: Proposed · Owner: Noah*
 
