@@ -529,7 +529,7 @@ def reason() -> str:
     )
 
 
-AUTO_CHECKPOINT = "borg:auto-checkpoint"
+AUTO_CHECKPOINT = "<!-- borg:auto-checkpoint"
 CARD_LEAD = "Your checkpoint puts a decision to Noah as a one-line Waits on you item, not a decision card: "
 
 

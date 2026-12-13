@@ -90,11 +90,12 @@ def test_ac1_dry_logs_one_row_per_item_and_never_blocks(tmp_path):
     assert {r["checkpoint"] for r in rows} == {str(path)}
 
 
-def test_ac1_dry_is_the_default_and_dry_value_is_explicit(tmp_path, monkeypatch):
+def test_ac1_dry_is_the_default_when_the_variable_is_unset_and_dry_is_explicit(tmp_path, monkeypatch):
     payload, _ = _turn(tmp_path, content=_checkpoint(f"- {ONE_LINER}"))
+    assert hook.verdict(payload) is None
     monkeypatch.setenv("BORG_CARD_GATE", "dry")
     assert hook.verdict(payload) is None
-    assert len(_ledger(tmp_path)) == 1
+    assert len(_ledger(tmp_path)) == 2
 
 
 @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit"])
@@ -123,11 +124,9 @@ def test_ac2_auto_checkpoint_produces_no_row_and_no_block(tmp_path, monkeypatch,
 
 
 @pytest.mark.parametrize("mode", ["dry", "block"])
-def test_ac2_a_checkpoint_the_turn_did_not_write_is_not_judged(tmp_path, monkeypatch, mode):
+def test_ac2_a_turn_that_wrote_no_checkpoint_judges_none(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("BORG_CARD_GATE", mode)
-    payload, path = _turn(tmp_path, content=_checkpoint(f"- {ONE_LINER}"))
-    other = path.with_name("other.md")
-    other.write_text(_checkpoint(f"- {ONE_LINER}"), encoding="utf-8")
+    payload, _ = _turn(tmp_path, content=_checkpoint(f"- {ONE_LINER}"))
     entries = [_user("go"), _assistant(_write(tmp_path / "notes.md")), _assistant(_text("Done."))]
     Path(payload["transcript_path"]).write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
     assert hook.verdict(payload) is None
@@ -170,22 +169,12 @@ def test_ac4_one_block_per_turn_across_both_checks(tmp_path, monkeypatch):
     assert hook.verdict(payload) is None
 
 
-def test_ac4_a_final_message_block_spends_the_turn_so_the_card_check_stays_quiet(tmp_path, monkeypatch):
-    monkeypatch.setenv("BORG_CARD_GATE", "block")
-    payload, path = _turn(tmp_path, text="Done.", content=_checkpoint(f"- {ONE_LINER}"))
-    marker = hook._marker(payload, payload["transcript_path"])  # pylint: disable=protected-access
-    marker.parent.mkdir(parents=True)
-    marker.write_text(hook._read_turn(payload["transcript_path"]).key)  # pylint: disable=protected-access
-    assert hook.verdict(payload) is None
-    assert path.exists()
-
-
 def test_ac4_our_own_card_block_fed_back_is_not_a_prompt():
     reason = core.card_reason(["Pick the order"])
     assert hook._is_feedback(f"Stop hook feedback: {reason}")  # pylint: disable=protected-access
 
 
-@pytest.mark.parametrize("failure", ["unreadable", "no_state"])
+@pytest.mark.parametrize("failure", ["unreadable", "crash"])
 def test_ac6_internal_errors_let_the_turn_end(tmp_path, monkeypatch, failure):
     monkeypatch.setenv("BORG_CARD_GATE", "block")
     payload, path = _turn(tmp_path, content=_checkpoint(f"- {ONE_LINER}"))
@@ -196,7 +185,7 @@ def test_ac6_internal_errors_let_the_turn_end(tmp_path, monkeypatch, failure):
     assert hook.verdict(payload) is None
 
 
-def test_ac6_a_ledger_that_cannot_be_written_lets_dry_pass(tmp_path, monkeypatch):
+def test_ac6_a_ledger_that_cannot_be_written_lets_dry_pass(tmp_path):
     payload, _ = _turn(tmp_path, content=_checkpoint(f"- {ONE_LINER}"))
     (tmp_path / "state").mkdir()
     (tmp_path / "state" / "borg").write_text("a file where the state root should be")

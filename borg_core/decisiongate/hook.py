@@ -368,7 +368,7 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     given = given if isinstance(given, str) and given.strip() else ""
     mode = card_mode()
     if mode == "0" and given and not core.asks_for_decision(given):
-        return None  # the cheap text test finds nothing to gate: skip reading the transcript
+        return None  # card check off and the cheap text test finds nothing to gate: skip reading the transcript
     try:
         turn = _read_turn(transcript)
     except OSError:
