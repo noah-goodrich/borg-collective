@@ -35,10 +35,10 @@ continuation is a miss. Our own block fed back is
 recognized by its reason text, whatever prefix the host wraps it in, and is not a prompt. When the host says
 `stop_hook_active` and the marker cannot be written, the gate passes: it could not record its block, so it must not make
 one that could repeat. No local transcript holds a Stop-hook block, so its on-disk shape is unknown.
-THE CARD CHECK (`BORG_CARD_GATE`: `dry` default | `block` | `0`) judges each checkpoint under `.borg/checkpoints/` that a Write,
-Edit or MultiEdit call in the turn touched: a `Waits on you` item with no decision card that `core.card_gaps` calls a
-decision is flagged. Dry appends a row per item to `card-gate.jsonl` in the state root (`retention.rotate_log`) and
-never blocks; block blocks through the same per-turn marker, so the two checks block a turn once between them.
+THE CARD CHECK (`BORG_CARD_GATE`: `dry` default | `block` | `0`) judges each checkpoint under `.borg/checkpoints/` that
+a Write, Edit or MultiEdit call in the turn touched: a `Waits on you` item with no decision card that `core.card_gaps`
+calls a decision is flagged. Dry appends a row per item to `card-gate.jsonl` in the state root (`retention.rotate_log`)
+and never blocks; block blocks through the same per-turn marker, so the two checks block a turn once between them.
 `BORG_DECISION_GATE=0` turns off both. Directive: the 2026-12-07 link-up-enforces-decision-cards directive.
 FAILS OPEN: no transcript, a transcript that cannot be read, a crash, all print nothing and exit 0. A plugin hook fires
 in every session on the machine, so the scope is every session, Queen and repository alike.
