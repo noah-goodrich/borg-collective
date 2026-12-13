@@ -3975,7 +3975,8 @@ cmd_help() {
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
     recall archive|purge  archive: hard-link every Claude Code transcript into borg's archive (--check warns if a sweep missed any; BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1). purge --session <id> | --project <dir> | --all --yes [--dry-run]: drop archive names only
-    recall <terms>      Search past sessions (5 cards, 2 KB): [--since D] [--until D] [--repo R] [--role user|assistant|tool] [--raw]. show <pointer> [--context N] | rebuild | stats [--weeks N] | bench [--scale N]
+                          <terms>: search past sessions (5 cards, 2 KB) [--since D] [--until D] [--repo R] [--role user|assistant|tool] [--raw]
+                          show <pointer> [--context N] | rebuild | stats [--weeks N] | bench [--scale N]
     resume <verb>       Interruption ledger: status [--json] | cancel <rid> | run <rid> [--force] | pause | unpause
                           status    Records by state: rid, repository, class, cause, due, last reason; pause state
                           cancel    <rid> | --session <sid> | --all: stop a record (the watcher applies it)
