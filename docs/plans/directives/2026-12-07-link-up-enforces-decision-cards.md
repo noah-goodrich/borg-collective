@@ -1,10 +1,10 @@
 # Directive: Link-up enforces the decision-card format
 
-*Filed: 2026-12-07 · Status: Proposed*
+*Filed: 2026-12-07 · Status: Accepted 2026-12-13, built in #672 and #673*
 
 **tl;dr** — `/borg-link` can ask a waiting decision only when its checkpoint wrote it as a card, and on 2026-12-07 not one of 41 waiting rows was a card, so it had nothing to ask. Teach the decision gate's Stop hook to judge the checkpoint a turn just wrote, log one-line decisions for a dry week, have `checkpoint-prepare` hand the carried-forward ones back for rewriting, then block once per turn.
 
-> **Filing approved by Noah 2026-12-07.** The design below still awaits acceptance.
+> **Filing approved by Noah 2026-12-07.** Noah accepted the design on 2026-12-13.
 
 ## Problem
 
@@ -47,14 +47,14 @@ Rolled out by the repo's expand, migrate, contract rule:
 
 ## Acceptance criteria
 
-- [ ] **AC1:** in dry mode, a turn that writes a checkpoint with a one-line decision under `Waits on you` appends one ledger row per item and never blocks.
-- [ ] **AC2:** a card, a chore, `Waits on you: none`, an auto-checkpoint and a checkpoint the turn did not write produce no row and no block.
-- [ ] **AC3:** in block mode, the turn is blocked once with every flagged title in the reason, and the retry passes unchanged.
-- [ ] **AC4:** at most one block per turn across the final-message check and the checkpoint check.
-- [ ] **AC5:** `checkpoint-prepare` lists the previous checkpoint's one-line decisions, and the link-up skill says to rewrite them as cards.
-- [ ] **AC6:** every internal error lets the turn end; `BORG_CARD_GATE=0` and `BORG_DECISION_GATE=0` each turn the check off.
+- [x] **AC1:** in dry mode, a turn that writes a checkpoint with a one-line decision under `Waits on you` appends one ledger row per item and never blocks.
+- [x] **AC2:** a card, a chore, `Waits on you: none`, an auto-checkpoint and a checkpoint the turn did not write produce no row and no block.
+- [x] **AC3:** in block mode, the turn is blocked once with every flagged title in the reason, and the retry passes unchanged.
+- [x] **AC4:** at most one block per turn across the final-message check and the checkpoint check.
+- [x] **AC5:** `checkpoint-prepare` lists the previous checkpoint's one-line decisions, and the link-up skill says to rewrite them as cards.
+- [x] **AC6:** every internal error lets the turn end; `BORG_CARD_GATE=0` and `BORG_DECISION_GATE=0` each turn the check off.
 
 ## How we will know
 
-- **Dry week**, starting at the first release that ships `decision-card.md`: the share of written checkpoints with a flagged item, from the ledger. That number decides whether step 3 is needed.
+- **Dry week**, starting at the 0.9.20 release, the first that ships `decision-card.md` and the check: the share of written checkpoints with a flagged item, from the ledger. That number decides whether step 3 is needed. #674 (dedupe dry-mode ledger rows) must land before the week's numbers are read, or repeat rows inflate the share.
 - **After the flip:** YOU rows with a `decision_card` against YOU rows the detector calls decisions. Baseline 0 of 17; target 17 of 17, with any miss a ledger row.

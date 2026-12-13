@@ -212,6 +212,13 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
+### Main after 0.9.19 (unreleased)
+
+Nothing here needs a migration; restart open Claude Code and Cortex sessions after the release that ships it so they load the new hook and skill. What changes for you:
+
+- The decision gate gains a card check (#672). When a turn writes a checkpoint, each `Waits on you` item that reads as a decision but is not a card is logged to `card-gate.jsonl` in the state root. `BORG_CARD_GATE` is `dry` (the default: log only, never block), `block` or `0`; `BORG_DECISION_GATE=0` turns off both checks.
+- `borg checkpoint-prepare` prints a `CARRY_FORWARD` field (#673), and the borg-link-up skill rewrites each carried-forward one-line decision as a card.
+
 ### Updating to 0.9.19: update order
 
 0.9.19 needs no migration. A machine on 0.9.18 follows the normal upgrade (section 4); an older machine does the earlier sections first, oldest first. Restart every open Claude Code session afterwards so it loads the new hooks. What changes for you:
