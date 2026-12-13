@@ -35,6 +35,11 @@ continuation is a miss. Our own block fed back is
 recognized by its reason text, whatever prefix the host wraps it in, and is not a prompt. When the host says
 `stop_hook_active` and the marker cannot be written, the gate passes: it could not record its block, so it must not make
 one that could repeat. No local transcript holds a Stop-hook block, so its on-disk shape is unknown.
+THE CARD CHECK (`BORG_CARD_GATE`: `dry` default | `block` | `0`) judges each checkpoint under `.borg/checkpoints/` that a Write,
+Edit or MultiEdit call in the turn touched: a `Waits on you` item with no decision card that `core.card_gaps` calls a
+decision is flagged. Dry appends a row per item to `card-gate.jsonl` in the state root (`retention.rotate_log`) and
+never blocks; block blocks through the same per-turn marker, so the two checks block a turn once between them.
+`BORG_DECISION_GATE=0` turns off both. Directive: the 2026-12-07 link-up-enforces-decision-cards directive.
 FAILS OPEN: no transcript, a transcript that cannot be read, a crash, all print nothing and exit 0. A plugin hook fires
 in every session on the machine, so the scope is every session, Queen and repository alike.
 """
@@ -49,7 +54,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from borg_core import paths
+from borg_core import paths, retention
 from borg_core.checkpoint import precompact
 from borg_core.decisiongate import core
 
@@ -57,6 +62,9 @@ TAIL_BYTES = 2 * 1024 * 1024
 # A turn's opening prompt can be far back on a long autonomous turn: the backward read grows 4x per chunk to this bound.
 MAX_BYTES = 64 * 1024 * 1024
 MARKER_MAX_AGE = 7 * 86400
+WRITE_TOOL_NAMES = frozenset({"Write", "Edit", "MultiEdit"})
+CHECKPOINT_DIR = "/.borg/checkpoints/"
+LEDGER = "card-gate.jsonl"
 
 
 class _Event(NamedTuple):
@@ -69,6 +77,7 @@ class _Event(NamedTuple):
     names: frozenset[str]
     asked: str
     key: str = ""
+    written: tuple[str, ...] = ()
 
 
 class _Turn(NamedTuple):
@@ -79,6 +88,7 @@ class _Turn(NamedTuple):
     ask_text: str
     key: str
     lost: bool = False
+    written: tuple[str, ...] = ()
 
 
 def _split(text: str) -> list[str]:
@@ -115,6 +125,14 @@ def _ask_text(block: dict[str, Any]) -> str:
     return core.ask_text(questions) if isinstance(questions, list) else ""
 
 
+def _written_path(block: dict[str, Any]) -> str:
+    """The checkpoint file a Write or Edit call touched, else ''."""
+    if _tool_name(block) not in WRITE_TOOL_NAMES:
+        return ""
+    path = _tool_input(block).get("file_path")
+    return path if isinstance(path, str) and CHECKPOINT_DIR in path and path.endswith(".md") else ""
+
+
 def _exempt(turn: _Turn, message: str) -> bool:
     """True when the turn needs no gate: the final message holds no decision (a fenced page's own Waits on you block is
     none), or the turn called AskUserQuestion and every decision line of the message was covered by the asks (an ask
@@ -133,7 +151,10 @@ def _event(entry: dict[str, Any]) -> _Event | None:
     if role == "assistant":
         text = "\n".join(b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str))
         names = {n for n in map(_tool_name, blocks) if n}
-        return _Event("assistant", text, frozenset(names), " ".join(filter(None, map(_ask_text, blocks))))
+        asked = " ".join(filter(None, map(_ask_text, blocks)))
+        return _Event(
+            "assistant", text, frozenset(names), asked, written=tuple(filter(None, map(_written_path, blocks)))
+        )
     if role != "user" or (entry.get("isMeta") and not _is_peer(entry)):
         return None
     if any(b.get("type") == "tool_result" for b in blocks):
@@ -179,6 +200,8 @@ def _is_feedback(text: str, injected: bool = False) -> bool:
     of it (`Stop hook feedback:`, a `[<command path>]: ` tag, a dash). Recognition rests on the reason text alone, since
     no transcript on disk shows the wrapper and Cortex may word it differently. A typed prompt that is only the reason,
     or merely starts like the label, is a prompt, unless the harness marked the entry as injected."""
+    if text and core.CARD_LEAD in text:
+        return injected or not text.strip().startswith(core.CARD_LEAD)
     return bool(text) and core.reason() in text and (injected or text.strip() != core.reason())
 
 
@@ -235,7 +258,8 @@ def _turn_of(events: list[_Event], truncated: bool = False) -> _Turn:
     asked = any(event.names & core.ASK_TOOL_NAMES for event in turn)
     ask_text = " ".join(event.asked for event in turn if event.asked)
     key = events[start].key if start >= 0 else ""
-    return _Turn(_final_text(turn), asked, ask_text, key, truncated and start < 0)
+    written = tuple(dict.fromkeys(path for event in turn for path in event.written))
+    return _Turn(_final_text(turn), asked, ask_text, key, truncated and start < 0, written)
 
 
 def _final_text(turn: list[_Event]) -> str:
@@ -290,26 +314,80 @@ def _read_turn(path: str) -> _Turn:
             pos, size = low, size * 4
 
 
+def card_mode() -> str:
+    """`BORG_CARD_GATE`: `0` (off), `block`, or `dry` (the default, and any other value)."""
+    value = os.environ.get("BORG_CARD_GATE", "")
+    return value if value in ("0", "block") else "dry"
+
+
+def _flagged(turn: _Turn, cwd: str) -> list[tuple[str, str]]:
+    """`(checkpoint path, title)` for each one-line decision in a checkpoint this turn wrote. A file that cannot be read
+    or judged is skipped: the check fails open."""
+    flagged: list[tuple[str, str]] = []
+    for path in turn.written:
+        try:
+            text = Path(os.path.join(cwd, path)).read_text(encoding="utf-8", errors="replace")
+            flagged.extend((path, title) for title in core.card_gaps(text))
+        # JUSTIFICATION: one bad checkpoint must not stop the gate; the fail-open contract is the point.
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+    return flagged
+
+
+def _repository(checkpoint: str) -> str:
+    """The name of the repository a `<root>/.borg/checkpoints/<file>` belongs to: its root's directory name."""
+    return checkpoint.split(CHECKPOINT_DIR)[0].rstrip("/").rsplit("/", 1)[-1]
+
+
+def _log_flagged(flagged: list[tuple[str, str]]) -> None:
+    """Append one JSONL row per flagged item to `card-gate.jsonl` in the state root. Never raises."""
+    if not flagged:
+        return
+    ledger = paths.state_root() / LEDGER
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    rows = "".join(
+        json.dumps({"ts": stamp, "repository": _repository(path), "checkpoint": path, "title": title}) + "\n"
+        for path, title in flagged
+    )
+    try:
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        retention.rotate_log(ledger)
+        with ledger.open("a", encoding="utf-8") as handle:
+            handle.write(rows)
+    except OSError:
+        pass
+
+
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
-    """The block decision for one Stop payload, or None to let the turn end."""
+    """The block decision for one Stop payload, or None to let the turn end. Two checks share one once-per-turn marker:
+    the final message (`core.asks_for_decision`) and, in `BORG_CARD_GATE=block`, the checkpoints the turn wrote."""
     transcript = payload.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return None
     given = payload.get("last_assistant_message")
     given = given if isinstance(given, str) and given.strip() else ""
-    if given and not core.asks_for_decision(given):
+    mode = card_mode()
+    if mode == "0" and given and not core.asks_for_decision(given):
         return None  # the cheap text test finds nothing to gate: skip reading the transcript
     try:
         turn = _read_turn(transcript)
     except OSError:
         return None
     message = given or turn.message
-    if _exempt(turn, message):
+    flagged = [] if mode == "0" or turn.lost else _flagged(turn, str(payload.get("cwd") or ""))
+    if mode == "dry":
+        _log_flagged(flagged)
+    reasons = []
+    if not _exempt(turn, message):
+        reasons.append(core.reason())
+    if mode == "block" and flagged:
+        reasons.append(core.card_reason(list(dict.fromkeys(title for _, title in flagged))))
+    if not reasons:
         return None
     key = _turn_key({}, "lost:" + message) if turn.lost else turn.key
     if not _first_block(_marker(payload, transcript), key, bool(payload.get("stop_hook_active"))):
         return None
-    return {"decision": "block", "reason": core.reason()}
+    return {"decision": "block", "reason": " ".join(reasons)}
 
 
 def _first_block(marker: Path, key: str, active: bool = False) -> bool:
