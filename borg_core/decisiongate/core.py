@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from borg_core.recon import core as recon_core
+
 ASK_TOOL_NAMES = frozenset({"AskUserQuestion", "ask_user_question"})
 
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -524,4 +526,35 @@ def reason() -> str:
         "(5) a source link (PR, issue, file or commit). "
         "If a decision is already settled or you can make it yourself, drop it from the list instead of asking. "
         "If nothing is left to ask, say so in one line and stop."
+    )
+
+
+AUTO_CHECKPOINT = "<!-- borg:auto-checkpoint"
+CARD_LEAD = "Your checkpoint puts a decision to Noah as a one-line Waits on you item, not a decision card: "
+
+
+def card_gaps(checkpoint: str) -> list[str]:
+    """The titles of the `Waits on you` items of `checkpoint` that are decisions written as one-liners: no
+    `decision_card`, and `asks_for_decision` judges `Waits on you: <title>` a decision. An automatic checkpoint (it
+    carries the previous one forward verbatim) has none. Pure: text in, titles out."""
+    if AUTO_CHECKPOINT in checkpoint:
+        return []
+    return [
+        item["text"]
+        for item in recon_core.checkpoint_owned_items(checkpoint)
+        if item.get("owner") == "YOU"
+        and not item.get("decision_card")
+        and asks_for_decision("Waits on you: " + item["text"])
+    ]
+
+
+def card_reason(titles: list[str]) -> str:
+    """The block reason of the card check: each flagged title, and where the card format lives."""
+    listed = "; ".join(f"{title!r}" for title in titles)
+    return (
+        f"{CARD_LEAD}{listed}. "
+        "Rewrite the checkpoint you just wrote so each of these is a decision card: the title as the item, then "
+        "indented sub-bullets with Context, Why open, Options (each with its pros, cons and what choosing it runs) "
+        "and Recommend. The format is in references/decision-card.md of the borg-link-up skill. "
+        "If an item is a chore or already settled, say so in the checkpoint instead of leaving it under Waits on you."
     )
