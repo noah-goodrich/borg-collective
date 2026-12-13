@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Prose contracts for the three-request /borg-link-up turn. Plan of record:
-# docs/plans/directives/2026-10-14-link-up-prepare.md (AC4 to AC7).
+# docs/plans/assimilated/2026-10-14-link-up-prepare.md (AC4 to AC7).
 #
 # A skill is prose, so the only regression that can happen here is an edit to the prose. Each case pins one
 # sentence or shape by a short key phrase (grep -F, not a regex over a whole paragraph) so a reflow does not break

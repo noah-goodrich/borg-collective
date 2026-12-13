@@ -1,6 +1,9 @@
 # Directive: Tidy before push, reminded at every commit and stopped once at push
 
-*Filed: 2026-12-04 · Status: Proposed*
+*Filed: 2026-12-04 · Status: Accepted 2026-12-04 (decided by Noah, see below)*
+*Shipped: 2026-12-06 — PR #597 merged to main, hardened by #628, #642 and #643; released as v0.9.15 (#597) and v0.9.18 (#628, #642, #643)*
+
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 **tl;dr** — Nanoprobes ran tests in 109 of 116 commits and tidied or reviewed their own work in 0, because the commit reminder fires only on the literal text `git commit` and asks for skills a nanoprobe cannot run. Make the reminder reach every form of commit and push, put the same "Tidy before push" step in the nanoprobe definition, add `borg chores run` for the mechanical part, and stop each nanoprobe once at its first push if it never ran that command.
 
@@ -52,14 +55,14 @@ Rules the whole design obeys: ask only whether a chore RAN, never whether it cam
 
 ## Acceptance criteria
 
-- [ ] **AC1:** the parser recognises every commit and push form and rejects mentions.
-- [ ] **AC2:** the reminder fires on those forms, names no skill to a nanoprobe, and fails open.
-- [ ] **AC3:** the nanoprobe definition carries the tidy step.
-- [ ] **AC4:** `borg chores run` lists stale mentions, records a ledger row and always exits 0.
-- [ ] **AC5:** at most one deny per agent id under 49 concurrent hook processes.
-- [ ] **AC6:** no re-arm after fix, rebase, amend or force-push, and a docs-only branch is never stopped.
-- [ ] **AC7:** dry mode logs and never denies, and every failure path allows.
-- [ ] **AC8:** the gate is registered in `HOOKS_JSON` and classified for Cortex.
+- [x] **AC1:** the parser recognises every commit and push form and rejects mentions. (#597)
+- [x] **AC2:** the reminder fires on those forms, names no skill to a nanoprobe, and fails open. (#597)
+- [x] **AC3:** the nanoprobe definition carries the tidy step. (#597)
+- [x] **AC4:** `borg chores run` lists stale mentions, records a ledger row and always exits 0. (#597)
+- [x] **AC5:** at most one deny per agent id under 49 concurrent hook processes. (#597)
+- [x] **AC6:** no re-arm after fix, rebase, amend or force-push, and a docs-only branch is never stopped. (#597)
+- [x] **AC7:** dry mode logs and never denies, and every failure path allows. (#597)
+- [x] **AC8:** the gate is registered in `HOOKS_JSON` and classified for Cortex. (#597)
 
 ## Evidence
 
@@ -73,3 +76,5 @@ Rules the whole design obeys: ask only whether a chore RAN, never whether it cam
 ## How we will know
 
 In two weeks, from the ledger: the share of committing nanoprobes with a ledger row, against a baseline of 0 of 116. The largest number of denies for any one agent must be 1.
+
+The two-week read moved to issue #598 when this directive was assimilated 2026-12-13 (a checkbox dated around 2026-12-21).

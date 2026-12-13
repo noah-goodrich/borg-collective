@@ -93,4 +93,4 @@ everything, including recording.
 
 - Native `autoContinueAtUsageLimit` is left as the user has it; the watcher waits 120s after the reset and skips if
   native already resumed the session.
-- Design and decisions: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md
+- Design and decisions: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md

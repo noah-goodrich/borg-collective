@@ -6,7 +6,7 @@
       "lane": "_default",
       "order": "1",
       "ref": "noah-goodrich/borg-collective#435",
-      "status": "open",
+      "status": "merged",
       "why": "Commits the 11 cited snapshots plus raw fetches and adapter drafts, byte for byte"
     }
   ]
