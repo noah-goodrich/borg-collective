@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # S7b (borg-resume): ack/defer verbs, their fold in the watcher, and the immediate classify in `record`.
-# Directive: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md (Detection step 1, Records, S7b).
+# Directive: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md (Detection step 1, Records, S7b).
 # Synthetic only: BORG_RESUME_DIR under BATS_TEST_TMPDIR, clock pinned with BORG_RESUME_NOW_EPOCH.
 
 setup() {

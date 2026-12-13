@@ -105,7 +105,7 @@ ev() { # <sid> <json>
     printf '%s\n' "$2" >>"$RD/events/$1.jsonl"
 }
 
-# Directive: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md (slice S14). Single-writer rule:
+# Directive: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md (slice S14). Single-writer rule:
 # the CLI only APPENDS events (cancel, run); the watcher folds them and owns every transition.
 
 # ---- status -------------------------------------------------------------------------------------

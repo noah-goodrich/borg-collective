@@ -17,7 +17,7 @@ language model that treats text as potential instruction. Two rules follow.
      the whole at `MAX_OUTPUT_BYTES`; every cut leaves a `[TRUNCATED: ...]` marker, because a silently shortened
      extension is a silently ignored instruction.
 
-The fixed headers are documented in docs/plans/directives/2026-10-14-link-up-prepare.md. The format name stays v1:
+The fixed headers are documented in docs/plans/assimilated/2026-10-14-link-up-prepare.md. The format name stays v1:
 BORG_SOURCE_DIR (the directory to put on PYTHONPATH for the manifest and planstate engines) was added after PLAN
 before any consumer existed.
 """
