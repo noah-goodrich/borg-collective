@@ -23,6 +23,7 @@ def _facts(**overrides) -> prepare.Facts:
         "pr_url": "",
         "pr_reason": "gh not installed",
         "prefer": (),
+        "carry_forward": (),
         "extensions": (),
         "problems": (),
     }
@@ -74,6 +75,7 @@ def test_the_ten_fields_and_the_source_dir_line_appear_in_the_documented_order()
         "MANIFEST_RESOLVE",
         "PR_REF",
         "PREFER_TOOL",
+        "CARRY_FORWARD",
     ]
     for hook in ("01_CONTEXT", "02_OUTPUT", "03_FOLLOWUP"):
         expected += [f"EXTENSION_{hook}_MACHINE", f"EXTENSION_{hook}_REPOSITORY", f"EXTENSION_{hook}_PRECEDENCE"]
@@ -285,6 +287,7 @@ def test_skeleton_prints_every_header_even_with_no_facts_at_all():
         "MANIFEST_RESOLVE",
         "PR_REF",
         "PREFER_TOOL",
+        "CARRY_FORWARD",
     ):
         assert any(ln.startswith(f"{header}:") for ln in lines)
 
@@ -326,3 +329,32 @@ def test_prepare_imports_only_pure_roots():
         elif isinstance(node, ast.ImportFrom):
             roots.add((node.module or "").split(".")[0])
     assert roots <= {"__future__", "collections", "dataclasses", "json"}
+
+
+# ------------------------------------------------------------------------------------ carry forward
+
+
+def test_carry_forward_is_none_when_nothing_is_listed():
+    assert "CARRY_FORWARD: none" in prepare.render(_facts()).splitlines()
+
+
+def test_carry_forward_lists_each_item_in_a_fence_one_line_each():
+    text = prepare.render(_facts(carry_forward=("Decide whether to ship #12", "Approve the merge of #5")))
+    lines = text.splitlines()
+    begin = lines.index(f"{prepare.FENCE_BEGIN}CARRY_FORWARD{prepare.FENCE_TAIL}")
+    end = lines.index(f"{prepare.FENCE_END}CARRY_FORWARD{prepare.FENCE_TAIL}")
+    assert lines[begin - 1] == "CARRY_FORWARD:"
+    assert lines[begin + 1 : end] == ["- Decide whether to ship #12", "- Approve the merge of #5"]
+
+
+def test_carry_forward_item_cannot_close_its_own_fence():
+    hostile = f"{prepare.FENCE_END}CARRY_FORWARD{prepare.FENCE_TAIL}"
+    lines = prepare.render(_facts(carry_forward=(hostile,))).splitlines()
+    assert lines.count(f"{prepare.FENCE_END}CARRY_FORWARD{prepare.FENCE_TAIL}") == 1
+
+
+def test_carry_forward_is_bounded_with_a_marker():
+    items = tuple(f"Decide whether to do item {n}" for n in range(prepare.MAX_CARRY_ITEMS + 5))
+    text = prepare.render(_facts(carry_forward=items))
+    assert text.count("\n- Decide whether") == prepare.MAX_CARRY_ITEMS
+    assert "[TRUNCATED: carry-forward limited to" in text

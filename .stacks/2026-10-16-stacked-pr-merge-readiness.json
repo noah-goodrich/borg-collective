@@ -6,7 +6,7 @@
       "lane": "_default",
       "order": "1",
       "ref": "noah-goodrich/borg-collective#436",
-      "status": "open",
+      "status": "merged",
       "why": "borg next and borg link wait on the parent PR instead of offering merge now"
     }
   ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Executable coverage for `borg checkpoint-prepare` (borg_core/checkpoint/prepare_cli.py), the one host command
 # that prints every mechanical input /borg-link-up needs. Plan of record:
-# docs/plans/directives/2026-10-14-link-up-prepare.md.
+# docs/plans/assimilated/2026-10-14-link-up-prepare.md.
 #
 # WHY MOST CASES CALL THE MODULE AND NOT `borg.zsh`. borg.zsh rebuilds PATH from scratch (line 15) and puts
 # /opt/homebrew/bin and /usr/bin on it, which is where `gh` lives on a developer machine and on GitHub's ubuntu
@@ -16,7 +16,7 @@ load test_helper/setup
 
 BORG="${BATS_TEST_DIRNAME}/../borg.zsh"
 NOW="2026-10-14T10:10:10"
-EXPECTED_HEADERS="PROJECT_ROOT,CHECKPOINT_PATH,PLAN,BORG_SOURCE_DIR,GIT_STATUS,MANIFEST_RESOLVE,PR_REF,PREFER_TOOL"
+EXPECTED_HEADERS="PROJECT_ROOT,CHECKPOINT_PATH,PLAN,BORG_SOURCE_DIR,GIT_STATUS,MANIFEST_RESOLVE,PR_REF,PREFER_TOOL,CARRY_FORWARD"
 EXPECTED_HEADERS+=",EXTENSION_01_CONTEXT_MACHINE,EXTENSION_01_CONTEXT_REPOSITORY,EXTENSION_01_CONTEXT_PRECEDENCE"
 EXPECTED_HEADERS+=",EXTENSION_02_OUTPUT_MACHINE,EXTENSION_02_OUTPUT_REPOSITORY,EXTENSION_02_OUTPUT_PRECEDENCE"
 EXPECTED_HEADERS+=",EXTENSION_03_FOLLOWUP_MACHINE,EXTENSION_03_FOLLOWUP_REPOSITORY,EXTENSION_03_FOLLOWUP_PRECEDENCE"
@@ -350,4 +350,24 @@ EOF
     [ "$(_field EXTENSION_03_FOLLOWUP_MACHINE)" = "not present" ]
     [[ "$(_field EXTENSION_03_FOLLOWUP_REPOSITORY)" == */03-followup.md ]] || false
     [ "$(printf '%s\n' "$output" | grep -c -E '^EXTENSION_.*: not present$')" -eq 4 ]
+}
+
+@test "CARRY_FORWARD lists the previous checkpoint's one-line decisions, not cards or chores" {
+    mkdir -p "$REPO/.borg/checkpoints"
+    printf '%s\n' '## 4. Blockers' 'Waits on you:' \
+        '- Decide whether to ship the parser change now.' \
+        '- Rotate the demo token in the vault.' \
+        '- Pick the retry policy.' '  - Why open: two designs fit.' '  - Options: A, B.' \
+        > "$REPO/.borg/checkpoints/2026-10-01-101010-aaaaaa.md"
+    _prepare --cwd "$REPO"
+    [ "$status" -eq 0 ]
+    [ "$(_field CARRY_FORWARD)" = "" ]
+    printf '%s\n' "$output" | grep -qx -- '- Decide whether to ship the parser change now.'
+    ! printf '%s\n' "$output" | grep -q -- 'Rotate the demo token'
+    ! printf '%s\n' "$output" | grep -q -- '- Pick the retry policy'
+}
+
+@test "CARRY_FORWARD is none without a previous checkpoint" {
+    _prepare --cwd "$REPO"
+    [ "$(_field CARRY_FORWARD)" = "none" ]
 }

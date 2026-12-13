@@ -390,7 +390,7 @@ EOF
     # borg_core/gh/cli.py (shell-command-hygiene directive, slice V1). The floor reading still holds.
     #
     # 30 SINCE 2026-10-14: `checkpoint-prepare` is a deliberate addition, the host half of the link-up cost fix
-    # (docs/plans/directives/2026-10-14-link-up-prepare.md, slice S1). It sits beside `checkpoint-name`. The floor
+    # (docs/plans/assimilated/2026-10-14-link-up-prepare.md, slice S1). It sits beside `checkpoint-name`. The floor
     # reading still holds.
     #
     # 31 SINCE 2026-11-02: `handoff` (write, check) is a deliberate addition, the writer and lint of the Queen's

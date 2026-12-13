@@ -1,9 +1,11 @@
 # Directive: Preserve the cheat-sheet research captures
 *Filed: 2026-10-16 · Status: Accepted 2026-10-16 · Owner: Noah*
+*Shipped: 2026-10-16 — PR #435 merged to main*
 
 **tl;dr** — The source cards in `docs/research/2026-10-03-cheat-sheet-design/sources/` point at 11 snapshot files that were never committed, so those pointers dangle. One docs-only PR commits those 11 snapshots plus the raw captures and adapter drafts that sit beside them, byte for byte (one helper script loses a local path), fixes the clauses that said the snapshots were not committed, and keeps out anything that is generated, superseded or not fetched from the web.
 
 - Plan-slug: `2026-10-16-preserve-research-captures`
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 ## Problem
 
@@ -35,13 +37,13 @@ One PR, docs only, no code change.
 
 ## Acceptance criteria
 
-- [ ] Every snapshot path cited in `docs/research/2026-10-03-cheat-sheet-design/sources/` exists in the tree.
+- [x] Every snapshot path cited in `docs/research/2026-10-03-cheat-sheet-design/sources/` exists in the tree. (#435)
   - Verify: `git grep -h -o -E 'docs/research/snapshots/[A-Za-z0-9._-]+\.txt' -- docs/research/2026-10-03-cheat-sheet-design/sources | sort -u` lists 11 paths, each of which `test -f` accepts.
-- [ ] Captured bytes match the originals.
+- [x] Captured bytes match the originals. (#435)
   - Verify: `git check-attr text docs/research/snapshots/s1-ancker-2017-alert-fatigue.txt` reports `unset`, and `git hash-object --no-filters` of a committed file equals the blob in the index.
-- [ ] No generated files are added, and the only paths outside `docs/research/` are `.gitattributes`, this directive and its stack manifest.
+- [x] No generated files are added, and the only paths outside `docs/research/` are `.gitattributes`, this directive and its stack manifest. (#435)
   - Verify: `git diff --name-only origin/main...HEAD | grep -E '__pycache__|\.pyc$'` prints nothing.
-- [ ] No tracked file under the research directory still says a snapshot is not committed or must be re-derived.
+- [x] No tracked file under the research directory still says a snapshot is not committed or must be re-derived. (#435)
   - Verify: `git grep -n -i -E 'not committed|re-derive' -- docs/research/2026-10-03-cheat-sheet-design` returns no snapshot claim. The captures under `drafts/raw/` and `drafts/adapter/` may match as third-party text.
-- [ ] The PR adds no local machine path.
+- [x] The PR adds no local machine path. (#435)
   - Verify: `git diff origin/main...HEAD | grep -E '^\+.*/Users/'` prints nothing.

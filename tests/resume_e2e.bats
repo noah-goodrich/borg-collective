@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # End-to-end flows for borg-resume (slice S16): hook -> watcher -> gate -> inject/relaunch -> confirm -> done.
-# Directive: docs/plans/directives/2026-10-12-borg-resume-any-interruption.md (S16, Test strategy).
+# Directive: docs/plans/assimilated/2026-10-12-borg-resume-any-interruption.md (S16, Test strategy).
 #
 # What is real: the INSTALLED layout (bin/borg-resume + lib/borg/*.sh + the hook copied into a sandbox HOME/.claude by
 # borg_resume_install_lib, nothing resolved through the repo checkout), a PRIVATE tmux server (tmux -L <unique socket>,

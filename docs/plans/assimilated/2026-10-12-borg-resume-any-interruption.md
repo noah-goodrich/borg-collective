@@ -1,6 +1,9 @@
 # Directive: borg-resume v2: fire on any interruption
 
 *Filed: 2026-10-12 · Status: Approved (2026-10-12, Noah)*
+*Shipped: 2026-10-13 — slices S0a to S16 plus the cleanups, PRs #295 to #364, merged to main; later fixes #540 (2026-11-27) and #631 (2026-12-09)*
+
+- Status: Assimilated (Noah approved 2026-12-13, directive audit)
 
 ## tl;dr
 
@@ -540,6 +543,8 @@ Kill switch: the `DISABLED` sentinel pauses injection only; `BORG_RESUME_DISABLE
 ## Deferred hardening
 
 Recorded so these follow-ups are not lost. None is in scope for the slices already merged.
+
+Tracked after assimilation in issue #670.
 
 S7 (watcher):
 

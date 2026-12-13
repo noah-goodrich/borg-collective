@@ -5,7 +5,7 @@ path or nothing: exit 0 for "no plan", non-zero with nothing on stdout on an err
 consumer is a skill's load-time injection, where any
 non-zero exit aborts the whole skill invocation before the model sees it, so every failure -- including a bad
 argument and a crash in this module -- is reported as a field of the document, never as an exit code. The format
-and its bounds are specified in docs/plans/directives/2026-10-14-link-up-prepare.md and built by `prepare.py`.
+and its bounds are specified in docs/plans/assimilated/2026-10-14-link-up-prepare.md and built by `prepare.py`.
 
 Writes nothing, anywhere. Run it as often as you like.
 """

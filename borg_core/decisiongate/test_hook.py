@@ -210,7 +210,9 @@ def test_trailing_injected_entries_leave_the_last_text_run_as_the_final_message(
     assert hook.verdict(_payload(tmp_path, entries, session_id="s2")) is None
 
 
-def test_a_message_that_asks_nothing_returns_before_the_transcript_is_read(tmp_path, monkeypatch):
+def test_a_message_that_asks_nothing_returns_before_the_transcript_is_read_card_check_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("BORG_CARD_GATE", "0")
+
     def boom(_path):
         raise AssertionError("transcript read")
 

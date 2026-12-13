@@ -4677,7 +4677,7 @@ case "${1:-help}" in
         # Prints every mechanical input /borg-link-up needs, as one document: root, the checkpoint path (collision
         # loop applied), plan, git status, manifest stem, PR, prefer-tool, and the three extension hooks. Exits 0
         # ALWAYS and writes nothing, because the skill loads it through dynamic context injection, where a
-        # non-zero exit aborts the skill. Contract: docs/plans/directives/2026-10-14-link-up-prepare.md.
+        # non-zero exit aborts the skill. Contract: docs/plans/assimilated/2026-10-14-link-up-prepare.md.
         _borg_py borg_core.checkpoint.prepare_cli "${@:2}" ;;
     handoff)
         # One PR thread per worker session (#504): `write` renders, lints and writes the Queen's handoff checkpoint,

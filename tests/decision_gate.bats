@@ -231,3 +231,83 @@ GRADE="${BATS_TEST_DIRNAME}/../evals/decision-cards/grade.py"
     done
     ! grep -q "BORG_DECISION_GATE" "$root/session-load/run.sh"
 }
+
+# The card check (directive 2026-12-07-link-up-enforces-decision-cards.md, AC1-AC4 and AC6): a checkpoint this turn
+# wrote whose Waits on you holds a one-line decision. _turn_wrote <fixture> [final text] builds a repository under the
+# test temp dir, copies the checkpoint fixture into its .borg/checkpoints/, and writes a transcript whose turn Wrote it.
+_turn_wrote() {
+    local repo="$BATS_TEST_TMPDIR/myrepo" final="${2:-Done.}"
+    mkdir -p "$repo/.borg/checkpoints"
+    cp "$FIX/$1.md" "$repo/.borg/checkpoints/2026-12-13T10-00.md"
+    jq -nc --arg p "$repo/.borg/checkpoints/2026-12-13T10-00.md" --arg f "$final" '
+        {type:"user",message:{role:"user",content:"link up"}},
+        {type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"w1",name:"Write",input:{file_path:$p,content:"x"}}]}},
+        {type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"w1",content:"ok"}]}},
+        {type:"assistant",message:{role:"assistant",content:[{type:"text",text:$f}]}}' \
+        > "$BATS_TEST_TMPDIR/card.jsonl"
+    TRANSCRIPT="$BATS_TEST_TMPDIR/card.jsonl"
+}
+
+_ledger_rows() {
+    local file="$XDG_STATE_HOME/borg/card-gate.jsonl"
+    [ -f "$file" ] && wc -l < "$file" | tr -d ' ' || echo 0
+}
+
+@test "AC1: dry mode (the default) logs one row per one-line decision and never blocks" {
+    _turn_wrote card-gate-oneliner
+    _fire "$TRANSCRIPT"
+    _passes
+    [ "$(_ledger_rows)" = "2" ]
+    [ "$(jq -sr '.[0].repository' "$XDG_STATE_HOME/borg/card-gate.jsonl")" = "myrepo" ]
+    jq -se 'all(.[]; has("checkpoint") and has("title"))' "$XDG_STATE_HOME/borg/card-gate.jsonl"
+}
+
+@test "AC2: a card, a chore, none, an auto-checkpoint and an unwritten checkpoint log nothing and block nothing" {
+    local name
+    for mode in dry block; do
+        for name in card-gate-card card-gate-chore card-gate-none card-gate-auto; do
+            _turn_wrote "$name"
+            BORG_CARD_GATE=$mode _fire "$TRANSCRIPT"
+            _passes
+        done
+    done
+    # a transcript whose turn wrote no checkpoint, beside a one-liner checkpoint on disk
+    jq -nc '{type:"user",message:{role:"user",content:"hi"}},{type:"assistant",message:{role:"assistant",content:[{type:"text",text:"Done."}]}}' > "$BATS_TEST_TMPDIR/none.jsonl"
+    BORG_CARD_GATE=block _fire "$BATS_TEST_TMPDIR/none.jsonl"
+    _passes
+    [ "$(_ledger_rows)" = "0" ]
+}
+
+@test "AC3: block mode blocks once naming every flagged title and the card doc, and the retry passes" {
+    _turn_wrote card-gate-oneliner
+    BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _blocks
+    [[ "$output" == *"Which of #12 or #13 should ship first"* ]] || false
+    [[ "$output" == *"drop the flaky eval"* ]] || false
+    [[ "$output" == *"references/decision-card.md"* ]] || false
+    BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _passes
+    [ "$(_ledger_rows)" = "0" ]
+}
+
+@test "AC4: a final message decision and a flagged checkpoint block once between them" {
+    _turn_wrote card-gate-oneliner $'Done.\n\n## Needs Noah\n- #97, close or restate scope\n'
+    BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _blocks
+    [[ "$output" == *"AskUserQuestion"* ]] || false
+    [[ "$output" == *"drop the flaky eval"* ]] || false
+    BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _passes
+}
+
+@test "AC6: BORG_CARD_GATE=0 and BORG_DECISION_GATE=0 each turn the card check off, and an unreadable checkpoint passes" {
+    _turn_wrote card-gate-oneliner
+    BORG_CARD_GATE=0 _fire "$TRANSCRIPT"
+    _passes
+    BORG_DECISION_GATE=0 BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _passes
+    [ "$(_ledger_rows)" = "0" ]
+    rm "$BATS_TEST_TMPDIR/myrepo/.borg/checkpoints/2026-12-13T10-00.md"
+    BORG_CARD_GATE=block _fire "$TRANSCRIPT"
+    _passes
+}

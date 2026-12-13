@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Prose contracts for the three-request /borg-link-up turn. Plan of record:
-# docs/plans/directives/2026-10-14-link-up-prepare.md (AC4 to AC7).
+# docs/plans/assimilated/2026-10-14-link-up-prepare.md (AC4 to AC7).
 #
 # A skill is prose, so the only regression that can happen here is an edit to the prose. Each case pins one
 # sentence or shape by a short key phrase (grep -F, not a regex over a whole paragraph) so a reflow does not break
@@ -232,4 +232,10 @@ _first_line() {
 @test "AC7: the nudge keeps its original words" {
     grep -qF "No checkpoint in the last hour for" "$HOOK"
     grep -qF "Run /borg-link-up next session to save state for future resumption." "$HOOK"
+}
+
+@test "carry-forward: the skill names CARRY_FORWARD and tells the session to write each item as a card" {
+    grep -q '^- `CARRY_FORWARD`:' "$SKILL"
+    grep -q 'Carry each `CARRY_FORWARD` item forward as a card in that format' "$SKILL"
+    grep -q 'references/decision-card.md' "$SKILL"
 }
