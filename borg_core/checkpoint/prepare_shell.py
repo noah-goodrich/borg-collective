@@ -30,9 +30,11 @@ from datetime import datetime
 from borg_core import plan_resolve, proc
 from borg_core.checkpoint import prepare
 from borg_core.checkpoint import shell as name_shell
+from borg_core.decisiongate import core as gate_core
 from borg_core.extensions import core as ext_core
 from borg_core.extensions import shell as ext_shell
 from borg_core.manifest import cli as manifest_cli
+from borg_core.recon import core as recon_core
 
 TOTAL_BUDGET_SECONDS = 20.0
 GIT_TIMEOUT_SECONDS = 5.0
@@ -218,6 +220,37 @@ def _pr_from_json(raw: str) -> tuple[str, str, str]:
     return f"{owner}/{repo}#{number}", url, ""
 
 
+def previous_checkpoint(root: str) -> str:
+    """The newest `<root>/.borg/checkpoints/*.md` (by mtime, then name), or "" when there is none."""
+    directory = os.path.join(root, ".borg", "checkpoints")
+    try:
+        names = [n for n in os.listdir(directory) if n.endswith(".md")]
+        newest = max(names, key=lambda n: (os.stat(os.path.join(directory, n)).st_mtime, n), default="")
+    except OSError:
+        return ""
+    return os.path.join(directory, newest) if newest else ""
+
+
+def carry_forward(root: str) -> tuple[str, ...]:
+    """The previous checkpoint's one-line decisions: `Waits on you` items with no decision card that the decision gate
+    judges a decision when written as `Waits on you: <text>`. Cards, chores and `none` are not listed (AC5)."""
+    path = previous_checkpoint(root)
+    if not path:
+        return ()
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read(READ_CAP_BYTES).decode("utf-8", errors="replace")
+    except OSError:
+        return ()
+    return tuple(
+        item["text"]
+        for item in recon_core.checkpoint_owned_items(text)
+        if item["owner"] == "YOU"
+        and "decision_card" not in item
+        and gate_core.asks_for_decision(f"Waits on you: {item['text']}")
+    )
+
+
 def _read_layer(path: str) -> prepare.ExtensionLayer | None:
     """The extension file at `path`, bounded, or None when it is absent or unreadable (the loader's contract)."""
     try:
@@ -347,6 +380,7 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         ("", "", "lookup failed"),
         lambda: pull_request(root, budget),
     )
+    carried = reader.step("carry forward", (), lambda: carry_forward(root))
     found, rows = reader.step("extension read", ((), ()), lambda: extensions(root))
     return prepare.Facts(
         root=root,
@@ -363,6 +397,7 @@ def _read_all(reader: Reader, here: str, session: str) -> prepare.Facts:
         pr_url=pr[1],
         pr_reason=pr[2],
         prefer=rows,
+        carry_forward=carried,
         extensions=found,
         problems=tuple(reader.problems),
     )

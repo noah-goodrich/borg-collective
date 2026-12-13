@@ -476,3 +476,73 @@ def test_the_docs_give_the_same_migration_as_the_hint():
     assert "git mv PROJECT_PLAN.md docs/plans/directives/<date>-<slug>.md`, commit, then `borg start" in upgrading
     assert "git rm --cached PROJECT_PLAN.md, move" not in criteria
     assert "PLAN_TRACKED:" in criteria and "do not paraphrase" in criteria
+
+
+# ------------------------------------------------------------------------------------ carry forward
+
+CHECKPOINT_WITH_ITEMS = """# Checkpoint
+
+## 4. Blockers
+No blockers.
+
+Waits on you:
+- Decide whether to ship the parser change now.
+- Rotate the demo token in the vault.
+- Approve the merge of #5 after the review.
+- Pick the retry policy.
+  - Why open: two designs fit.
+  - Options: A) retry thrice, B) fail fast.
+  - Recommend: A.
+
+## 5. Next Session
+- Decide whether to start the next slice.
+"""
+
+
+def _checkpoint(repo: Path, name: str, body: str, mtime: int | None = None) -> Path:
+    path = repo / ".borg" / "checkpoints" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+def test_carry_forward_lists_one_line_decisions_only(tmp_path):
+    repo = _git_repo(tmp_path)
+    _checkpoint(repo, "2026-12-01-101010-aaaaaa.md", CHECKPOINT_WITH_ITEMS)
+    assert prepare_shell.carry_forward(str(repo)) == (
+        "Decide whether to ship the parser change now.",
+        "Approve the merge of #5 after the review.",
+    )
+
+
+def test_carry_forward_skips_cards_chores_and_none(tmp_path):
+    repo = _git_repo(tmp_path)
+    body = "## 4. Blockers\nWaits on you:\n- Rotate the demo token.\n- Pick X.\n  - Why open: y.\n  - Options: a, b.\n"
+    _checkpoint(repo, "2026-12-01-101010-aaaaaa.md", body)
+    assert prepare_shell.carry_forward(str(repo)) == ()
+    _checkpoint(repo, "2026-12-02-101010-bbbbbb.md", "## 4. Blockers\nWaits on you: none\n")
+    assert prepare_shell.carry_forward(str(repo)) == ()
+
+
+def test_carry_forward_is_empty_without_a_previous_checkpoint(tmp_path):
+    repo = _git_repo(tmp_path)
+    assert prepare_shell.carry_forward(str(repo)) == ()
+    (repo / ".borg" / "checkpoints").mkdir(parents=True)
+    assert prepare_shell.carry_forward(str(repo)) == ()
+
+
+def test_carry_forward_reads_only_the_newest_checkpoint(tmp_path):
+    repo = _git_repo(tmp_path)
+    _checkpoint(repo, "2026-12-01-101010-aaaaaa.md", CHECKPOINT_WITH_ITEMS, mtime=1_000)
+    _checkpoint(repo, "2026-12-02-101010-bbbbbb.md", "## 4. Blockers\nWaits on you: none\n", mtime=2_000)
+    assert prepare_shell.carry_forward(str(repo)) == ()
+
+
+def test_gather_fills_carry_forward_from_the_previous_checkpoint(tmp_path):
+    repo = _git_repo(tmp_path)
+    _checkpoint(repo, "2026-12-01-101010-aaaaaa.md", CHECKPOINT_WITH_ITEMS)
+    facts = prepare_shell.gather(cwd=str(repo))
+    assert "Decide whether to ship the parser change now." in facts.carry_forward
+    assert facts.problems == ()

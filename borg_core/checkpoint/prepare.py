@@ -51,6 +51,7 @@ MAX_STATUS_LINES = 60
 MAX_LINE_BYTES = 200
 MAX_QUOTED_CHARS = 300
 MAX_COLLISION_SUFFIX = 1000
+MAX_CARRY_ITEMS = 20
 
 FENCE_BEGIN = "----- BEGIN QUOTED DATA: "
 FENCE_END = "----- END QUOTED DATA: "
@@ -95,7 +96,7 @@ class PreferRow:
 
 
 @dataclass(frozen=True)
-# JUSTIFICATION: fifteen plain facts gathered by `prepare_shell.gather`; bundling them would only rename them.
+# JUSTIFICATION: sixteen plain facts gathered by `prepare_shell.gather`; bundling them would only rename them.
 class Facts:  # pylint: disable=too-many-instance-attributes
     """Everything the impure layer read. Every field defaults to the "nothing known" value."""
 
@@ -113,6 +114,7 @@ class Facts:  # pylint: disable=too-many-instance-attributes
     pr_url: str = ""
     pr_reason: str = "not read"
     prefer: tuple[PreferRow, ...] = ()
+    carry_forward: tuple[str, ...] = ()
     extensions: tuple[Extension, ...] = ()
     problems: tuple[str, ...] = ()
 
@@ -189,6 +191,16 @@ def _prefer_lines(rows: tuple[PreferRow, ...]) -> list[str]:
     ]
 
 
+def _carry_lines(items: tuple[str, ...]) -> list[str]:
+    """The previous checkpoint's one-line decisions, fenced (they are checkpoint text, so data), one per line."""
+    if not items:
+        return ["CARRY_FORWARD: none"]
+    kept = [f"- {_cut_bytes(_squash(item), MAX_LINE_BYTES * 2)}" for item in items[:MAX_CARRY_ITEMS]]
+    omitted = len(items) - len(kept)
+    marker = f"[TRUNCATED: carry-forward limited to {MAX_CARRY_ITEMS} items; {omitted} omitted]" if omitted else ""
+    return ["CARRY_FORWARD:", *_fence("CARRY_FORWARD", kept, marker)]
+
+
 def _extension_lines(extension: Extension, body_limit: int) -> list[str]:
     label = f"EXTENSION_{_label(extension.hook)}"
     out: list[str] = []
@@ -233,6 +245,7 @@ def _assemble(facts: Facts, body_limit: int) -> list[str]:
     else:
         lines.append(f"PR_REF: none: {quote(facts.pr_reason)}")
     lines.extend(_prefer_lines(facts.prefer))
+    lines.extend(_carry_lines(facts.carry_forward))
     by_hook = {e.hook: e for e in facts.extensions}
     for hook in HOOKS:
         lines.extend(_extension_lines(by_hook.get(hook, Extension(hook=hook)), body_limit))
