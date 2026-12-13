@@ -37,9 +37,7 @@ def _uuid(session: str, i: int) -> str:
 def _session(project: str, session: str, texts: list[str], *, age_s: float = 0.0) -> Path:
     path = archive.archive_dir() / project / f"{session}.jsonl@1{len(session)}"
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
-        _line(_uuid(session, i), t, "user" if i % 2 == 0 else "assistant") for i, t in enumerate(texts)
-    ]
+    lines = [_line(_uuid(session, i), t, "user" if i % 2 == 0 else "assistant") for i, t in enumerate(texts)]
     path.write_text("".join(lines), encoding="utf-8")
     when = time.time_ns() - int(age_s * 10**9)
     os.utime(path, ns=(when, when))

@@ -336,7 +336,7 @@ def _plan(ctx: _Ctx, known: dict, found: list[str], now_ns: int) -> tuple[list[s
     return gone, [rel for _m, rel in work if rel not in known], [rel for _m, rel in work]
 
 
-def _rebuild_term_df(conn: sqlite3.Connection) -> None:
+def rebuild_term_df(conn: sqlite3.Connection) -> None:
     """Rewrite term_df from the FTS5 vocabulary (one scan, 0.05 s at today's volume)."""
     conn.execute("DROP TABLE IF EXISTS temp.records_vocab")
     conn.execute("CREATE VIRTUAL TABLE temp.records_vocab USING fts5vocab(main, records_fts, 'row')")
@@ -351,7 +351,7 @@ def _maintain_term_df(conn: sqlite3.Connection, res: SyncResult) -> None:
     last = int(catalog.get_meta(conn, "term_df_rows") or -1)
     if not (last < 0 or abs(count - last) > DF_REBUILD_FRACTION * max(last, 1)):
         return
-    _rebuild_term_df(conn)
+    rebuild_term_df(conn)
     catalog.set_meta(conn, "term_df_rows", str(count))
     res.term_df_rebuilt = True
 

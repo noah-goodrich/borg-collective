@@ -2,7 +2,8 @@
 
 The design is docs/plans/directives/2026-12-10-past-session-recall-catalog.md, "Query". In order:
 
-    terms     each term double-quoted and ANDed; zero hits retries as OR (``relaxed``); ``raw`` passes FTS5 syntax through
+    terms     each term double-quoted and ANDed; zero hits retries as OR (``relaxed``); ``raw`` passes FTS5 syntax
+              through
     refusal   a single term whose cached document frequency (``term_df``) is over 5% of rows is never ranked: it returns
               the match count and the newest 5 by rowid
     deadline  the ranked candidate step runs under QUERY_DEADLINE_S (a progress handler interrupts the statement); on
@@ -116,6 +117,8 @@ def match_expr(terms: str, *, raw: bool = False, any_term: bool = False) -> str:
 # ── deadlines ────────────────────────────────────────────────────────────────────────────────────
 
 
+# JUSTIFICATION: a progress handler is a callable; its one public method is __call__
+# pylint: disable=too-few-public-methods
 class _Clock:
     """A deadline for one statement. ``tripped`` is set by the progress handler, because SQLite reports an interrupt
     during virtual-table setup as "vtable constructor failed", not "interrupted"."""
@@ -240,16 +243,16 @@ def _row_count(conn: sqlite3.Connection) -> int:
     cached = catalog.get_meta(conn, "term_df_rows")
     if cached is not None and int(cached) > 0:
         return int(cached)
-    return conn.execute("SELECT count(*) FROM records").fetchone()[0]
+    return int(conn.execute("SELECT count(*) FROM records").fetchone()[0])
 
 
-def _too_broad(conn: sqlite3.Connection, term: str) -> bool:
-    """True when ``term`` is one stemmed token whose cached df is over 5% of rows. One primary-key read, no ranking."""
+def _broad_df(conn: sqlite3.Connection, term: str) -> int | None:
+    """The cached df of ``term`` when it is one stemmed token over 5% of rows, else None. One primary-key read."""
     tokens = stem(term)
     if len(tokens) != 1:
-        return False
+        return None
     row = conn.execute("SELECT df FROM term_df WHERE term = ?", (tokens[0],)).fetchone()
-    return row is not None and row[0] > BROAD_FRACTION * _row_count(conn)
+    return int(row[0]) if row is not None and row[0] > BROAD_FRACTION * _row_count(conn) else None
 
 
 def _snippets(conn: sqlite3.Connection, hits: list[Hit], match: str, *, ranked: bool) -> None:
@@ -288,18 +291,17 @@ def search(
     window_deadline_s: float = WINDOW_DEADLINE_S,
     progress_every: int = PROGRESS_EVERY,
 ) -> QueryResult:
-    """Run one query against an open catalog. ``stale_paths`` and ``files_pending`` come from the sync that preceded it."""
+    """Run one query against an open catalog. ``stale_paths`` and ``files_pending`` describe the sync before it."""
     flt = _Filters(session, since, until or "9999", repo, ROLE_FILTER.get(role, role))
     result = QueryResult(stale_files=len(stale_paths or []), files_pending=files_pending, rows=_row_count(conn))
     words = terms.split()
     if not words:
         return result
-    if not raw and len(words) == 1 and _too_broad(conn, words[0]):
+    broad = None if raw or len(words) != 1 else _broad_df(conn, words[0])
+    if broad is not None:
         match = match_expr(terms)
-        result.path, result.refused_term = "refused", words[0]
-        result.matches = conn.execute(
-            "SELECT count(*) FROM records_fts WHERE records_fts MATCH ?", (match,)
-        ).fetchone()[0]
+        # the match count is the cached df: a live count(*) over the posting list is linear in the corpus
+        result.path, result.refused_term, result.matches = "refused", words[0], broad
         result.hits = _newest(conn, match, flt)
         _snippets(conn, result.hits, match, ranked=False)
         return result
@@ -342,18 +344,19 @@ def _header(result: QueryResult, terms: str, seconds: float) -> str:
 
 
 def _footers(result: QueryResult) -> list[str]:
-    lines: list[str] = []
-    if result.stale_files:
-        lines.append(f"{result.stale_files} file(s) changed in place; answering from the snapshot until the next sync")
-    if result.files_pending:
-        lines.append(f"{result.files_pending} files not yet indexed")
-    if result.path == "refused":
-        lines.append("add a term or --since to rank the matches")
-    elif result.path in ("window", "newest"):
-        lines.append("add a term or --since for a ranked answer")
-    if result.hits:
-        lines.append("open one: borg recall show <pointer>")
-    return lines
+    broad = result.path == "refused"
+    cut = result.path in ("window", "newest")
+    notes = (
+        (
+            result.stale_files,
+            f"{result.stale_files} file(s) changed in place; answering from the snapshot until the next sync",
+        ),
+        (result.files_pending, f"{result.files_pending} files not yet indexed"),
+        (broad, "add a term or --since to rank the matches"),
+        (cut, "add a term or --since for a ranked answer"),
+        (result.hits, "open one: borg recall show <pointer>"),
+    )
+    return [text for cond, text in notes if cond]
 
 
 def _cards(result: QueryResult, snippet_max: int) -> list[str]:
@@ -391,21 +394,23 @@ def _uuid_range(pointer: str) -> list[tuple[str, str]]:
 def _resolve(conn: sqlite3.Connection, pointer: str) -> tuple | None:
     for lo, hi in _uuid_range(pointer.lower()):
         row = conn.execute(
-            "SELECT r.id, r.file_id, r.line, r.role, r.ts, r.body, f.path FROM records r JOIN files f ON f.id = r.file_id"
+            "SELECT r.id, r.file_id, r.line, r.role, r.ts, r.body, f.path"
+            " FROM records r JOIN files f ON f.id = r.file_id"
             " WHERE r.uuid >= ? AND r.uuid < ? ORDER BY r.uuid, r.part LIMIT 1",
             (lo, hi),
         ).fetchone()
         if row:
-            return row
+            return tuple(row)
     return None
 
 
 def _neighbour(conn: sqlite3.Connection, rec: tuple, role: str, *, before: bool) -> tuple | None:
     op, order = ("<", "DESC") if before else (">", "ASC")
-    return conn.execute(
+    row = conn.execute(
         f"SELECT role, body FROM records WHERE file_id = ? AND id {op} ? AND role = ? ORDER BY id {order} LIMIT 1",
         (rec[1], rec[0], role),
     ).fetchone()
+    return tuple(row) if row else None
 
 
 def show(conn: sqlite3.Connection, pointer: str, context: int | None = None) -> str:
