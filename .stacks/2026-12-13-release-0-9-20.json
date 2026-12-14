@@ -3,7 +3,7 @@
     "ref": "noah-goodrich/borg-collective#673",
     "title": "card gate and recall groundwork"
   },
-  "desc": "borg 0.9.20: the card gate (dry by default), CARRY_FORWARD, recall catalog schema and deny hook, and one setup page",
+  "desc": "borg 0.9.20: the card gate (dry by default), CARRY_FORWARD, recall catalog schema, search commands and deny hook, and one setup page",
   "program": "2026-12-13-release-0-9-20",
   "rows": [
     {
@@ -61,6 +61,20 @@
       "ref": "noah-goodrich/borg-collective#671",
       "status": "merged",
       "why": "assimilate six shipped directives, sever scout allowlist"
+    },
+    {
+      "lane": "_default",
+      "order": "9",
+      "ref": "noah-goodrich/borg-collective#669",
+      "status": "merged",
+      "why": "recall search commands: query, show, rebuild, stats, bench (R2b)"
+    },
+    {
+      "lane": "_default",
+      "order": "10",
+      "ref": "noah-goodrich/borg-collective#679",
+      "status": "merged",
+      "why": "recall deny hook: allow plain code search, stop starting python per call"
     }
   ]
 }
