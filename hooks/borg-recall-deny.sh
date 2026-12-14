@@ -3,16 +3,31 @@
 # It denies (exit 2, reason on stderr) a call naming ~/.claude/projects/**.jsonl or the transcript archive dir, and the
 # reason carries the exact `borg recall "<terms>"` and `borg recall show <pointer>` commands. Subagents (any payload with
 # an agent_type) and commands whose first word is borg or drone pass. The decision is borg_core/recall/deny.py; this
-# file is the thin wrapper, with a pure-bash cheap path: a payload that names neither `projects` nor `transcripts`, or
-# carries an agent_type, exits before python starts. Every error allows (exit 0).
+# file is the thin wrapper, with a pure-bash cheap path: a payload whose tool_input names neither `projects` nor
+# `transcripts`, or that carries an agent_type, exits before python starts. Every main-session payload carries
+# transcript_path (under ~/.claude/projects) and often cwd, so the check first cuts those two string values out of the
+# payload (cwd stays for Grep and Glob, whose search with no path runs in the cwd). Cutting only removes text, so a
+# payload this cannot parse is tested whole and reaches python. Every error allows (exit 0).
 # BORG_RECALL_DENY=0, read ONLY from this process's environment (set when the session launched), turns the deny into a
 # logged `deny` event with override:true. It is never parsed from the command text.
 # Tests: tests/recall_deny.bats, borg_core/recall/test_deny.py.
 
 INPUT=""
 IFS= read -r -d "" INPUT || true
-[[ "$INPUT" == *projects* || "$INPUT" == *transcripts* ]] || exit 0
 [[ "$INPUT" == *'"agent_type"'* ]] && exit 0
+
+# _cut_string_value <key>: remove every `"key": "value"` pair (a JSON string value) from $SCAN.
+_cut_string_value() {
+    local re='"'"$1"'"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"'
+    while [[ "$SCAN" =~ $re ]]; do
+        SCAN="${SCAN/"${BASH_REMATCH[0]}"/}"
+    done
+}
+SCAN="$INPUT"
+_cut_string_value transcript_path
+_search_tool_re='"tool_name"[[:space:]]*:[[:space:]]*"(Grep|Glob)"'
+[[ "$SCAN" =~ $_search_tool_re ]] || _cut_string_value cwd
+[[ "$SCAN" == *projects* || "$SCAN" == *transcripts* ]] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 
 # borg_core: script-relative (checkout, symlinked install), then $BORG_ROOT, then the source tree `borg` runs from.
