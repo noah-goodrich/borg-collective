@@ -94,13 +94,16 @@ def _span(seconds: int) -> str:
     return f"{seconds // 86400} d"
 
 
-def hold_message(found: Verdict, checkpoint_age: int | None) -> str:
-    """The four lines the user reads when the prompt is held (stderr of the exit-2 hook)."""
-    where = (
-        f"the newest checkpoint ({_span(checkpoint_age)} old)"
-        if checkpoint_age is not None
-        else "the newest checkpoint"
-    )
+def hold_message(found: Verdict, checkpoint_age: int | None, fresh: bool = False) -> str:
+    """The four lines the user reads when the prompt is held (stderr of the exit-2 hook).
+
+    `fresh` means the hold just wrote a checkpoint, so /clear restores that one and no age is quoted."""
+    if fresh:
+        where = "the checkpoint just written"
+    elif checkpoint_age is not None:
+        where = f"the newest checkpoint ({_span(checkpoint_age)} old)"
+    else:
+        where = "the newest checkpoint"
     return (
         f"borg cold-return guard: this session sat idle {found.idle_s // 60} min, past the 1-hour cache, and carries "
         f"{found.context // 1000}K tokens of context.\n"

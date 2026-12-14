@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -216,3 +217,145 @@ def test_only_the_tail_is_read(sandbox, monkeypatch):
     transcript.write_text(_line(90) + "\n" + filler * 1000, encoding="utf-8")
     assert transcript.stat().st_size > cold_guard_hook.TAIL_BYTES
     assert _run(monkeypatch, _payload(transcript)) == 0
+
+
+# ─── the hold writes a fresh checkpoint first ────────────────────────────────
+
+
+def _borg_repo(sandbox: Path, monkeypatch, *, seeded_hours_ago: float | None = None) -> Path:
+    """A git repository that borg lives in (`.borg/checkpoints`), optionally holding one older checkpoint."""
+    monkeypatch.setenv("HOME", str(sandbox / "home"))
+    monkeypatch.delenv("BORG_ORCHESTRATOR_ROOT", raising=False)
+    monkeypatch.delenv("BORG_CHECKPOINT_PREPARE_NOW", raising=False)
+    repo = sandbox / "repo"
+    store = repo / ".borg" / "checkpoints"
+    store.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    if seeded_hours_ago is not None:
+        written = (_now() - timedelta(hours=seeded_hours_ago)).astimezone()
+        (store / (written.strftime("%Y-%m-%d-%H%M%S") + "-abcdef.md")).write_text("old\n", encoding="utf-8")
+    return repo
+
+
+def _cold_payload(sandbox: Path, repo: Path, **extra) -> dict:
+    transcript = sandbox / "t.jsonl"
+    transcript.write_text(_line(90) + "\n", encoding="utf-8")
+    return {**_payload(transcript), "cwd": str(repo), **extra}
+
+
+def test_a_hold_writes_a_fresh_checkpoint_first_and_the_message_names_it(sandbox, monkeypatch, capsys):
+    repo = _borg_repo(sandbox, monkeypatch, seeded_hours_ago=3)
+    payload = _cold_payload(sandbox, repo)
+    assert _run(monkeypatch, payload) == 2
+    names = sorted(p.name for p in (repo / ".borg" / "checkpoints").glob("*.md"))
+    assert len(names) == 2
+    fresh = names[-1]
+    assert 0 <= cold_guard.checkpoint_age_s(fresh, _now()) < 30
+    body = (repo / ".borg" / "checkpoints" / fresh).read_text("utf-8")
+    assert "trigger=cold-return" in body and "session=s1" in body
+    err = capsys.readouterr().err
+    assert "restores the checkpoint just written" in err
+    assert "old)" not in err
+    assert len(err.splitlines()) == 4
+
+
+def test_the_resend_after_a_hold_writes_nothing_more(sandbox, monkeypatch):
+    repo = _borg_repo(sandbox, monkeypatch)
+    payload = _cold_payload(sandbox, repo)
+    assert _run(monkeypatch, payload) == 2
+    before = sorted((repo / ".borg" / "checkpoints").iterdir())
+    assert _run(monkeypatch, {**payload, "prompt": "reworded"}) == 0
+    assert sorted((repo / ".borg" / "checkpoints").iterdir()) == before
+
+
+@pytest.mark.parametrize("case", ["warm", "slash", "bang", "subagent", "kill-switch"])
+def test_nothing_is_written_when_the_prompt_is_not_held(sandbox, monkeypatch, case):
+    repo = _borg_repo(sandbox, monkeypatch)
+    payload = _cold_payload(sandbox, repo)
+    if case == "warm":
+        (sandbox / "t.jsonl").write_text(_line(5) + "\n", encoding="utf-8")
+    elif case == "slash":
+        payload["prompt"] = "/clear"
+    elif case == "bang":
+        payload["prompt"] = "!ls"
+    elif case == "subagent":
+        payload["agent_id"] = "a1"
+    else:
+        monkeypatch.setenv("BORG_COLD_GUARD", "0")
+    assert _run(monkeypatch, payload) == 0
+    assert not list((repo / ".borg" / "checkpoints").iterdir())
+
+
+def test_a_writer_that_raises_still_holds_with_the_age_of_the_old_checkpoint(sandbox, monkeypatch, capsys):
+    repo = _borg_repo(sandbox, monkeypatch, seeded_hours_ago=3)
+
+    def boom(_payload: dict) -> str:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(cold_guard_hook.precompact_hook, "write_checkpoint", boom)
+    assert _run(monkeypatch, _cold_payload(sandbox, repo)) == 2
+    err = capsys.readouterr().err
+    assert "the newest checkpoint (3 h old)" in err
+    assert "just written" not in err
+    assert (sandbox / "state" / "borg" / "cold-guard" / "s1.json").exists()
+
+
+def test_a_writer_that_returns_nothing_holds_with_the_old_age_wording(sandbox, monkeypatch, capsys):
+    repo = _borg_repo(sandbox, monkeypatch, seeded_hours_ago=3)
+    monkeypatch.setattr(cold_guard_hook.precompact_hook, "write_checkpoint", lambda _payload: "")
+    assert _run(monkeypatch, _cold_payload(sandbox, repo)) == 2
+    assert "the newest checkpoint (3 h old)" in capsys.readouterr().err
+
+
+def test_a_repository_nobody_registered_with_borg_gets_no_directory_and_the_old_message(sandbox, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(sandbox / "home"))
+    monkeypatch.delenv("BORG_ORCHESTRATOR_ROOT", raising=False)
+    repo = sandbox / "plain"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    assert _run(monkeypatch, _cold_payload(sandbox, repo)) == 2
+    assert not (repo / ".borg").exists()
+    err = capsys.readouterr().err
+    assert "restores the newest checkpoint, then" in err
+
+
+def test_the_payload_the_writer_gets_names_cwd_session_transcript_and_the_cold_return_trigger(sandbox, monkeypatch):
+    repo = _borg_repo(sandbox, monkeypatch)
+    seen: list[dict] = []
+    monkeypatch.setattr(cold_guard_hook.precompact_hook, "write_checkpoint", lambda p: seen.append(p) or "x.md")
+    payload = _cold_payload(sandbox, repo)
+    assert _run(monkeypatch, payload) == 2
+    assert seen == [
+        {
+            "cwd": str(repo),
+            "session_id": "s1",
+            "transcript_path": payload["transcript_path"],
+            "trigger": "cold-return",
+        }
+    ]
+
+
+def test_a_session_started_in_a_subdirectory_reads_the_repository_root_checkpoints(sandbox, monkeypatch, capsys):
+    repo = _borg_repo(sandbox, monkeypatch, seeded_hours_ago=3)
+    sub = repo / "pkg" / "deep"
+    sub.mkdir(parents=True)
+    monkeypatch.setattr(cold_guard_hook.precompact_hook, "write_checkpoint", lambda _payload: "")
+    assert _run(monkeypatch, _cold_payload(sandbox, repo, cwd=str(sub))) == 2
+    assert "the newest checkpoint (3 h old)" in capsys.readouterr().err
+    assert not (sub / ".borg").exists()
+
+
+def test_a_subdirectory_session_writes_into_the_repository_root_store(sandbox, monkeypatch, capsys):
+    repo = _borg_repo(sandbox, monkeypatch, seeded_hours_ago=3)
+    sub = repo / "pkg"
+    sub.mkdir()
+    assert _run(monkeypatch, _cold_payload(sandbox, repo, cwd=str(sub))) == 2
+    assert len(list((repo / ".borg" / "checkpoints").glob("*.md"))) == 2
+    assert "just written" in capsys.readouterr().err
+
+
+def test_the_fresh_message_is_four_lines_and_names_the_cheap_path():
+    found = cold_guard.verdict([_line(83, read=186_000)], _now())
+    message = cold_guard.hold_message(found, None, fresh=True)
+    assert len(message.splitlines()) == 4
+    assert "Cheap path: /clear restores the checkpoint just written, then /borg-link." in message

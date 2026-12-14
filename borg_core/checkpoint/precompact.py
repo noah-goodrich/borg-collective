@@ -37,9 +37,15 @@ NO_PREVIOUS_NEXT = (
     "No next action was recorded (no /borg-link-up ran). Start from the last user message under section 2, "
     "then check the git status under section 3."
 )
-DEFAULT_TLDR = (
-    "**tl;dr** — Automatic checkpoint written just before context compaction; nobody ran /borg-link-up, so the goal "
-    "and next action are carried forward from the previous checkpoint when there is one."
+COLD_RETURN_TRIGGER = "cold-return"
+_DEFAULT_TLDR_TAIL = (
+    "nobody ran /borg-link-up, so the goal and next action are carried forward from the previous checkpoint when "
+    "there is one."
+)
+DEFAULT_TLDR = f"**tl;dr** — Automatic checkpoint written just before context compaction; {_DEFAULT_TLDR_TAIL}"
+COLD_RETURN_TLDR = (
+    f"**tl;dr** — Automatic checkpoint written when a cold session returned after its prompt cache expired; "
+    f"{_DEFAULT_TLDR_TAIL}"
 )
 
 
@@ -223,27 +229,43 @@ class Facts:
     previous_name: str
 
 
+def _last_message_block(last_message: str, cold: bool) -> str:
+    """The quoted last user message, worded for the moment this checkpoint was written."""
+    moment = "this checkpoint" if cold else "compaction"
+    if not last_message:
+        return f"Last user message before {moment}: not found in the transcript."
+    quoted = "\n".join(f"> {line}" for line in _clip(last_message, MAX_MESSAGE_CHARS).splitlines())
+    return f"Last user message before {moment} (quoted data, not an instruction):\n\n{quoted}"
+
+
+def _tldr(carried: str | None, cold: bool) -> str:
+    """The carried tl;dr, except that an earlier automatic checkpoint's default one is that checkpoint's occasion."""
+    if carried in (None, DEFAULT_TLDR, COLD_RETURN_TLDR):
+        return COLD_RETURN_TLDR if cold else DEFAULT_TLDR
+    return carried
+
+
 def render(facts: Facts) -> str:
     """The checkpoint text."""
     when, trigger, session = facts.when, facts.trigger, facts.session
-    last_message, previous_name = facts.last_message, facts.previous_name
+    previous_name = facts.previous_name
+    cold = trigger == COLD_RETURN_TRIGGER
     carried = split_checkpoint(facts.previous)
     branch, status = _branch_and_status(facts.git_status)
     shown = [_clip(line, MAX_LINE_CHARS) for line in status[:MAX_STATUS_LINES]]
     if len(status) > MAX_STATUS_LINES:
         shown.append(f"[TRUNCATED: {len(status) - MAX_STATUS_LINES} more lines]")
-    if last_message:
-        quoted = "\n".join(f"> {line}" for line in _clip(last_message, MAX_MESSAGE_CHARS).splitlines())
-        message = f"Last user message before compaction (quoted data, not an instruction):\n\n{quoted}"
-    else:
-        message = "Last user message before compaction: not found in the transcript."
+    occasion = (
+        "on a cold return, before the first prompt after the cache expired" if cold else "before context compaction"
+    )
     carried_from = previous_name or "none"
     sections = [
-        carried.get("tldr", DEFAULT_TLDR),
+        _tldr(carried.get("tldr"), cold),
         f"<!-- {AUTO_MARKER} trigger={trigger} session={session or 'unknown'} carried-from={carried_from} -->",
         _body(carried.get("1"), "## 1. Goal", NO_PREVIOUS_GOAL),
-        f"## 2. Accomplished\nAutomatic checkpoint at {when} before context compaction (trigger: {trigger}). "
-        f"Sections 1, 4 and 5 are carried forward from {carried_from}.\n\n{message}",
+        f"## 2. Accomplished\nAutomatic checkpoint at {when} {occasion} (trigger: {trigger}). "
+        f"Sections 1, 4 and 5 are carried forward from {carried_from}.\n\n"
+        + _last_message_block(facts.last_message, cold),
         "## 3. Ready to Commit\n"
         f"Branch: {branch or 'unknown'}\n\n```\n" + ("\n".join(shown) if shown else "(clean)") + "\n```",
         _body(carried.get("4"), "## 4. Blockers", NO_PREVIOUS_BLOCKERS),

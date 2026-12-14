@@ -61,17 +61,19 @@ print((datetime.now() - timedelta(hours=float(sys.argv[1]))).strftime("%Y-%m-%d-
     [[ "$output" == *"idle 61 min"* ]] || false
     [[ "$output" == *"130K tokens"* ]] || false
     [[ "$output" == *'$1.04 at list price'* ]] || false
-    [[ "$output" == *"(2 h old)"* ]] || false
-    [[ "$output" == *"/clear restores"* ]] || false
+    [[ "$output" == *"/clear restores the checkpoint just written,"* ]] || false
+    [[ "$output" != *"(2 h old)"* ]] || false
     [[ "$output" == *"/borg-link"* ]] || false
     [[ "$output" == *"within 10 minutes"* ]] || false
+    [ "$(find "$REPO/.borg/checkpoints" -name '*.md' | wc -l | tr -d ' ')" -eq 2 ]
 }
 
-@test "guard: the message says so when there is no checkpoint" {
+@test "guard: with no earlier checkpoint, the hold writes one and names it" {
     _transcript 90 200000
     _fire "$(_payload)"
     [ "$status" -eq 2 ]
-    [[ "$output" == *"/clear restores the newest checkpoint,"* ]] || false
+    [[ "$output" == *"/clear restores the checkpoint just written,"* ]] || false
+    [ "$(find "$REPO/.borg/checkpoints" -name '*.md' | wc -l | tr -d ' ')" -eq 1 ]
 }
 
 # ─── AC5: stays quiet when it should ─────────────────────────────────────────

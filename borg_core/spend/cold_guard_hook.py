@@ -6,7 +6,8 @@ user reads; Claude Code appends the original prompt); exit 0 lets it through. Th
 FAILS OPEN: `BORG_COLD_GUARD=0` (the wrapper also honors `BORG_NO_SESSION_HOOKS=1`), a subagent payload, a slash or bang
 prompt, a missing or garbled transcript, an empty tail, an unpriced model, an unwritable state directory and any crash
 all exit 0. A hold is only issued after its state
-file is on disk, because without one the resend could never pass.
+file is on disk, because without one the resend could never pass. A hold first writes a fresh checkpoint (the PreCompact
+writer, trigger `cold-return`) so /clear restores this session's work; a writer failure only changes the message.
 
 State: `<state root>/cold-guard/<session_id>.json` records the hold; any prompt within RESEND_WINDOW_S of it passes.
 Log: `<state root>/cold-guard.jsonl`, one row per hold and per pass, rotated by `retention.rotate_log`.
@@ -23,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from borg_core import paths, retention
-from borg_core.checkpoint.precompact_hook import newest_checkpoint
+from borg_core.checkpoint import precompact, precompact_hook, prepare_shell
 from borg_core.spend import cold_guard
 
 TAIL_BYTES = 256 * 1024
@@ -86,10 +87,30 @@ def _prompt_passes_unseen(payload: dict) -> bool:
 
 
 def _checkpoint_age(cwd: object, now: datetime) -> int | None:
+    """Age of the newest checkpoint in the repository root's store, the one the writer and /clear use."""
     if not isinstance(cwd, str) or not cwd:
         return None
-    name, _ = newest_checkpoint(os.path.join(cwd, ".borg", "checkpoints"))
+    root = prepare_shell.repository_root(cwd, prepare_shell.Budget())
+    name, _ = precompact_hook.newest_checkpoint(os.path.join(root, ".borg", "checkpoints"))
     return cold_guard.checkpoint_age_s(name, now) if name else None
+
+
+def _write_fresh_checkpoint(payload: dict) -> bool:
+    """Write the checkpoint /clear will restore; True only when a file was written. Any failure is False."""
+    try:
+        return bool(
+            precompact_hook.write_checkpoint(
+                {
+                    "cwd": payload.get("cwd"),
+                    "session_id": payload.get("session_id"),
+                    "transcript_path": payload.get("transcript_path"),
+                    "trigger": precompact.COLD_RETURN_TRIGGER,
+                }
+            )
+        )
+    # JUSTIFICATION: the hold must still happen when the writer fails, by contract
+    except Exception:  # pylint: disable=broad-exception-caught
+        return False
 
 
 def run(payload: dict) -> int:
@@ -120,7 +141,9 @@ def run(payload: dict) -> int:
     _prune(state.parent)
     state.write_text(json.dumps({"held_at": time.time(), "facts": facts}), encoding="utf-8")
     _log({"ts": datetime.isoformat(now), "event": "hold", "session_id": session, **facts})
-    print(cold_guard.hold_message(found, _checkpoint_age(payload.get("cwd"), now)), end="", file=sys.stderr)
+    fresh = _write_fresh_checkpoint(payload)
+    age = None if fresh else _checkpoint_age(payload.get("cwd"), now)
+    print(cold_guard.hold_message(found, age, fresh=fresh), end="", file=sys.stderr)
     return 2
 
 
