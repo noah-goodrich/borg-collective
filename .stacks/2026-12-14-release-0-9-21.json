@@ -1,0 +1,17 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#682",
+    "title": "cold-return guard fresh checkpoint"
+  },
+  "desc": "borg 0.9.21: the cold-return guard writes a fresh checkpoint before holding a prompt",
+  "program": "2026-12-14-release-0-9-21",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#682",
+      "status": "merged",
+      "why": "cold-return guard writes a fresh checkpoint before holding a prompt"
+    }
+  ]
+}
