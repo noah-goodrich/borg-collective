@@ -275,3 +275,65 @@ def test_a_retry_in_the_same_session_refreshes_the_auto_checkpoint_in_place(tmp_
     monkeypatch.setenv("BORG_CHECKPOINT_PREPARE_NOW", "2026-11-02T11:00:00")
     other = precompact_hook.write_checkpoint({**payload, "session_id": "ffffffff-bbbb"})
     assert other != first and other.endswith("2026-11-02-110000-ffffff.md")
+
+
+def _render_trigger(trigger, previous=""):
+    return precompact.render(
+        precompact.Facts(
+            when="2026-11-02 10:00:00",
+            trigger=trigger,
+            session="sess-1",
+            git_status="## main\n",
+            last_message="fix the bug",
+            previous=previous,
+            previous_name="",
+        )
+    )
+
+
+def test_a_cold_return_checkpoint_never_claims_it_was_written_before_compaction():
+    text = _render_trigger("cold-return")
+    assert "compaction" not in text.lower()
+    assert "cold return" in text
+    assert "Last user message before this checkpoint" in text
+    assert "trigger: cold-return" in text
+
+
+def test_a_compaction_checkpoint_still_says_before_compaction():
+    text = _render_trigger("auto")
+    assert "before context compaction" in text
+    assert "Last user message before compaction" in text
+
+
+def test_the_default_tldr_follows_the_trigger_when_an_auto_checkpoint_is_carried_forward():
+    cold = _render_trigger("cold-return")
+    compacted = _render_trigger("auto", previous=cold)
+    assert "just before context compaction" in compacted
+    assert "cold return" not in compacted.split("## 1.")[0]
+    back = _render_trigger("cold-return", previous=compacted)
+    assert "just before context compaction" not in back.split("## 1.")[0]
+
+
+def test_a_cold_return_checkpoint_then_a_compaction_in_the_same_session_refreshes_in_place(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_repo(repo)
+    store = repo / ".borg" / "checkpoints"
+    store.mkdir(parents=True)
+    (store / "2026-10-30-120000-abcdef.md").write_text(LINK_UP)
+    payload = {"cwd": str(repo), "session_id": "3b0f70ca-aaaa"}
+    monkeypatch.setenv("BORG_CHECKPOINT_PREPARE_NOW", "2026-11-02T10:00:00")
+    first = precompact_hook.write_checkpoint({**payload, "trigger": "cold-return"})
+    assert precompact.auto_marker((store / "2026-11-02-100000-3b0f70.md").read_text()) == (
+        "3b0f70ca-aaaa",
+        "2026-10-30-120000-abcdef.md",
+    )
+    monkeypatch.setenv("BORG_CHECKPOINT_PREPARE_NOW", "2026-11-02T10:30:00")
+    assert precompact_hook.write_checkpoint({**payload, "trigger": "auto"}) == first
+    assert sorted(p.name for p in store.iterdir()) == [
+        "2026-10-30-120000-abcdef.md",
+        "2026-11-02-100000-3b0f70.md",
+    ]
+    body = (store / "2026-11-02-100000-3b0f70.md").read_text()
+    assert "trigger=auto" in body and "carried-from=2026-10-30-120000-abcdef.md" in body
+    assert recon_core.checkpoint_owned_items(body) == recon_core.checkpoint_owned_items(LINK_UP)
