@@ -37,6 +37,8 @@ borg_core/                  Python core the CLI dispatches into (see Architectur
     recall/catalog.py       recall catalog (R2a): `<cache root>/recall.db` schema, connect, meta, stale check; test_catalog.py
     recall/extract.py       transcript line -> rows whitelist, EXTRACTOR_VERSION; test_catalog.py
     recall/sync.py          catalog sync (append with tail fingerprint, rewrite, dir-mtime discovery, term_df) and `rebuild()`; the hook runs its CLI; test_sync.py
+    recall/query.py         recall query (R2b): terms, df refusal, query deadline and window retry, render, `show`; test_query.py
+    recall/cli.py           `borg recall <terms>|show|rebuild|stats|bench`: sync, query and usage logging; test_cli.py
     registry/               Registry read/write core, shell adapter, CLI entry
     recon/                  Recon fan-out engine: since-mark, adapters, merge (was lib/recon.sh)
     extensions/             Local-extension resolution: layer precedence, prefer-tool, liveness

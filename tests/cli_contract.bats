@@ -410,6 +410,9 @@ EOF
     # 35 SINCE 2026-12-10: `recall` (archive) is a deliberate addition, a thin wrapper over borg_core.recall.archive
     # (past-session recall R1a, #649). The floor reading still holds.
     #
+    # STILL 35 SINCE 2026-12-13: R2b's search verbs (<terms>, show, rebuild, stats, bench) are continuation lines under
+    # the one `recall` entry, not a second entry: the verb already counted. The floor reading still holds.
+    #
     # THE CRITERION IS STILL MET, and that is why the constant moves rather than the assertion.
     # AC1 asked for "net one command shorter than at plan start" — 27 at plan start, so anything
     # at or below 26 satisfies it, and the comment above already records that this is a FLOOR on

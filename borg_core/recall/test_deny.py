@@ -24,8 +24,14 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _payload(tool: str, tool_input: dict[str, Any], **extra: Any) -> dict[str, Any]:
-    return {"tool_name": tool, "tool_input": tool_input, "session_id": "s1", "cwd": "/work",
-            "transcript_path": "/t/s1.jsonl", **extra}
+    return {
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "session_id": "s1",
+        "cwd": "/work",
+        "transcript_path": "/t/s1.jsonl",
+        **extra,
+    }
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -163,3 +169,35 @@ def test_the_deny_stands_when_logging_raises(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(usage, "log_deny", boom)
     assert deny.decide(_payload("Read", {"file_path": "/Users/me/.claude/projects/-x/s.jsonl"})) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'grep -rn ".claude/projects" borg_core hooks',
+        "grep -rn '.claude/projects' /Users/someone/dev/repo/hooks",
+        "ls /Users/someone/.claude/projects/-x/ | head",
+        "ls ~/.local/state/borg/transcripts | head",
+        "ls /Users/someone/.claude/projects/ | wc -l",
+        'bash -c "grep -rn .claude/projects repo/hooks"',
+    ],
+)
+def test_a_string_or_a_path_in_another_segment_is_not_a_transcript_read(command: str) -> None:
+    assert deny.decide(_payload("Bash", {"command": command})) == 0
+    assert _rows(usage.usage_path()) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -r foo /Users/someone/.claude/projects/",
+        "cat /Users/someone/.claude/projects/-x/abc.jsonl",
+        "rg foo /Users/someone/.claude/projects/-x | head",
+        "grep -r foo ~/.local/state/borg/transcripts/",
+        "cat $HOME/.local/state/borg/transcripts/-x/s.jsonl@1",
+        "rg foo ~/.local/state/borg/transcripts/-x | head",
+        "echo hi | xargs cat ~/.claude/projects/-x/s.jsonl",
+    ],
+)
+def test_a_reader_and_a_transcript_path_in_one_segment_is_denied(command: str) -> None:
+    assert deny.decide(_payload("Bash", {"command": command})) == 2

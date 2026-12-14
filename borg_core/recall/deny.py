@@ -6,7 +6,8 @@ exit 2 with the reason on stderr denies, exit 0 allows. Every error allows.
 DENIED (main session only): a Bash, Grep, Glob or Read call whose command or path names a transcript, that is
 ``~/.claude/projects/**.jsonl`` (also under ``CLAUDE_CONFIG_DIR``) or anything in the archive dir
 ``<state>/transcripts/``.
-  - Bash: a command that mentions one of those AND runs a reader or searcher (grep, rg, find, cat, jq, python, ...).
+  - Bash: one pipeline segment that runs a reader or searcher (grep, rg, find, cat, jq, ...) AND has a transcript path
+    as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
   - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,8 +39,11 @@ READERS = frozenset(
     "gawk wc sort cut tr xargs python python3 node ruby perl cp rsync scp tar zcat gzcat open vim nvim vi".split()
 )
 EXEMPT_FIRST_WORDS = frozenset({"borg", "drone", "git", "gh", "echo", "printf"})
+GREPS = frozenset("grep egrep fgrep rg ag ack ugrep zgrep".split())
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
+INTERPRETERS = frozenset("python python3 node ruby perl awk gawk".split())
 _WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")
-_SEGMENT_SPLIT = re.compile(r"\n|;|&&|\|\||\||&")
+_SEGMENT_SPLIT = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\n|;|&&|\|\||\||&")
 _RUN = re.compile(r"[^\s'\"`;|&()<>]*")
 
 
@@ -66,21 +71,91 @@ def _mentions(text: str) -> bool:
     return False
 
 
+def _exempt(segment: str) -> bool:
+    words = _WORD_SPLIT.split(segment.strip())
+    return os.path.basename(words[0]) in EXEMPT_FIRST_WORDS and "$(" not in segment and "`" not in segment
+
+
+def _segments(command: str) -> list[str]:
+    """Pipeline segments; an ``xargs`` segment is joined to the one before it (it reads that segment's output as
+    arguments), unless that one is exempt."""
+    pieces, last = [], 0
+    for match in _SEGMENT_SPLIT.finditer(command):
+        if match[0][0] not in "'\"":
+            pieces.append(command[last : match.start()])
+            last = match.end()
+    pieces.append(command[last:])
+    out: list[str] = []
+    for segment in pieces:
+        words = _WORD_SPLIT.split(segment.strip())
+        if out and os.path.basename(words[0]) == "xargs" and not _exempt(out[-1]):
+            out[-1] = f"{out[-1]} {segment}"
+        else:
+            out.append(segment)
+    return out
+
+
+def _path_tokens(segment: str) -> list[str]:
+    """Tokens of a segment that look like paths (absolute, ``~``, or ``$VAR`` led). The pattern argument of grep and
+    its kin is dropped: it is searched for, not read."""
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    for at, token in enumerate(tokens):
+        if os.path.basename(token) in GREPS:
+            pattern = next((i for i in range(at + 1, len(tokens)) if not tokens[i].startswith("-")), None)
+            if pattern is not None:
+                del tokens[pattern]
+            break
+    paths = []
+    for token in tokens:
+        token = token.lstrip("(`").rstrip(")`;")
+        if "=" in token and token[:1] not in "/~$":
+            token = token.split("=", 1)[1]
+        if token[:1] in ("/", "~", "$") and _mentions(token):
+            paths.append(token)
+    return paths
+
+
 def _bash_names_transcript(command: str) -> bool:
-    """True when the command, minus ``git``/``gh``/``echo``/``printf`` segments, names a transcript and runs a reader
-    somewhere (``cd ~/.claude/projects && cat x.jsonl`` and ``ls <dir> | xargs cat`` count). A ``$(`` or backtick keeps
-    a segment in, since it can run a reader inside an exempt command."""
+    """True when one pipeline segment holds both a reader and a transcript path argument (``cat <dir>/x.jsonl``,
+    ``find ~/.claude/projects -name x | head``, ``ls <dir> | xargs cat``). The path must be an argument: a quoted
+    search pattern, or ``ls <dir>`` piped to a reader in another segment, is not a read. After ``cd <transcript dir>``
+    any later reader counts. Interpreters (python, node, ...) hide paths in code, so there the old rule applies: the
+    segment mentions a transcript location. ``git``/``gh``/``echo``/``printf`` segments (without ``$(``) and any
+    command starting with ``borg`` or ``drone`` never deny."""
     first = command.split(None, 1)[0] if command.strip() else ""
     if os.path.basename(first) in ("borg", "drone"):
         return False
-    kept = []
-    for segment in _SEGMENT_SPLIT.split(command):
-        words = _WORD_SPLIT.split(segment.strip())
-        exempt = os.path.basename(words[0]) in EXEMPT_FIRST_WORDS and "$(" not in segment and "`" not in segment
-        if not exempt:
-            kept.append(segment)
-    text = " ".join(kept)
-    return _mentions(text) and any(os.path.basename(w) in READERS for w in _WORD_SPLIT.split(text))
+    in_dir = False
+    for segment in _segments(command):
+        if _exempt(segment):
+            continue
+        head = os.path.basename(_WORD_SPLIT.split(segment.strip())[0])
+        if head in ("cd", "pushd"):
+            in_dir = bool(_path_tokens(segment))
+        elif _segment_reads_transcript(segment, head, in_dir):
+            return True
+    return False
+
+
+def _segment_reads_transcript(segment: str, head: str, in_dir: bool) -> bool:
+    if head in SHELLS:
+        return any(_bash_names_transcript(inner) for inner in _quoted_args(segment.strip().partition(" ")[2]))
+    names = {os.path.basename(w) for w in _WORD_SPLIT.split(segment)}
+    if not names & READERS:
+        return False
+    if names & INTERPRETERS:
+        return _mentions(segment)
+    return in_dir or bool(_path_tokens(segment))
+
+
+def _quoted_args(rest: str) -> list[str]:
+    try:
+        return [t for t in shlex.split(rest) if len(t.split()) > 1]
+    except ValueError:
+        return [rest]
 
 
 def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool:

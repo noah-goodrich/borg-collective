@@ -82,6 +82,54 @@ _run() {
     [ "$status" -eq 0 ]
 }
 
+@test "pass: a string search for the projects dir, and a path in another pipeline segment, are not reads (#668)" {
+    _run "$(_bash 'grep -rn ".claude/projects" borg_core hooks')"
+    [ "$status" -eq 0 ]
+    _run "$(_bash "grep -rn '.claude/projects' /Users/someone/dev/repo/hooks")"
+    [ "$status" -eq 0 ]
+    _run "$(_bash 'ls /Users/someone/.claude/projects/-x/ | head')"
+    [ "$status" -eq 0 ]
+    [ ! -e "$USAGE" ]
+}
+
+@test "deny: a reader and a transcript path in one segment, projects dir and archive dir (#668)" {
+    _run "$(_bash 'grep -r foo /Users/someone/.claude/projects/')"
+    [ "$status" -eq 2 ]
+    _run "$(_bash 'cat /Users/someone/.claude/projects/-x/abc.jsonl')"
+    [ "$status" -eq 2 ]
+    _run "$(_bash 'rg foo /Users/someone/.claude/projects/-x | head')"
+    [ "$status" -eq 2 ]
+    _run "$(_bash 'grep -r foo /Users/someone/.local/state/borg/transcripts/')"
+    [ "$status" -eq 2 ]
+    _run "$(_bash 'cat /Users/someone/.local/state/borg/transcripts/-x/abc.jsonl@1')"
+    [ "$status" -eq 2 ]
+}
+
+# _shim_python: a python3 shim first on PATH that leaves a marker file when started, then runs the real one
+_shim_python() {
+    SHIM_DIR="$BATS_TEST_TMPDIR/shim"
+    MARKER="$BATS_TEST_TMPDIR/python-started"
+    mkdir -p "$SHIM_DIR"
+    printf '#!/bin/sh\ntouch "%s"\nexec %s "$@"\n' "$MARKER" "$(command -v python3)" > "$SHIM_DIR/python3"
+    chmod +x "$SHIM_DIR/python3"
+}
+
+@test "fast path: a benign payload with transcript_path and cwd under projects never starts python (#668)" {
+    _shim_python
+    payload='{"session_id":"s","transcript_path":"/Users/x/.claude/projects/-a/s.jsonl","cwd":"/Users/x/.claude/projects/-a","tool_name":"Bash","tool_input":{"command":"ls"}}'
+    run bash -c "printf '%s' \"\$1\" | PATH='$SHIM_DIR':\$PATH bash '$HOOK' 2>&1" _ "$payload"
+    [ "$status" -eq 0 ]
+    [ ! -e "$MARKER" ]
+}
+
+@test "fast path: a tool_input naming the projects dir reaches python (#668)" {
+    _shim_python
+    payload='{"session_id":"s","transcript_path":"/t/s.jsonl","cwd":"/work","tool_name":"Bash","tool_input":{"command":"ls /Users/x/.claude/projects"}}'
+    run bash -c "printf '%s' \"\$1\" | PATH='$SHIM_DIR':\$PATH bash '$HOOK' 2>&1" _ "$payload"
+    [ "$status" -eq 0 ]
+    [ -e "$MARKER" ]
+}
+
 @test "override: BORG_RECALL_DENY=0 in the hook's own environment allows and logs deny with override true" {
     run bash -c "printf '%s' \"\$1\" | BORG_RECALL_DENY=0 bash '$HOOK' 2>&1" _ "$(_bash "grep -r cairn $JSONL")"
     [ "$status" -eq 0 ]

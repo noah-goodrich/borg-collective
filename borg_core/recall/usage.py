@@ -247,7 +247,8 @@ def read_events(path: Path | None = None) -> list[dict[str, Any]]:
     return rows
 
 
-def _epoch(ts: Any) -> float | None:
+def epoch(ts: Any) -> float | None:
+    """A ``YYYY-MM-DDTHH:MM:SSZ`` log timestamp as epoch seconds; None when absent or malformed."""
     if not isinstance(ts, str):
         return None
     try:
@@ -338,7 +339,7 @@ def compute_stats(  # pylint: disable=too-many-locals
     shows every origin so a flood of eval calls is visible."""
     now = time.time() if now is None else now
     cutoff = now - weeks * 7 * 86400
-    windowed = [(e, t) for e in events if (t := _epoch(e.get("ts"))) is not None and t >= cutoff]
+    windowed = [(e, t) for e in events if (t := epoch(e.get("ts"))) is not None and t >= cutoff]
     windowed.sort(key=lambda pair: pair[1])
     origins: dict[str, int] = defaultdict(int)
     for event, _t in windowed:
