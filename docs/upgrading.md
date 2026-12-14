@@ -2,7 +2,7 @@
 
 A runbook for installing borg on a fresh machine, or for bringing a machine from an older borg to the current release. It is the only setup page: the old `docs/work-machine-setup.md` was folded into section 3 on 2026-12-11. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.19 and main at fe297426.
+This page was last checked against release 0.9.20 and main at 548af28f.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -192,11 +192,12 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.19, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.19, below |
-| 0.9.16 | 0.9.17 update order, then 0.9.18, 0.9.19, below |
-| 0.9.17 | 0.9.18 update order, then 0.9.19, below |
-| 0.9.18 | 0.9.19 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.20, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.20, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.20, below |
+| 0.9.17 | 0.9.18 update order, then 0.9.19, 0.9.20, below |
+| 0.9.18 | 0.9.19 update order, then 0.9.20, below |
+| 0.9.19 | 0.9.20 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -212,12 +213,18 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
-### Main after 0.9.19 (unreleased)
+### Updating to 0.9.20: update order
 
-Nothing here needs a migration; restart open Claude Code and Cortex sessions after the release that ships it so they load the new hook and skill. What changes for you:
+0.9.20 needs no migration. A machine on 0.9.19 follows the normal upgrade (section 4): `run-in <BORG> ./install.sh`, where `<BORG>` is your borg-collective checkout (for example `run-in /Users/noah/dev/borg-collective ./install.sh`). An older machine does the earlier sections first, oldest first. Restart every open Claude Code and Cortex session afterwards so it loads the new hook and skill. What changes for you:
 
-- The decision gate gains a card check (#672). When a turn writes a checkpoint, each `Waits on you` item that reads as a decision but is not a card is logged to `card-gate.jsonl` in the state root. `BORG_CARD_GATE` is `dry` (the default: log only, never block), `block` or `0`; `BORG_DECISION_GATE=0` turns off both checks.
+- The decision gate gains a card check (#672). When a turn writes a checkpoint, each `Waits on you` item that reads as a decision but is not a card is logged to `card-gate.jsonl` in the state root. `BORG_CARD_GATE` is `dry` (the default: log only, never block), `block` or `0`; `BORG_DECISION_GATE=0` turns off both checks. Leave it on `dry` for the measurement week: nothing is blocked until you set `block`.
 - `borg checkpoint-prepare` prints a `CARRY_FORWARD` field (#673), and the borg-link-up skill rewrites each carried-forward one-line decision as a card.
+- Past-session recall gains its catalog schema and sync (#666) and a deny hook (#665) that refuses a main session's manual reads of past transcripts and points it at `borg recall`.
+- Past-session recall can now be searched (#669). `borg recall "<terms>"` returns at most 5 cards and 2 KB, ranked by relevance; narrow it with `--since`, `--until`, `--repo`, `--role user|assistant|tool`, and `--raw` prints the matching records unformatted. A single term that matches over 5% of rows is refused with a match count and the newest 5 hits. `borg recall show <pointer>` prints one record with the prompt before it and the reply after it (4 KB; `--context N` widens it). `borg recall rebuild` rebuilds the catalog from the transcript archive; a search against a missing or outdated catalog prints a fallback `rg` recipe and starts a rebuild itself. `borg recall stats` prints usage metrics (`--weeks N`). `borg recall bench` times the query paths on a copy of your catalog and prints each against its bound (`--scale N` repeats the rows).
+- The recall deny hook is narrower and cheaper (#679). It no longer blocks a plain code search that merely mentions `.claude/projects`, and it no longer starts python on every tool call.
+- Docs: one setup page, with the work-machine setup folded into this page (#663), and the R2 spec decisions (#664). Plans: six shipped directives assimilated (#671).
+
+Check: `cat <BORG>/VERSION` prints 0.9.20, and after a session writes a checkpoint, `card-gate.jsonl` appears in the state root.
 
 ### Updating to 0.9.19: update order
 

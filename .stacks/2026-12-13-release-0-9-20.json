@@ -1,0 +1,80 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#673",
+    "title": "card gate and recall groundwork"
+  },
+  "desc": "borg 0.9.20: the card gate (dry by default), CARRY_FORWARD, recall catalog schema, search commands and deny hook, and one setup page",
+  "program": "2026-12-13-release-0-9-20",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#673",
+      "status": "merged",
+      "why": "carry one-line decisions forward as cards (CARRY_FORWARD)"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#672",
+      "status": "merged",
+      "why": "card check for one-line decisions in written checkpoints"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#676",
+      "status": "merged",
+      "why": "record the accepted card gate and its two builds"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#666",
+      "status": "merged",
+      "why": "recall catalog schema and sync (R2a)"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#665",
+      "status": "merged",
+      "why": "recall deny hook for manual transcript reads (R2c)"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#664",
+      "status": "merged",
+      "why": "R2 spec records Noah decisions of 2026-12-12"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#663",
+      "status": "merged",
+      "why": "one setup page, work-machine setup folded into upgrading"
+    },
+    {
+      "lane": "_default",
+      "order": "8",
+      "ref": "noah-goodrich/borg-collective#671",
+      "status": "merged",
+      "why": "assimilate six shipped directives, sever scout allowlist"
+    },
+    {
+      "lane": "_default",
+      "order": "9",
+      "ref": "noah-goodrich/borg-collective#669",
+      "status": "merged",
+      "why": "recall search commands: query, show, rebuild, stats, bench (R2b)"
+    },
+    {
+      "lane": "_default",
+      "order": "10",
+      "ref": "noah-goodrich/borg-collective#679",
+      "status": "merged",
+      "why": "recall deny hook: allow plain code search, stop starting python per call"
+    }
+  ]
+}
