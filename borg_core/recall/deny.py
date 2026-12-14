@@ -132,23 +132,23 @@ def _bash_names_transcript(command: str) -> bool:
     for segment in _segments(command):
         if _exempt(segment):
             continue
-        words = _WORD_SPLIT.split(segment.strip())
-        names = {os.path.basename(w) for w in words}
-        if os.path.basename(words[0]) in SHELLS:
-            if any(_bash_names_transcript(inner) for inner in _quoted_args(segment.strip().partition(" ")[2])):
-                return True
-            continue
-        if os.path.basename(words[0]) in ("cd", "pushd"):
+        head = os.path.basename(_WORD_SPLIT.split(segment.strip())[0])
+        if head in ("cd", "pushd"):
             in_dir = bool(_path_tokens(segment))
-            continue
-        if not names & READERS:
-            continue
-        if names & INTERPRETERS:
-            if _mentions(segment):
-                return True
-        elif in_dir or _path_tokens(segment):
+        elif _segment_reads_transcript(segment, head, in_dir):
             return True
     return False
+
+
+def _segment_reads_transcript(segment: str, head: str, in_dir: bool) -> bool:
+    if head in SHELLS:
+        return any(_bash_names_transcript(inner) for inner in _quoted_args(segment.strip().partition(" ")[2]))
+    names = {os.path.basename(w) for w in _WORD_SPLIT.split(segment)}
+    if not names & READERS:
+        return False
+    if names & INTERPRETERS:
+        return _mentions(segment)
+    return in_dir or bool(_path_tokens(segment))
 
 
 def _quoted_args(rest: str) -> list[str]:
