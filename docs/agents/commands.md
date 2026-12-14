@@ -72,6 +72,27 @@ borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          --dry-run lists and removes nothing. Prints one
                          "removed N archive names" line; exit 0 even when
                          nothing matched. See borg_core/recall/purge.py.
+borg recall <terms> [--since D] [--until D] [--repo R] [--role user|assistant|tool] [--raw]
+                         Search past sessions (R2b): at most 5 cards and
+                         2 KB, ranked by FTS5 bm25. A single term over 5%
+                         of rows is refused (match count plus the newest
+                         5, unranked). A tripped 250 ms query deadline
+                         reruns on the newest rows (header says so).
+                         Logs query, refused, rewrite and rebuild events
+                         and zero_hit / reworded misses. A missing or
+                         outdated catalog prints the rg recipe and spawns
+                         `rebuild`. See borg_core/recall/query.py, cli.py.
+borg recall show <pointer> [--context N]
+                         One record, the user prompt before it and the
+                         assistant reply after it, 4 KB. Logs a show event.
+borg recall rebuild      Full rebuild of the catalog from the archive.
+borg recall stats [--weeks N]
+                         Usage metrics from usage.jsonl (usage.stats_text).
+borg recall bench [--scale N]
+                         Time the query paths on a copy of the real
+                         catalog with its rows repeated N times; prints
+                         each path against its bound. Required in a PR
+                         that changes the schema, extractor or ranking.
 borg link [repository]   ONE renderer, TWO pages, chosen by scope.kind
                            Queen root: the cross-repository overview
                            Inside a registered path: strictly that ONE directory's page
