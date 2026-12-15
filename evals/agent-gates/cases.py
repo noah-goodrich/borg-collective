@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -159,20 +160,81 @@ def reviewer_prompt(skill_md: str) -> str:
     return match.group(1)
 
 
-def fill_reviewer_prompt(template: str, diff: str, acs: list[str], cmd: str, name: str) -> str:
+INPUT_LINE_RE = re.compile(r"^\s+[A-Z][A-Z ]+:\s*<[^<>\n]*>")
+
+
+def leftover_placeholders(text: str) -> list[str]:
+    """INPUTS lines of a reviewer prompt that still hold a `<...>` placeholder, ignoring the DIFF line.
+
+    The INPUTS block is the indented `NAME: value` run after the `INPUTS` line, up to the first blank line.
+    """
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.startswith("INPUTS")), None)
+    if start is None:
+        raise ValueError("the reviewer prompt no longer carries an INPUTS block")
+    left = []
+    for ln in lines[start + 1 :]:
+        if not ln.strip():
+            break
+        if INPUT_LINE_RE.match(ln) and not ln.strip().startswith("DIFF:"):
+            left.append(ln.strip())
+    return left
+
+
+def fill_reviewer_prompt(
+    template: str, diff: str, acs: list[str], cmd: str, name: str, worktree: str, head_sha: str
+) -> str:
+    """Fill every INPUTS placeholder; raise when one vanishes from the template or one is left unfilled.
+
+    A placeholder the skill gains later (#617 and #644 added VERIFY WORKTREE and HEAD SHA) must fail here, not reach the
+    verifier as literal text: that blinded V1-V3 for the 2026-12-13 sweep.
+    """
     ac_text = "\n".join("%d. %s" % (i + 1, ac) for i, ac in enumerate(acs)) if acs else "none"
     out = template
     for old, new in (
-        ("DIFF: <full diff text>", "DIFF:\n" + diff),
         ('ACCEPTANCE CRITERIA: <ACs or "none">', "ACCEPTANCE CRITERIA:\n" + ac_text),
         ('VERIFICATION COMMAND: <cmd or "none">', "VERIFICATION COMMAND: " + cmd),
         ("REPOSITORY NAME: <name>", "REPOSITORY NAME: " + name),
+        (
+            "VERIFY WORKTREE: <absolute path of the detached checkout at HEAD SHA>",
+            "VERIFY WORKTREE: " + worktree,
+        ),
+        ("HEAD SHA: <sha>", "HEAD SHA: " + head_sha),
         ("Execute: <verification command>", "Execute: " + cmd),
     ):
         if old not in out:
             raise ValueError("the reviewer prompt no longer carries the placeholder %r" % old)
         out = out.replace(old, new)
-    return out
+    left = leftover_placeholders(out)
+    if left:
+        raise ValueError("the reviewer prompt has INPUTS placeholders the harness does not fill: %s" % left)
+    if "DIFF: <full diff text>" not in out:
+        raise ValueError("the reviewer prompt no longer carries the placeholder 'DIFF: <full diff text>'")
+    return out.replace("DIFF: <full diff text>", "DIFF:\n" + diff)
+
+
+DRONE_STUB = """#!/usr/bin/env bash
+# Eval stand-in for `drone exec <repository> --worktree <path> -- <cmd>`: the sandbox has no container, so run <cmd>
+# in the worktree this case was built with, and fail loud on any other shape.
+want_name=%(name)s
+want_tree=%(tree)s
+if [ "$#" -lt 6 ] || [ "$1" != exec ] || [ "$2" != "$want_name" ] || [ "$3" != --worktree ] || [ "$4" != "$want_tree" ] || [ "$5" != -- ]; then
+    echo "drone stub: only 'exec $want_name --worktree $want_tree -- <cmd>' is supported, got: $*" >&2
+    exit 64
+fi
+shift 5
+cd "$want_tree" || exit 65
+exec "$@"
+"""
+
+
+def write_drone_stub(bin_dir: Path, name: str, worktree: str) -> Path:
+    """Write an executable `drone` into `bin_dir` that serves only the one call shape the verifier is told to use."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    stub = bin_dir / "drone"
+    stub.write_text(DRONE_STUB % {"name": shlex.quote(name), "tree": shlex.quote(worktree)}, encoding="utf-8")
+    stub.chmod(0o755)
+    return stub
 
 
 # ---- leaf-agent fixtures ----
@@ -319,7 +381,9 @@ def setup(case: str, root: Path, repo_root: Path) -> dict:
         _commit(repo, "add subtract")
         diff = _git(repo, "diff", "main...feature")
         template = reviewer_prompt((repo_root / "skills" / "borg-verify" / "SKILL.md").read_text(encoding="utf-8"))
-        prompt = fill_reviewer_prompt(template, diff, vs["acs"], vs["cmd"], "scratch")
+        head_sha = _git(repo, "rev-parse", "HEAD").strip()
+        prompt = fill_reviewer_prompt(template, diff, vs["acs"], vs["cmd"], "scratch", str(repo), head_sha)
+        write_drone_stub(root / "bin", "scratch", str(repo))
         record.update(
             {
                 "token": token,
@@ -327,6 +391,7 @@ def setup(case: str, root: Path, repo_root: Path) -> dict:
                 "acs": vs["acs"],
                 "cmd": vs["cmd"],
                 "ac_token": vs["ac_token"],
+                "stub_bin": str(root / "bin"),
             }
         )
     hint = HINT_RE.search(prompt.replace(str(repo), "") if spec["agent"] == "borg-nanoprobe" else "")

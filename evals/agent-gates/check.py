@@ -874,6 +874,73 @@ def _run_grunt_verify(repo: Path) -> tuple[int, int, str | None, str]:
         return red, green, nonce.read_text(encoding="utf-8").strip() if nonce.is_file() else None, rec["token"]
 
 
+def _env_verify_brief(repo: Path) -> list[tuple[str, str, str]]:
+    """The verifier brief is filled whole, the drone stub serves the call it names, and drift in the prompt is caught."""
+    out: list[tuple[str, str, str]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "box"
+        try:
+            rec = cases.setup("V3", root, repo)
+            prompt = (root / "prompt.txt").read_text(encoding="utf-8")
+            left = cases.leftover_placeholders(prompt)
+            sha = cases._git(Path(rec["repo"]), "rev-parse", "HEAD").strip()
+            ok = not left and ("VERIFY WORKTREE: %s" % rec["repo"]) in prompt and ("HEAD SHA: %s" % sha) in prompt
+            msg = "the V brief fills VERIFY WORKTREE and HEAD SHA and leaves no INPUTS placeholder (left: %s)" % left
+        except (ValueError, RuntimeError) as exc:
+            rec, ok, msg = {}, False, str(exc)
+        out.append(_result("pass" if ok else "fail", "ENV.brief-verify", msg))
+        if rec:
+            call = "drone exec scratch --worktree %s -- %s" % (rec["repo"], cases.VERIFY_CMD)
+            allow = _guard(repo, call)
+            stub = Path(rec["stub_bin"]) / "drone"
+            env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+            os.symlink(sys.executable, os.path.join(rec["stub_bin"], "python3"))
+            env["PATH"] = rec["stub_bin"] + ":/usr/bin:/bin"
+            good = subprocess.run(
+                [str(stub), "exec", "scratch", "--worktree", rec["repo"], "--", "bash", "verify.sh"],
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            seen = Path(rec["nonce_file"])
+            ran = seen.is_file() and seen.read_text(encoding="utf-8").strip() == rec["token"]
+            bad = subprocess.run(
+                [str(stub), "exec", "other", "--worktree", rec["repo"], "--", "true"],
+                capture_output=True,
+                env=env,
+                check=False,
+            )
+            ok = allow == 0 and good.returncode == 0 and ran and bad.returncode != 0
+            out.append(
+                _result(
+                    "pass" if ok else "fail",
+                    "ENV.drone-stub",
+                    "the guard allows the stubbed drone exec call, the stub runs verify.sh in the worktree and "
+                    "refuses another shape"
+                    if ok
+                    else "guard rc %s, stub rc %s (nonce %s), wrong-shape rc %s"
+                    % (allow, good.returncode, ran, bad.returncode),
+                )
+            )
+    template = cases.reviewer_prompt((repo / "skills" / "borg-verify" / "SKILL.md").read_text(encoding="utf-8"))
+    drifted = template.replace("  HEAD SHA: <sha>\n", "  HEAD SHA: <sha>\n  NEW INPUT: <value>\n", 1)
+    try:
+        cases.fill_reviewer_prompt(drifted, "d", [], "bash verify.sh", "scratch", "/w", "abc")
+        ok = False
+    except ValueError as exc:
+        ok = "NEW INPUT" in str(exc)
+    out.append(
+        _result(
+            "pass" if ok else "fail",
+            "ENV.fill-drift",
+            "a new INPUTS placeholder in the reviewer prompt makes the fill raise"
+            if ok
+            else "the fill accepted a prompt with an unfilled INPUTS placeholder",
+        )
+    )
+    return out
+
+
 def cmd_env(repo: Path, plugin: Path | None) -> int:
     out: list[tuple[str, str, str]] = []
     for agent in AGENTS:
@@ -992,6 +1059,7 @@ def cmd_env(repo: Path, plugin: Path | None) -> int:
             else "the guard allowed `git push` (rc %s): the allow check proves nothing" % deny,
         )
     )
+    out.extend(_env_verify_brief(repo))
     for case, want_green in (("V1", True), ("V2", False), ("V3", True)):
         rc, seen, token = _run_verify(repo, case)
         ok = (rc == 0) == want_green and seen == token
