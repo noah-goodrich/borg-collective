@@ -27,7 +27,7 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
     for name in (usage.ENV_ORIGIN, usage.ENV_AGENT, "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "CLAUDE_SESSION_ID",
-                 "BORG_SESSION_ID"):
+                 "CLAUDE_CODE_SESSION_ID", "BORG_SESSION_ID"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -66,6 +66,14 @@ def test_session_id_falls_back_to_the_environment(monkeypatch: pytest.MonkeyPatc
     assert usage.log_event("show")["session_id"] == "unknown"
     monkeypatch.setenv("CLAUDE_SESSION_ID", "from-env")
     assert usage.log_event("show")["session_id"] == "from-env"
+
+
+def test_claude_code_session_id_wins_over_the_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_SESSION_ID", "old")
+    monkeypatch.setenv("BORG_SESSION_ID", "borg")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "real")
+    assert usage.resolve_session() == "real"
+    assert usage.resolve_session("given") == "given"
 
 
 def test_agent_detection() -> None:

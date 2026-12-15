@@ -88,9 +88,19 @@ def detect_agent(env: Mapping[str, str] | None = None, transcript_path: str | No
 
 
 def resolve_session(session_id: str | None = None, env: Mapping[str, str] | None = None) -> str:
-    """The given id, else ``CLAUDE_SESSION_ID`` / ``BORG_SESSION_ID`` from the environment, else ``unknown``."""
+    """The given id, else the session id from the environment, else ``unknown``.
+
+    Claude Code exports ``CLAUDE_CODE_SESSION_ID`` into every Bash shell; ``CLAUDE_SESSION_ID`` and ``BORG_SESSION_ID``
+    stay as fallbacks.
+    """
     env = os.environ if env is None else env
-    return session_id or env.get("CLAUDE_SESSION_ID") or env.get("BORG_SESSION_ID") or "unknown"
+    return (
+        session_id
+        or env.get("CLAUDE_CODE_SESSION_ID")
+        or env.get("CLAUDE_SESSION_ID")
+        or env.get("BORG_SESSION_ID")
+        or "unknown"
+    )
 
 
 def normalize_terms(terms: str) -> str:
