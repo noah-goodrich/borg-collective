@@ -36,7 +36,8 @@ from borg_core.recall import usage
 
 MAX_PER_SESSION = 2
 SHOWN_MAX = 3
-REPOSITORY = "/Users/noah/dev/borg-collective"
+# The source tree the hook runs from (BORG_ROOT when set), so a brief names this machine's checkout.
+REPOSITORY = os.environ.get("BORG_ROOT") or str(Path(__file__).resolve().parents[2])
 WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collective"
 ROOT_CAUSES = (
     "not archived",
@@ -218,9 +219,16 @@ def record_done(args: argparse.Namespace) -> int:
     if miss is None:
         print(f"retro: no miss with signature {args.signature}", file=sys.stderr)
         return 1
+    reproduced = bool(args.q and args.expect)
+    if not (reproduced or args.note):
+        print(
+            "retro: give --q and --expect (the golden row), or --note for a miss that did not reproduce",
+            file=sys.stderr,
+        )
+        return 1
     today = usage.now_iso()[:10]
     ok = True
-    if args.q and args.expect:
+    if reproduced:
         golden = {
             "id": args.id or f"retro-{args.signature}",
             "q": args.q,
@@ -243,10 +251,6 @@ def record_done(args: argparse.Namespace) -> int:
 
 def _hook() -> None:
     """Read the Stop payload from stdin and print the block, if any. Exit 0 whatever happens."""
-    if os.environ.get("BORG_NO_SESSION_HOOKS") == "1" or os.environ.get("BORG_RECALL_RETRO") == "0":
-        return
-    if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-"):
-        return
     try:
         with open(0, encoding="utf-8", errors="replace", closefd=False) as handle:
             payload = json.loads(handle.read() or "{}")
@@ -255,11 +259,12 @@ def _hook() -> None:
             print(json.dumps(result))
     # JUSTIFICATION: a Stop hook that raises must not disturb the session; the fail-open contract is the point.
     except Exception:  # pylint: disable=broad-exception-caught
-        return
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
     """`hook`, `pending` or `done`."""
+    # JUSTIFICATION: argparse's builder chain (parser, sub-parsers) is the library's own API shape.
     # pylint: disable=clean-arch-demeter
     parser = argparse.ArgumentParser(prog="borg recall retro")
     sub = parser.add_subparsers(dest="cmd", required=True)

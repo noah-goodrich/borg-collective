@@ -125,8 +125,11 @@ def test_summary_counts_misses_with_no_retro_newest_first() -> None:
     assert len(summary["newest"]) == retro.SHOWN_MAX
 
 
-def test_done_appends_a_golden_row_and_clears_the_miss(capsys: pytest.CaptureFixture[str]) -> None:
+def test_done_appends_a_golden_row_and_clears_the_miss(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     sig = _miss("alpha beta")["signature"]
+    monkeypatch.setattr(usage, "now_iso", lambda: "2026-12-15T10:00:00Z")
     code = retro.main(
         ["done", sig, "--pr", "https://x/pr/9", "--q", "alpha beta", "--expect", "p1", "--expect", "p2", "--repo", "r"]
     )
@@ -139,7 +142,7 @@ def test_done_appends_a_golden_row_and_clears_the_miss(capsys: pytest.CaptureFix
         "key": "",
         "miss": "zero_hit",
         "repo": "r",
-        "retro": f"{usage.now_iso()[:10]} https://x/pr/9",
+        "retro": "2026-12-15 https://x/pr/9",
     }
     assert retro.summary()["count"] == 0
 
@@ -147,3 +150,17 @@ def test_done_appends_a_golden_row_and_clears_the_miss(capsys: pytest.CaptureFix
 def test_done_for_an_unknown_signature_fails() -> None:
     assert retro.main(["done", "nope", "--pr", "x"]) == 1
     assert not retro.golden_path().exists()
+
+
+def test_done_with_neither_a_golden_row_nor_a_note_is_refused_and_the_miss_stays_pending() -> None:
+    sig = _miss("alpha")["signature"]
+    assert retro.main(["done", sig, "--pr", "https://x/pr/9"]) == 1
+    assert retro.main(["done", sig, "--q", "alpha"]) == 1
+    assert retro.summary()["count"] == 1
+
+
+def test_done_with_a_note_closes_a_miss_that_did_not_reproduce() -> None:
+    sig = _miss("alpha")["signature"]
+    assert retro.main(["done", sig, "--note", "not reproducible: archived later"]) == 0
+    assert not retro.golden_path().exists()
+    assert retro.summary()["count"] == 0
