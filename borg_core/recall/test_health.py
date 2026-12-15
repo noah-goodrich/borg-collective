@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import time
@@ -11,6 +12,7 @@ import pytest
 
 from borg_core.recall import archive, catalog, health, sync, usage
 
+_INODES = itertools.count(100)
 NOW = time.time()
 DAY = 86400
 
@@ -30,7 +32,7 @@ def _msg(uuid: str, text: str) -> str:
 
 
 def _transcript(name: str, text: str = "alpha", age_s: float = 0.0) -> Path:
-    path = archive.archive_dir() / "-dev-a" / f"{name}.jsonl@{abs(hash(name)) % 10**6}"
+    path = archive.archive_dir() / "-dev-a" / f"{name}.jsonl@{next(_INODES)}"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(_msg(name, text), encoding="utf-8")
     when = time.time() - age_s

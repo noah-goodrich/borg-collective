@@ -15,7 +15,7 @@ An empty or absent archive is healthy and silent, so a machine that never used r
 covers, so a ``purge --all`` that starts a new log makes the review due again after 7 more days.
 
 Entry point: ``python3 -m borg_core.recall.health`` prints the lines, nothing when healthy, and always exits 0 (the
-briefing must never fail on it); ``reviewed`` writes the marker.
+briefing must never fail on it); ``reviewed`` writes the marker and exits 1 if it cannot.
 """
 
 from __future__ import annotations
@@ -162,7 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     """Print the briefing lines (default) or mark the review done (``reviewed``). Never fails the briefing."""
     args = sys.argv[1:] if argv is None else argv
     if args[:1] == ["reviewed"]:
-        print(mark_reviewed())
+        try:
+            print(mark_reviewed())
+        except OSError as exc:
+            print(f"borg recall reviewed: could not write the marker: {exc}", file=sys.stderr)
+            return 1
         return 0
     try:
         lines = [*catalog_lines(), *review_lines()]

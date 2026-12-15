@@ -17,7 +17,8 @@ ORIGIN is ``organic`` (a main session) unless something else is declared: ``BORG
 entrypoint (``CLAUDE_CODE_ENTRYPOINT=sdk-cli``, which every ``claude -p`` eval run uses) means ``eval``. Launchd jobs
 that call recall set ``BORG_RECALL_ORIGIN=cron``. Only ``organic`` counts toward the four review numbers.
 
-``python3 -m borg_core.recall.usage stats [--weeks N]`` prints the metrics (R2b wires it as ``borg recall stats``).
+``python3 -m borg_core.recall.usage stats [--weeks N]`` prints the metrics (R2b wires it as ``borg recall stats``);
+``review-line`` prints the four review numbers as one log line, for ``bin/borg-memory-gate``.
 """
 
 from __future__ import annotations
@@ -451,13 +452,13 @@ def stats_text(weeks: int = 4, *, path: Path | None = None, now: float | None = 
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python3 -m borg_core.recall.usage stats [--weeks N]``; 2 on bad usage."""
+    """``python3 -m borg_core.recall.usage stats|review-line [--weeks N]``; 2 on bad usage."""
     parser = argparse.ArgumentParser(prog="python3 -m borg_core.recall.usage")
     parser.add_argument("cmd", choices=["stats", "review-line"], help="print the usage metrics, or the review log line")
     parser.add_argument("--weeks", type=int, default=4)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.weeks < 1:
-        print("borg recall stats: --weeks must be at least 1", file=sys.stderr)
+        print("borg recall: --weeks must be at least 1", file=sys.stderr)
         return 2
     if args.cmd == "review-line":
         print(review_line(compute_stats(read_events(), weeks=args.weeks)))
