@@ -27,6 +27,7 @@ from borg_core.link import arrival, core, facts_shell, grid, headlog, overlay, p
 from borg_core.nextpick import cli as nextpick_cli
 from borg_core.nextpick import core as nextpick_core
 from borg_core.nextpick import shell as nextpick_shell
+from borg_core.recall import retro
 from borg_core.recon import core as recon_core
 
 
@@ -473,6 +474,8 @@ def _document(  # pylint: disable=too-many-locals
     # inside `core.assemble` because that module sits at pylint's 1000-line ceiling and the map is an impure read.
     if compass is not None:
         document["compass"] = compass
+    if mode != "porcelain" and not hint_only:
+        document["recall_retros"] = retro.summary()
     return document
 
 
