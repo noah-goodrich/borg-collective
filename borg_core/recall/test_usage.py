@@ -149,7 +149,7 @@ def test_stats_metrics_from_a_hand_built_log() -> None:
     assert stats["origins"] == {"organic": 11, "eval": 1}
     assert stats["organic_queries_per_week"] == 4 / 4
     assert stats["organic_queries_by_agent"] == {"claude": 4}
-    assert stats["denies_per_week"] == 2 / 4
+    assert stats["denies_per_week"] == 2.0  # 2 denies over the one-week floor, not diluted by the 4-week window
     assert stats["overrides"] == 1
     assert stats["recall_after_deny"] == 0.5
     assert stats["zero_hit_rate"] == 0.25
@@ -202,3 +202,50 @@ def test_session_and_project_purge_leave_the_logs() -> None:
     usage.log_event("show", session_id="s")
     assert purge.main(["--session", "abc"]) == 0
     assert usage.usage_path().exists()
+
+
+def test_review_numbers_count_organic_only_from_mixed_origins() -> None:
+    def tag(origin: str, ev: dict[str, Any]) -> dict[str, Any]:
+        return {**ev, "origin": origin}
+
+    events = [
+        # organic session a: a deny, a recall 60 s later, a show of its pointer, then a deny after the recall
+        _ev("deny", -8 * 86400, session="a"),
+        _ev("query", -8 * 86400 + 60, session="a", hits=["p1"], matches=1),
+        _ev("show", -8 * 86400 + 90, session="a", pointer="p1", rank=1),
+        _ev("deny", -8 * 86400 + 120, session="a"),
+        # organic session b: a query with no show
+        _ev("query", -2 * 86400, session="b", hits=["p2"], matches=1),
+        # noise the numbers must not count
+        tag("eval", _ev("deny", -3 * 86400, session="e")),
+        tag("eval", _ev("deny", -3 * 86400 + 5, session="e")),
+        tag("subagent", _ev("query", -3 * 86400, session="s", hits=["x"], matches=1)),
+        tag("cron", _ev("query", -3 * 86400, session="c", hits=["x"], matches=1)),
+        tag("cron", _ev("show", -3 * 86400 + 1, session="c", pointer="x", rank=1)),
+    ]
+    stats = usage.compute_stats(events, weeks=4, now=NOW)
+    review = stats["review"]
+    assert review["organic_calls"] == 5
+    assert review["first_organic"] == NOW - 8 * 86400
+    assert review["denies_per_week"] == pytest.approx(2 / (8 / 7))
+    assert review["recall_after_deny"] == 0.5
+    assert review["show_after_recall"] == 0.5
+    assert review["deny_after_recall"] == 0.5
+    assert stats["denies_per_week"] == review["denies_per_week"]
+    assert set(review) == {"organic_calls", "first_organic", "denies_per_week", "recall_after_deny",
+                           "show_after_recall", "deny_after_recall"}
+
+
+def test_the_review_numbers_have_no_verdict_and_stats_and_the_log_line_agree(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    usage.log_event("deny", session_id="s", tool="Bash")
+    usage.log_event("query", session_id="s", q="x", matches=1, hits=["p"])
+    text = usage.stats_text(4)
+    assert "Data review (organic only; diagnostics, no verdict)" in text
+    assert usage.main(["review-line"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert "denies_per_week=1.0" in line and "recall_after_deny=100%" in line
+    assert "show_after_recall=0%" in line and "deny_after_recall=0%" in line
+    for word in ("PASS", "WARN", "FAIL"):
+        assert word not in line and word not in text

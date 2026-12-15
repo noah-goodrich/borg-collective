@@ -186,3 +186,49 @@ EOF
     [ ! -e "$BORG_DIR/memory-gate-verdict.json" ]
     [ ! -e "$XDG_STATE_HOME/borg/memory-gate-verdict.json" ]
 }
+
+# ─── recall data-review numbers (R2d): logged as values, never a verdict ─────
+
+_recall_usage_fixture() {
+    mkdir -p "$XDG_STATE_HOME/borg/recall"
+    local now
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    {
+        printf '{"ev":"deny","ts":"%s","origin":"organic","session_id":"a"}\n' "$now"
+        printf '{"ev":"query","ts":"%s","origin":"organic","session_id":"a","hits":["p1"],"matches":1}\n' "$now"
+        printf '{"ev":"deny","ts":"%s","origin":"eval","session_id":"e"}\n' "$now"
+        printf '{"ev":"deny","ts":"%s","origin":"subagent","session_id":"s"}\n' "$now"
+        printf '{"ev":"query","ts":"%s","origin":"cron","session_id":"c","hits":[],"matches":0}\n' "$now"
+    } > "$XDG_STATE_HOME/borg/recall/usage.jsonl"
+}
+
+@test "recall numbers: logs the four numbers from organic calls only, with no verdict word" {
+    _recall_usage_fixture
+    _mock_report PASS 0.900
+    export BORG_MEMORY_GATE_BORG_ROOT="${BATS_TEST_DIRNAME}/.."
+    run "$SCRIPT" --once
+    [ "$status" -eq 0 ]
+    local line
+    line=$(grep 'recall review numbers' "$BORG_MEMORY_GATE_LOG")
+    [[ "$line" == *"organic_calls=2"* ]] || false
+    [[ "$line" == *"denies_per_week=1.0"* ]] || false
+    [[ "$line" == *"recall_after_deny=100%"* ]] || false
+    [[ "$line" == *"show_after_recall=0%"* ]] || false
+    [[ "$line" == *"deny_after_recall=0%"* ]] || false
+    [[ "$line" != *PASS* && "$line" != *WARN* && "$line" != *FAIL* ]] || false
+    grep -q 'verdict=PASS' "$BORG_MEMORY_GATE_LOG"
+}
+
+@test "recall numbers: logged on the no-data path too, and a missing borg_core is skipped without error" {
+    _recall_usage_fixture
+    _mock_report_no_data
+    export BORG_MEMORY_GATE_BORG_ROOT="${BATS_TEST_DIRNAME}/.."
+    run "$SCRIPT" --once
+    [ "$status" -eq 0 ]
+    grep -q 'recall review numbers' "$BORG_MEMORY_GATE_LOG"
+    : > "$BORG_MEMORY_GATE_LOG"
+    export BORG_MEMORY_GATE_BORG_ROOT="${BATS_TEST_TMPDIR}/no-such-root"
+    run "$SCRIPT" --once
+    [ "$status" -eq 0 ]
+    ! grep -q 'recall review numbers' "$BORG_MEMORY_GATE_LOG"
+}

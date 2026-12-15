@@ -111,7 +111,7 @@ def _load_dirs(conn: sqlite3.Connection) -> dict[str, int]:
     return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, int)} if isinstance(raw, dict) else {}
 
 
-def _is_archive_name(name: str) -> bool:
+def is_archive_name(name: str) -> bool:
     """``<source name>@<inode>``: an archive link, not a temp name or a sidecar like ``.last-sweep.json``."""
     source, sep, inode = name.rpartition("@")
     return bool(sep) and inode.isdigit() and archive.is_transcript(source)
@@ -128,7 +128,7 @@ def _list_dir(root: Path, rel: str, state: dict[str, int], found: list[str]) -> 
             if entry.is_dir(follow_symlinks=False):
                 if child not in state:
                     new_dirs.append(child)
-            elif _is_archive_name(entry.name):
+            elif is_archive_name(entry.name):
                 found.append(child)
     return new_dirs
 
@@ -357,7 +357,7 @@ def _maintain_term_df(conn: sqlite3.Connection, res: SyncResult) -> None:
 
 
 def _write_meta(ctx: _Ctx, changed: bool) -> None:
-    """Final write: term_df, ``rows_extracted`` and (unless zero-yield) ``last_sync_ok``."""
+    """Final write: term_df, ``rows_extracted``, ``zero_yield`` and (unless zero-yield) ``last_sync_ok``."""
     res, conn = ctx.res, ctx.conn
     res.zero_yield = res.bytes_parsed > 0 and res.rows_extracted == 0
     last_ok = float(catalog.get_meta(conn, "last_sync_ok_epoch") or 0)
@@ -368,6 +368,9 @@ def _write_meta(ctx: _Ctx, changed: bool) -> None:
         if changed:
             _maintain_term_df(conn, res)
         catalog.set_meta(conn, "rows_extracted", str(res.rows_extracted))
+        if res.bytes_parsed > 0:
+            # Only a sync that read bytes can set or clear the alarm; a no-op sync leaves it as it was.
+            catalog.set_meta(conn, "zero_yield", "1" if res.zero_yield else "0")
         if not res.zero_yield:
             catalog.set_meta(conn, "last_sync_ok", catalog.iso_now())
             catalog.set_meta(conn, "last_sync_ok_epoch", str(time.time()))

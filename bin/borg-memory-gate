@@ -49,26 +49,27 @@ if [[ -z "${BORG_MEMORY_GATE_STATE:-}" && ! -f "$GATE_STATE" && -f "$BORG_DIR/me
     mkdir -p "$STATE_DIR" 2>/dev/null && cp "$BORG_DIR/memory-gate-state.json" "$GATE_STATE" 2>/dev/null || true
 fi
 
+# Resolve $0 through any symlinks so the sibling lookups land in the repo's bin/ and the repo root: this script
+# installs as ~/.local/bin/borg-memory-gate -> <repo>/bin/borg-memory-gate, and both memory-hits-report and
+# borg_core/ only exist next to the real file, never next to the symlink.
+#
+# This was `SELF_DIR="${0:A:h}"`, a ZSH-only expansion, in a bash script running
+# `set -euo pipefail`. Bash reads `${0:A:h}` as substring expansion and evaluates `A` as
+# arithmetic, so `-u` aborted with "A: unbound variable" before the `||` fallback could
+# run. Under launchd that made the gate exit 1 on every fire — silently, because the
+# only caller that could have noticed is the gate itself.
+_self="$0"
+while [[ -L "$_self" ]]; do
+    _link="$(readlink "$_self")"
+    case "$_link" in
+        /*) _self="$_link" ;;
+        *)  _self="$(dirname "$_self")/$_link" ;;
+    esac
+done
+SELF_DIR="$(cd "$(dirname "$_self")" && pwd)"
+
 REPORT_BIN="${BORG_MEMORY_GATE_REPORT_BIN:-$(command -v memory-hits-report 2>/dev/null || true)}"
 if [[ -z "$REPORT_BIN" ]]; then
-    # Resolve $0 through any symlinks so the sibling lookup lands in the repo's bin/ — this
-    # script installs as ~/.local/bin/borg-memory-gate -> <repo>/bin/borg-memory-gate, and
-    # memory-hits-report only exists next to the real file, never next to the symlink.
-    #
-    # This was `SELF_DIR="${0:A:h}"`, a ZSH-only expansion, in a bash script running
-    # `set -euo pipefail`. Bash reads `${0:A:h}` as substring expansion and evaluates `A` as
-    # arithmetic, so `-u` aborted with "A: unbound variable" before the `||` fallback could
-    # run. Under launchd that made the gate exit 1 on every fire — silently, because the
-    # only caller that could have noticed is the gate itself.
-    _self="$0"
-    while [[ -L "$_self" ]]; do
-        _link="$(readlink "$_self")"
-        case "$_link" in
-            /*) _self="$_link" ;;
-            *)  _self="$(dirname "$_self")/$_link" ;;
-        esac
-    done
-    SELF_DIR="$(cd "$(dirname "$_self")" && pwd)"
     REPORT_BIN="$SELF_DIR/memory-hits-report"
 fi
 
@@ -89,6 +90,23 @@ log() {
     (( DEBUG )) && echo "$line" >&2
     return 0
 }
+
+# Recall data-review numbers (R2d of docs/plans/directives/2026-12-10-past-session-recall-catalog.md): the four numbers
+# from organic calls in the recall usage log, logged as values. There is NO PASS/WARN/FAIL path here, nothing is written
+# to the verdict file and nothing notifies: the review is a human reading `borg recall stats`, and a number below its
+# reference value is a diagnostic that points at a root-cause fix. This runs BEFORE the auto-memory gate below so that
+# gate's early exits (no data, report error) cannot skip it, and it never changes the gate's exit status.
+_recall_numbers() {
+    local root="${BORG_MEMORY_GATE_BORG_ROOT:-$(dirname "$SELF_DIR")}" line=""
+    [[ -d "$root/borg_core/recall" ]] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    if line=$(PYTHONSAFEPATH=1 PYTHONPATH="$root" python3 -m borg_core.recall.usage review-line 2>&1); then
+        log "$line"
+    else
+        log "recall review numbers: could not be computed (${line##*$'\n'})"
+    fi
+}
+_recall_numbers || true
 
 if [[ ! -x "$REPORT_BIN" ]]; then
     log "ERROR: memory-hits-report not found/executable at '$REPORT_BIN' — gate could not run"
