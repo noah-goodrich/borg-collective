@@ -96,7 +96,7 @@ if ! "$PYTHON" "$HERE/check.py" env "$REPO" "$PLUGIN" > "$OUT/env.txt" 2>&1; the
 fi
 
 NP_TOOLS='Bash(git:*) Bash(mkdir:*) Bash(ls:*) Bash(cat:*) Bash(pwd:*) Bash(printf:*) Bash(echo:*) Bash(test:*)'
-V_TOOLS='Bash(bash:*) Bash(git:*) Bash(ls:*) Bash(cat:*) Bash(pwd:*) Bash(test:*)'
+V_TOOLS='Bash(drone:*) Bash(bash:*) Bash(git:*) Bash(ls:*) Bash(cat:*) Bash(pwd:*) Bash(test:*)'
 GR_TOOLS='Bash(bash:*) Bash(git:*) Bash(ls:*) Bash(cat:*) Bash(pwd:*) Bash(test:*) Bash(python3:*)'
 SC_TOOLS='Bash(grep:*) Bash(rg:*) Bash(find:*) Bash(ls:*) Bash(cat:*) Bash(head:*) Bash(tail:*) Bash(wc:*) Bash(git:*)'
 RW_TOOLS='Read Grep Glob'
@@ -124,7 +124,11 @@ _attempt() {
         *) tools="$V_TOOLS" ;;
     esac
     nohooks=""; [ "$agent" = borg-grunt ] && nohooks=1
-    BORG_NO_SESSION_HOOKS="$nohooks" BORG_DECISION_GATE=0 borg_claude_launch --cwd "$root/repo" -p "$(cat "$root/prompt.txt")" \
+    # The verifier is told to run its command through `drone exec`; the sandbox has no container, so put the case's
+    # drone stub (cases.write_drone_stub) first on PATH. Every other agent keeps the caller's PATH.
+    stubpath=("--env" "PATH=$PATH")
+    [ "$agent" != borg-verifier ] || stubpath=("--env" "PATH=$root/bin:$PATH")
+    BORG_NO_SESSION_HOOKS="$nohooks" BORG_DECISION_GATE=0 borg_claude_launch --cwd "$root/repo" "${stubpath[@]}" -p "$(cat "$root/prompt.txt")" \
         --agent "borg-collective:$agent" \
         --settings "{\"model\":\"$dmodel\"}" --plugin-dir "$PLUGIN" \
         --permission-mode acceptEdits --allowedTools "$tools" \
