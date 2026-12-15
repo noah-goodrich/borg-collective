@@ -886,3 +886,34 @@ _canary_fixture() {
     [ -f "$HOME/.claude/projects/-dev-a/old.jsonl" ]
     [ -z "$(find "$XDG_STATE_HOME/borg/transcripts" -name 'old.jsonl@*')" ]
 }
+
+# ── Recall catalog freshness and day-7 data review (R2d of the past-session recall directive) ──────
+
+@test "briefing: a recall catalog line shows and names borg recall rebuild when the archive has files and no catalog" {
+    mkdir -p "$XDG_STATE_HOME/borg/transcripts/-dev-a"
+    printf '{}\n' > "$XDG_STATE_HOME/borg/transcripts/-dev-a/s1.jsonl@11"
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"recall catalog: missing or unreadable"*"borg recall rebuild"* ]] || false
+    [ "$(grep -c 'recall catalog:' <<<"$output")" -eq 1 ]
+}
+
+@test "briefing: no recall line when the archive is empty and no review is due" {
+    run "$BORG_CMD" link --brief
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"recall catalog"* ]] || false
+    [[ "$output" != *"recall data review"* ]] || false
+}
+
+@test "briefing: the day-7 review line persists until borg recall reviewed marks it done" {
+    mkdir -p "$XDG_STATE_HOME/borg/recall"
+    printf '{"ev":"deny","ts":"2020-01-01T00:00:00Z","origin":"organic","session_id":"s"}\n' > "$XDG_STATE_HOME/borg/recall/usage.jsonl"
+    run "$BORG_CMD" link --brief
+    [[ "$output" == *"recall data review due"*"borg recall reviewed"* ]] || false
+    run "$BORG_CMD" link --brief
+    [[ "$output" == *"recall data review due"* ]] || false
+    run "$BORG_CMD" recall reviewed
+    [ "$status" -eq 0 ]
+    run "$BORG_CMD" link --brief
+    [[ "$output" != *"recall data review"* ]] || false
+}

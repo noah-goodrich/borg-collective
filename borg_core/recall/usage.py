@@ -15,9 +15,10 @@ Every writer is best effort: it returns the row it built and swallows ``OSError`
 ORIGIN is ``organic`` (a main session) unless something else is declared: ``BORG_RECALL_ORIGIN`` in
 {eval, subagent, cron} wins; an ``agent_type`` (a subagent or nanoprobe payload) means ``subagent``; the headless SDK
 entrypoint (``CLAUDE_CODE_ENTRYPOINT=sdk-cli``, which every ``claude -p`` eval run uses) means ``eval``. Launchd jobs
-that call recall set ``BORG_RECALL_ORIGIN=cron``. Only ``organic`` counts toward the keep-or-kill verdict.
+that call recall set ``BORG_RECALL_ORIGIN=cron``. Only ``organic`` counts toward the four review numbers.
 
-``python3 -m borg_core.recall.usage stats [--weeks N]`` prints the metrics (R2b wires it as ``borg recall stats``).
+``python3 -m borg_core.recall.usage stats [--weeks N]`` prints the metrics (R2b wires it as ``borg recall stats``);
+``review-line`` prints the four review numbers as one log line, for ``bin/borg-memory-gate``.
 """
 
 from __future__ import annotations
@@ -331,6 +332,24 @@ def _health(windowed: list[Pair]) -> dict[str, Any]:
     }
 
 
+def _review_numbers(
+    organic: list[Pair], queries: list[Pair], denies: list[Pair], counts: dict[str, int], span_weeks: float
+) -> dict[str, Any]:
+    """The four data-review numbers (directive R2, "Data review"), organic calls only, with no verdict attached.
+
+    ``denies_per_week`` divides by ``span_weeks``, the observed span floored at one week and capped at the window, so a
+    first week of data is not diluted by a four-week window that mostly predates the hook.
+    """
+    return {
+        "organic_calls": len(organic),
+        "first_organic": min((t for _e, t in organic), default=None),
+        "denies_per_week": len(denies) / span_weeks,
+        "recall_after_deny": _share(counts["recall_after_deny"], len(denies)),
+        "show_after_recall": _share(counts["followed"], len(queries)),
+        "deny_after_recall": _share(counts["deny_after_recall"], len(queries)),
+    }
+
+
 # JUSTIFICATION: one pass over the log; each local is one metric the spec lists.
 def compute_stats(  # pylint: disable=too-many-locals
     events: Iterable[dict[str, Any]], *, weeks: int = 4, now: float | None = None
@@ -358,12 +377,16 @@ def compute_stats(  # pylint: disable=too-many-locals
 
     counts, reciprocal = _session_metrics(by_session)
     health = _health(windowed)
+    first = min((t for _e, t in organic), default=None)
+    span_weeks = 1.0 if first is None else max(1.0, min(float(weeks), (now - first) / (7 * 86400)))
+    review = _review_numbers(organic, queries, denies, counts, span_weeks)
     return {
+        "review": review,
         "weeks": weeks,
         "origins": dict(origins),
         "organic_queries_per_week": len(queries) / weeks,
         "organic_queries_by_agent": dict(by_agent),
-        "denies_per_week": len(denies) / weeks,
+        "denies_per_week": review["denies_per_week"],
         "overrides": sum(1 for e, _t in organic if e["ev"] == "deny" and e.get("override")),
         "recall_after_deny": _share(counts["recall_after_deny"], len(denies)),
         "zero_hit_rate": _share(counts["zero_hit"], len(queries)),
@@ -383,7 +406,7 @@ def _fmt(value: float | None, pct: bool = True) -> str:
 
 def render_stats(stats: dict[str, Any]) -> str:
     """The ``borg recall stats`` text for the dict ``compute_stats`` returns."""
-    health = stats["health"]
+    health, review = stats["health"], stats["review"]
     agents = ", ".join(f"{a} {n}" for a, n in sorted(stats["organic_queries_by_agent"].items())) or "none"
     origins = ", ".join(f"{o} {n}" for o, n in sorted(stats["origins"].items())) or "none"
     lines = [
@@ -399,6 +422,11 @@ def render_stats(stats: dict[str, Any]) -> str:
         f"  opened rank (MRR):   {_fmt(stats['opened_rank_mrr'], pct=False)}",
         f"  reformulation:       {_fmt(stats['reformulation'])} of queries, re-queried within 2 minutes, no show",
         f"  deny after recall:   {_fmt(stats['deny_after_recall'])} of queries (undercounts hand-run rg)",
+        "Data review (organic only; diagnostics, no verdict)",
+        f"  denies per week:     {review['denies_per_week']:.1f}",
+        f"  recall after deny:   {_fmt(review['recall_after_deny'])}",
+        f"  show after recall:   {_fmt(review['show_after_recall'])}",
+        f"  deny after recall:   {_fmt(review['deny_after_recall'])}",
         "Health (all origins)",
         f"  query ms:            p50 {health['p50_ms']:.0f}, p95 {health['p95_ms']:.0f}",
         f"  deadline rate:       {_fmt(health['deadline_rate'])}, window retry rate: {_fmt(health['window_rate'])}",
@@ -408,21 +436,34 @@ def render_stats(stats: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def review_line(stats: dict[str, Any]) -> str:
+    """One log line with the four review numbers, as ``bin/borg-memory-gate`` writes it: values, never a verdict."""
+    review = stats["review"]
+    return (
+        f"recall review numbers (organic only, last {stats['weeks']} weeks): organic_calls={review['organic_calls']} "
+        f"denies_per_week={review['denies_per_week']:.1f} recall_after_deny={_fmt(review['recall_after_deny'])} "
+        f"show_after_recall={_fmt(review['show_after_recall'])} deny_after_recall={_fmt(review['deny_after_recall'])}"
+    )
+
+
 def stats_text(weeks: int = 4, *, path: Path | None = None, now: float | None = None) -> str:
     """What ``borg recall stats`` prints."""
     return render_stats(compute_stats(read_events(path), weeks=weeks, now=now))
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python3 -m borg_core.recall.usage stats [--weeks N]``; 2 on bad usage."""
+    """``python3 -m borg_core.recall.usage stats|review-line [--weeks N]``; 2 on bad usage."""
     parser = argparse.ArgumentParser(prog="python3 -m borg_core.recall.usage")
-    parser.add_argument("cmd", choices=["stats"], help="print the usage metrics")
+    parser.add_argument("cmd", choices=["stats", "review-line"], help="print the usage metrics, or the review log line")
     parser.add_argument("--weeks", type=int, default=4)
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if args.weeks < 1:
-        print("borg recall stats: --weeks must be at least 1", file=sys.stderr)
+        print("borg recall: --weeks must be at least 1", file=sys.stderr)
         return 2
-    print(stats_text(args.weeks))
+    if args.cmd == "review-line":
+        print(review_line(compute_stats(read_events(), weeks=args.weeks)))
+    else:
+        print(stats_text(args.weeks))
     return 0
 
 

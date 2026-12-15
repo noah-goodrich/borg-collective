@@ -4,6 +4,7 @@
     borg recall show <pointer> [--context N]
     borg recall rebuild [--quiet]
     borg recall stats [--weeks N]
+    borg recall reviewed
     borg recall bench [--scale N]
 
 A call is: sync (bounded top-up, ``sync.sync``), query (``query.search``), then log. The sync and query modules write no
@@ -27,14 +28,15 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from borg_core.recall import archive, catalog, extract, query, sync, usage
+from borg_core.recall import archive, catalog, extract, health, query, sync, usage
 
 # JUSTIFICATION: sqlite3 connections and subprocess handles are stdlib objects this module opened itself
 # pylint: disable=clean-arch-demeter
 # JUSTIFICATION: run_query takes the CLI's filter flags as keyword arguments; bench rows are flat records
 # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
 
-SUBCOMMANDS = ("show", "rebuild", "stats", "bench")
+USAGE = "usage: borg recall <terms> | show <pointer> | rebuild | stats | reviewed | bench"
+SUBCOMMANDS = ("show", "rebuild", "stats", "reviewed", "bench")
 BENCH_NAME = "recall-bench.db"
 BENCH_RUNS = 5
 QUERY_BOUND_MS = 250.0
@@ -361,6 +363,7 @@ def _parser() -> argparse.ArgumentParser:
     rebuild.add_argument("--quiet", action="store_true")
     stats = sub.add_parser("stats", help="usage metrics")
     stats.add_argument("--weeks", type=int, default=4)
+    sub.add_parser("reviewed", help="mark the day-7 data review done (clears the briefing line)")
     bench = sub.add_parser("bench", help="time the query paths on a scaled copy of the catalog")
     bench.add_argument("--scale", type=int, default=1)
     return parser
@@ -387,6 +390,8 @@ def _dispatch(args: argparse.Namespace) -> str:
         if args.weeks < 1:
             raise _Fail("--weeks must be at least 1")
         return usage.stats_text(args.weeks)
+    if args.cmd == "reviewed":
+        return health.mark_reviewed()
     if args.scale < 1:
         raise _Fail("--scale must be at least 1")
     return run_bench(args.scale)
@@ -402,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             ns = _query_parser().parse_args(args)
             terms = " ".join(ns.terms).strip()
             if not terms:
-                print("usage: borg recall <terms> | show <pointer> | rebuild | stats | bench", file=sys.stderr)
+                print(USAGE, file=sys.stderr)
                 return 2
             text = run_query(terms, since=ns.since, until=ns.until, repo=ns.repo, role=ns.role, raw=ns.raw)
     except _Fail as exc:

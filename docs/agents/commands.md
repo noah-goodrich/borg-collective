@@ -87,7 +87,10 @@ borg recall show <pointer> [--context N]
                          assistant reply after it, 4 KB. Logs a show event.
 borg recall rebuild      Full rebuild of the catalog from the archive.
 borg recall stats [--weeks N]
-                         Usage metrics from usage.jsonl (usage.stats_text).
+                         Usage metrics from usage.jsonl (usage.stats_text),
+                         including the four data-review numbers.
+borg recall reviewed     Mark the day-7 data review done; clears the
+                         briefing line (health.mark_reviewed).
 borg recall bench [--scale N]
                          Time the query paths on a copy of the real
                          catalog with its rows repeated N times; prints
