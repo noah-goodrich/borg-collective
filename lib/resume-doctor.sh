@@ -263,7 +263,8 @@ _rd_guardian() {
     _a="$(jq -r '.last_swept_at // empty' "$_f" 2>/dev/null)"
     _b="$(jq -r '.last_unknown_at // empty' "$_f" 2>/dev/null)"
     _t=""
-    for _ts in "$_a" "$_b"; do
+    # last_ok_at counts: a guardian that parses every poll and never needs to sweep is alive.
+    for _ts in "$_ok" "$_a" "$_b"; do
         [ -n "$_ts" ] || continue
         _ts="$(_rd_iso_epoch "$_ts")"
         case "$_ts" in "" | *[!0-9]*) continue ;; esac
