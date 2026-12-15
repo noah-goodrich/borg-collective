@@ -733,6 +733,23 @@ _run_statusline() {
     [[ "$output" == *"resume-guardian"*"WARN"* ]] || false
 }
 
+@test "resume: fresh last_ok_at with old swept and unknown stamps -> OK, not dead" {
+    _resume_install
+    printf '{"last_ok_at":"%s","last_swept_at":"2020-01-01T00:00:00Z","last_unknown_at":"2020-01-02T00:00:00Z","consecutive_unknown":0}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$XDG_STATE_HOME/borg/usage-guardian.json"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"resume-guardian"*"OK"*"usage guardian active"* ]] || false
+    [[ "$output" != *"looks dead"* ]] || false
+}
+
+@test "resume: all three guardian stamps old -> WARN still" {
+    _resume_install
+    printf '{"last_ok_at":"2020-01-03T00:00:00Z","last_swept_at":"2020-01-01T00:00:00Z","last_unknown_at":"2020-01-02T00:00:00Z","consecutive_unknown":0}\n' > "$XDG_STATE_HOME/borg/usage-guardian.json"
+    run "$BORG_CMD" doctor
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"resume-guardian"*"WARN"*"last active"* ]] || false
+}
+
 @test "resume: guardian that ran recently but never parsed a sample -> WARN, not OK (#465)" {
     _resume_install
     printf '{"last_unknown_at":"%s","consecutive_unknown":40,"blind_reason":"limits_breakdown_no_session"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$XDG_STATE_HOME/borg/usage-guardian.json"

@@ -1338,7 +1338,7 @@ cmd_recall() {
             ;;
         purge) _borg_py borg_core.recall.purge "${@:2}" ;;
         retro) _borg_py borg_core.recall.retro "${@:2}" ;;
-        "") die "usage: borg recall <terms> | show <pointer> | rebuild | stats | bench | archive | purge | retro" ;;
+        "") die "usage: borg recall <terms> | show <pointer> | rebuild | stats | reviewed | bench | archive | purge | retro" ;;
         *) _borg_py borg_core.recall.cli "$@" ;;
     esac
 }
@@ -1870,6 +1870,14 @@ EOF
     local canary_out=""
     canary_out=$(_borg_py borg_core.recall.canary 2>/dev/null) || true
     [[ -n "$canary_out" ]] && echo -e "  ${DIM}${canary_out%%$'\n'*}${NC}"
+    # R2d: the catalog freshness check and the day-7 data review reminder. One line each, nothing when healthy; the module
+    # exits 0 always, so it can neither fail the briefing nor change this function's status.
+    local recall_health=""
+    recall_health=$(_borg_py borg_core.recall.health 2>/dev/null) || true
+    local recall_line=""
+    for recall_line in "${(@f)recall_health}"; do
+        echo -e "  ${DIM}${recall_line}${NC}"
+    done
     echo ""
     # THE EXIT CODE CARRIES IT TOO. A caller that pipes or scripts `borg link --brief` cannot see the
     # stderr line; a non-zero status is the only signal it can act on, and "exited 0 having printed
