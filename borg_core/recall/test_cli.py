@@ -18,6 +18,7 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv("CLAUDE_SESSION_ID", "caller")
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv(archive.ENV_SWITCH, raising=False)
@@ -205,3 +206,29 @@ def test_bench_scales_a_copy_and_leaves_the_catalog_alone(capsys: pytest.Capture
 def test_bench_without_a_catalog_fails_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["bench", "--scale", "1"]) == 1
     assert "rebuild" in capsys.readouterr().err
+
+
+@pytest.fixture
+def _only_claude_code_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What Claude Code really exports: CLAUDE_CODE_SESSION_ID and nothing else."""
+    monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
+    monkeypatch.delenv("BORG_SESSION_ID", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "real-session")
+
+
+@pytest.mark.usefixtures("_only_claude_code_id")
+def test_claude_code_session_id_is_logged_on_the_event_and_a_zero_hit_miss() -> None:
+    _catalog_with("alpha", "beta")
+    cli.run_query("zzzunknown")
+    assert _events("query")[0]["session_id"] == "real-session"
+    (miss,) = _misses()
+    assert miss["kind"] == "zero_hit" and miss["session_id"] == "real-session"
+
+
+@pytest.mark.usefixtures("_only_claude_code_id")
+def test_reworded_requery_is_detected_under_claude_code_session_id() -> None:
+    _catalog_with("alpha beta", "gamma")
+    cli.run_query("zzzfirst")
+    cli.run_query("alpha")
+    assert [m["kind"] for m in _misses()] == ["zero_hit", "reworded"]
+    assert {m["session_id"] for m in _misses()} == {"real-session"}
