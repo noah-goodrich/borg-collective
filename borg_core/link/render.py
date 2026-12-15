@@ -2084,6 +2084,18 @@ def _width_line(grid_block: dict) -> list[str]:
     ]
 
 
+def _retro_lines(retros: dict) -> list[str]:
+    """One SIGNALS line when past-session recall misses have no retro (R2d): the count, the newest miss, and the
+    command that lists them. Nothing when there are none."""
+    count = retros.get("count") or 0
+    if not count:
+        return []
+    newest = (retros.get("newest") or [""])[0]
+    tail = f" · newest {newest}" if newest else ""
+    plural = "" if count == 1 else "es"
+    return [f"  {BOLD}{count} recall miss{plural} with no retro{NC}{tail} · borg recall retro pending\n"]
+
+
 def _signals_section(doc: dict, compact: bool = False) -> tuple[str, list[str]]:
     """SIGNALS: capacity, then every warning the document carried, then the ladder's own gap.
 
@@ -2102,6 +2114,7 @@ def _signals_section(doc: dict, compact: bool = False) -> tuple[str, list[str]]:
     lines: list[str] = []
     if capacity.get("over_limit"):
         lines.append(f"  {BOLD}{capacity['active']} sessions need attention{NC} (limit: {capacity['limit']})\n")
+    lines.extend(_retro_lines(doc.get("recall_retros") or {}))
     lines.extend(_placeholder(warning) for warning in grid_block.get("warnings") or [])
     lines.extend(_cycle_lines(grid_block))
     # BEFORE the resolution line, deliberately: `_resolution_line` is the section's last word on a

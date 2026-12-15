@@ -838,6 +838,18 @@ def test_signals_surfaces_every_grid_warning():
     assert "— sweep: adapter 'github' could not reach its source -- offline" in out
 
 
+def test_signals_shows_recall_misses_with_no_retro_and_nothing_when_there_are_none():
+    doc = _doc()
+    doc["recall_retros"] = {"count": 3, "newest": ["zero_hit: alpha beta", "deny: grep x"]}
+    out = plain(render.document(doc))
+    assert "3 recall misses with no retro · newest zero_hit: alpha beta · borg recall retro pending" in out
+    doc["recall_retros"] = {"count": 1, "newest": []}
+    assert "1 recall miss with no retro · borg recall retro pending" in plain(render.document(doc))
+    doc["recall_retros"] = {"count": 0, "newest": []}
+    assert "recall miss" not in render.document(doc)
+    assert "recall miss" not in render.document(_doc())
+
+
 def test_assimilated_omits_parens_when_ship_date_empty():
     """Regression for the zsh-port bug: a missing "Shipped:" line produced ship_date="", and the
     old f"({item['ship_date']})" rendered a bare, empty "()" after the title. A title that itself

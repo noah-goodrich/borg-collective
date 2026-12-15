@@ -1,0 +1,166 @@
+"""Tier 1 tests for the recall retro loop (AC 12): the Stop-hook trigger, the dedupe by signature, the cap of 2 per
+session, the misses with no retro that `borg link` shows, and `retro done`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from borg_core.recall import retro, usage
+
+
+@pytest.fixture(autouse=True)
+def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    for name in (usage.ENV_ORIGIN, usage.ENV_AGENT, "CLAUDE_CODE_ENTRYPOINT", "BORG_RECALL_RETRO"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _miss(terms: str, session: str = "s1", **kw: Any) -> dict[str, Any]:
+    return usage.log_zero_hit(terms, session_id=session, cwd="/work", transcript_path="/t/s1.jsonl", **kw)
+
+
+def test_an_unreviewed_miss_from_this_session_blocks_with_a_nanoprobe_brief() -> None:
+    row = _miss("alpha beta")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and result["decision"] == "block"
+    text = result["reason"]
+    assert "borg-collective:borg-nanoprobe" in text and "run_in_background true" in text
+    assert "NO model and NO effort" in text
+    assert row["signature"] in text and "alpha beta" in text
+    assert "Shell rules" in text and "run-in /path" in text
+    assert "optional" not in text and "if time" not in text and "as needed" not in text
+
+
+def test_the_brief_names_every_root_cause_the_directive_lists_and_the_golden_fields() -> None:
+    text = retro.brief(_miss("alpha"))
+    for cause in retro.ROOT_CAUSES:
+        assert cause in text
+    for field in ("`id`", "`q`", "`expect`", "`key`", "`miss`", "`repo`", "`retro`"):
+        assert field in text
+    assert "borg recall retro done" in text
+
+
+def test_the_block_is_written_to_the_ledger_first_so_a_second_stop_passes() -> None:
+    _miss("alpha")
+    assert retro.verdict({"session_id": "s1"}) is not None
+    assert retro.verdict({"session_id": "s1"}) is None
+    assert [r["state"] for r in _rows(retro.retros_path())] == ["started"]
+
+
+def test_a_miss_from_another_session_or_another_origin_does_not_block() -> None:
+    _miss("alpha", session="other")
+    _miss("beta", origin="eval")
+    _miss("gamma", origin="subagent")
+    assert retro.verdict({"session_id": "s1"}) is None
+
+
+def test_the_same_signature_is_deduped_within_and_across_sessions() -> None:
+    _miss("alpha beta")
+    _miss("beta  ALPHA")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and result["reason"].count("=== Retro brief") == 1
+    _miss("alpha beta", session="s2")
+    assert retro.verdict({"session_id": "s2"}) is None
+
+
+def test_at_most_two_retros_start_per_session() -> None:
+    for terms in ("one", "two", "three", "four"):
+        _miss(terms)
+    first = retro.verdict({"session_id": "s1"})
+    assert first is not None and first["reason"].count("=== Retro brief") == 2
+    _miss("five")
+    assert retro.verdict({"session_id": "s1"}) is None
+    assert len(_rows(retro.retros_path())) == 2
+    assert retro.summary()["count"] == 3  # three, four and five wait for the Queen
+
+
+def test_the_cap_counts_a_retro_started_in_an_earlier_stop() -> None:
+    _miss("one")
+    assert retro.verdict({"session_id": "s1"}) is not None
+    _miss("two")
+    _miss("three")
+    second = retro.verdict({"session_id": "s1"})
+    assert second is not None and second["reason"].count("=== Retro brief") == 1
+
+
+def test_stop_hook_active_never_blocks_again() -> None:
+    _miss("alpha")
+    assert retro.verdict({"session_id": "s1", "stop_hook_active": True}) is None
+
+
+def test_a_payload_without_a_session_id_blocks_nothing() -> None:
+    _miss("alpha", session="unknown")
+    assert retro.verdict({}) is None
+    assert retro.verdict({"session_id": "unknown"}) is None
+
+
+def test_an_unwritable_ledger_means_no_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    _miss("alpha")
+    monkeypatch.setattr(retro, "_append", lambda *_a, **_k: False)
+    assert retro.verdict({"session_id": "s1"}) is None
+
+
+def test_a_torn_misses_line_is_skipped() -> None:
+    _miss("alpha")
+    with open(usage.misses_path(), "a", encoding="utf-8") as fh:
+        fh.write('{"torn":\n')
+    assert retro.summary()["count"] == 1
+
+
+def test_summary_counts_misses_with_no_retro_newest_first() -> None:
+    assert retro.summary() == {"count": 0, "newest": []}
+    for terms in ("one", "two", "three", "four"):
+        _miss(terms)
+    summary = retro.summary()
+    assert summary["count"] == 4 and summary["newest"][0] == "zero_hit: four"
+    assert len(summary["newest"]) == retro.SHOWN_MAX
+
+
+def test_done_appends_a_golden_row_and_clears_the_miss(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sig = _miss("alpha beta")["signature"]
+    monkeypatch.setattr(usage, "now_iso", lambda: "2026-12-15T10:00:00Z")
+    code = retro.main(
+        ["done", sig, "--pr", "https://x/pr/9", "--q", "alpha beta", "--expect", "p1", "--expect", "p2", "--repo", "r"]
+    )
+    assert code == 0 and "recorded" in capsys.readouterr().out
+    (golden,) = _rows(retro.golden_path())
+    assert golden == {
+        "id": f"retro-{sig}",
+        "q": "alpha beta",
+        "expect": ["p1", "p2"],
+        "key": "",
+        "miss": "zero_hit",
+        "repo": "r",
+        "retro": "2026-12-15 https://x/pr/9",
+    }
+    assert retro.summary()["count"] == 0
+
+
+def test_done_for_an_unknown_signature_fails() -> None:
+    assert retro.main(["done", "nope", "--pr", "x"]) == 1
+    assert not retro.golden_path().exists()
+
+
+def test_done_with_neither_a_golden_row_nor_a_note_is_refused_and_the_miss_stays_pending() -> None:
+    sig = _miss("alpha")["signature"]
+    assert retro.main(["done", sig, "--pr", "https://x/pr/9"]) == 1
+    assert retro.main(["done", sig, "--q", "alpha"]) == 1
+    assert retro.summary()["count"] == 1
+
+
+def test_done_with_a_note_closes_a_miss_that_did_not_reproduce() -> None:
+    sig = _miss("alpha")["signature"]
+    assert retro.main(["done", sig, "--note", "not reproducible: archived later"]) == 0
+    assert not retro.golden_path().exists()
+    assert retro.summary()["count"] == 0

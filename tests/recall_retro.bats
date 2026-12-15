@@ -1,0 +1,93 @@
+#!/usr/bin/env bats
+# Past-session recall R2d, Tier 1 (AC 12): hooks/borg-recall-retro.sh, the Stop hook that has the session spawn a
+# background retro nanoprobe for its own unreviewed recall misses. The decision table (dedupe by signature, the cap of 2,
+# the ledger) is pinned in borg_core/recall/test_retro.py; these cases pin the wrapper, the processes and the
+# HOOKS_JSON registration. `borg link` showing the misses is pinned in borg_core/link/test_render.py.
+
+load test_helper/setup
+
+HOOK="${BATS_TEST_DIRNAME}/../hooks/borg-recall-retro.sh"
+BUILD_PLUGIN="${BATS_TEST_DIRNAME}/../scripts/build-plugin.sh"
+
+setup() {
+    setup_temp_dirs
+    unset BORG_ROOT BORG_RECALL_RETRO BORG_NO_SESSION_HOOKS BORG_RECALL_ORIGIN CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT
+    MISSES="$XDG_STATE_HOME/borg/recall-eval/misses.jsonl"
+    LEDGER="$XDG_STATE_HOME/borg/recall-eval/retros.jsonl"
+    mkdir -p "$(dirname "$MISSES")"
+}
+
+# _miss <session> <signature> [origin]: one misses.jsonl row
+_miss() {
+    jq -nc --arg s "$1" --arg g "$2" --arg o "${3:-organic}" \
+        '{ts:"2026-12-15T10:00:00Z", kind:"zero_hit", session_id:$s, transcript_path:"/t/x.jsonl", cwd:"/work",
+          terms:("terms " + $g), origin:$o, signature:$g}' >>"$MISSES"
+}
+
+_run() {
+    run bash -c "printf '%s' \"\$1\" | bash '$HOOK' 2>&1" _ "$1"
+}
+
+@test "an unreviewed miss from this session blocks once with a nanoprobe brief" {
+    _miss s1 aaaa
+    _run '{"session_id":"s1","hook_event_name":"Stop"}'
+    [ "$status" -eq 0 ]
+    [ "$(printf '%s' "$output" | jq -r .decision)" = "block" ]
+    [[ "$(printf '%s' "$output" | jq -r .reason)" == *"borg-collective:borg-nanoprobe"* ]] || false
+    [[ "$(printf '%s' "$output" | jq -r .reason)" == *"terms aaaa"* ]] || false
+    [ "$(wc -l <"$LEDGER" | tr -d ' ')" = "1" ]
+    _run '{"session_id":"s1","hook_event_name":"Stop"}'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "no misses file, another session's miss or an eval-origin miss prints nothing" {
+    _run '{"session_id":"s1"}'
+    [ -z "$output" ]
+    _miss s2 bbbb
+    _miss s1 cccc eval
+    _run '{"session_id":"s1"}'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "three misses in one session start two retros" {
+    _miss s1 a1
+    _miss s1 a2
+    _miss s1 a3
+    _run '{"session_id":"s1"}'
+    [ "$(printf '%s' "$output" | jq -r .reason | grep -c '=== Retro brief')" = "2" ]
+    _run '{"session_id":"s1"}'
+    [ -z "$output" ]
+}
+
+@test "BORG_RECALL_RETRO=0, BORG_NO_SESSION_HOOKS=1 and an sdk entrypoint exit 0 silently" {
+    _miss s1 aaaa
+    BORG_RECALL_RETRO=0 _run '{"session_id":"s1"}'
+    [ -z "$output" ]
+    BORG_NO_SESSION_HOOKS=1 _run '{"session_id":"s1"}'
+    [ -z "$output" ]
+    CLAUDE_CODE_ENTRYPOINT=sdk-cli _run '{"session_id":"s1"}'
+    [ -z "$output" ]
+    [ ! -e "$LEDGER" ]
+}
+
+@test "garbled stdin exits 0 with no output" {
+    _miss s1 aaaa
+    _run 'not json'
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "build: HOOKS_JSON registers the Stop hook and the built hooks.json loads" {
+    local out="$BATS_TEST_TMPDIR/plugin"
+    mkdir -p "$out"
+    PLUGIN_DIR_OVERRIDE="$out" bash "$BUILD_PLUGIN" >"$BATS_TEST_TMPDIR/build.log" 2>&1
+    [ -x "$out/hooks/borg-recall-retro.sh" ]
+    run grep -c 'command -v borg >/dev/null' "$out/hooks/borg-recall-retro.sh"
+    [ "$output" = "0" ]
+    run jq -r '.hooks.Stop[] | select(.hooks[0].command | endswith("borg-recall-retro.sh")) | .hooks[0].command' \
+        "$out/hooks/hooks.json"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'/hooks/borg-recall-retro.sh' ]]
+}

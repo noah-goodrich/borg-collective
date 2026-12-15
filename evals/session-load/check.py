@@ -24,7 +24,8 @@ from pathlib import Path
 # events a headless `-p` session fires on its own are listed; Notification and the tool events need
 # a TTY or a tool call.
 # SessionStart is 4 since the transcript archive hook (matcher empty, #649); it was 3 with the arrival brief.
-AUTHORED_HOOKS = {"SessionStart": 4, "Stop": 3}
+# Stop is 4 since the recall retro trigger (borg-recall-retro.sh, #687); it was 3 before.
+AUTHORED_HOOKS = {"SessionStart": 4, "Stop": 4}
 PLUGIN_NAME = "borg-collective"
 
 
