@@ -284,6 +284,7 @@ rm x'
     _deny 'borg recall purge --all --yes'
     [[ "$output" == *"borg recall"* ]]
     _deny 'drone up'
+    [[ "$output" == *"borg recall"* ]]
 }
 
 @test "borg: the main session and other agents keep full borg" {

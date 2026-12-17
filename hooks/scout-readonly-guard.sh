@@ -13,7 +13,11 @@
 #     or a control character; an unquoted word may not start with `#`, `=`, `~`, `^` or a glob character;
 #   - the only operator is a single `|`, and every pipeline segment is one allowlisted command, named bare
 #     (no path, no `env`/`xargs`/`tee`/shell wrapper, no `VAR=x` prefix);
-#   - each command passes its own table below: git and gh by subcommand, the rest by option rules.
+#   - each command passes its own table below: git, gh and borg by subcommand, the rest by option rules.
+#   - borg is the past-session catalog only (borg-recall-deny.sh keeps raw transcripts out of the main session and
+#     points at `borg recall`, so a scout must be able to run it): `borg recall <terms>` (--since/--until/--repo/
+#     --role/--raw), `borg recall show <pointer>` (--context N) and `borg spend --session <id>` (--since/--until/
+#     --json). recall archive/purge/rebuild/bench/stats, every other borg subcommand and every drone command deny.
 #   - any `--output*` option (or an abbreviation of it) is denied everywhere except jq, and `-o` everywhere
 #     except grep, rg and jq (`sort -o`, `git log -o` write files).
 # Anything the lexer or a table cannot decide is denied. NOT A SANDBOX: it reads any file the user can, and a
@@ -60,6 +64,13 @@ FIND_BAD = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls")
 SORT_BAD_LONG = ("--output", "--compress-program")
 RG_BAD_LONG = ("--pre", "--hostname-bin", "--search-zip")
 UNIQ_VALUE = ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars")
+RECALL_DENY = ("archive", "purge", "rebuild", "bench", "stats")
+RECALL_VALUE = ("--since", "--until", "--repo", "--role")
+RECALL_ROLES = ("user", "assistant", "tool")
+SPEND_VALUE = ("--since", "--until")
+BORG_FORMS = ("borg is limited to: borg recall <terms> [--since D] [--until D] [--repo R] [--role "
+              "user|assistant|tool] [--raw]; borg recall show <pointer> [--context N]; borg spend --session <id> "
+              "[--since T] [--until T] [--json]")
 CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -301,24 +312,95 @@ def check_simple(cmd, args):
             raise Deny("uniq: a second positional argument is an output file")
 
 
+def flag_value(args, i, name):
+    """Return (value, next_index) for `name VALUE` or `name=VALUE`; a value may not look like an option."""
+    a = args[i]
+    if "=" in a:
+        val, nxt = a.split("=", 1)[1], i + 1
+    else:
+        val, nxt = (args[i + 1] if i + 1 < len(args) else ""), i + 2
+    if not val or val.startswith("-"):
+        raise Deny("borg: %s needs a value" % name)
+    return val, nxt
+
+
+def check_borg(args):
+    if not args:
+        raise Deny("borg: need a subcommand; %s" % BORG_FORMS)
+    sub, rest = args[0], args[1:]
+    if sub == "recall":
+        return check_borg_recall(rest)
+    if sub == "spend":
+        return check_borg_spend(rest)
+    raise Deny("borg %s is not allowed for the scout; %s" % (sub, BORG_FORMS))
+
+
+def check_borg_recall(args):
+    if args and args[0] in RECALL_DENY:
+        raise Deny("borg recall %s writes or maintains the catalog; %s" % (args[0], BORG_FORMS))
+    show = bool(args) and args[0] == "show"
+    i, pos = (1 if show else 0), 0
+    while i < len(args):
+        a = args[i]
+        name = a.split("=", 1)[0]
+        if not a.startswith("-"):
+            pos += 1
+            i += 1
+        elif show and name == "--context":
+            val, i = flag_value(args, i, name)
+            if not val.isdigit():
+                raise Deny("borg recall show: --context takes a number")
+        elif not show and name in RECALL_VALUE:
+            val, i = flag_value(args, i, name)
+            if name == "--role" and val not in RECALL_ROLES:
+                raise Deny("borg recall: --role is one of user, assistant, tool")
+        elif not show and a == "--raw":
+            i += 1
+        else:
+            raise Deny("borg recall: option %r is not allowed; %s" % (a, BORG_FORMS))
+    if show and pos != 1:
+        raise Deny("borg recall show: exactly one pointer; %s" % BORG_FORMS)
+    if not show and pos == 0:
+        raise Deny("borg recall: need search terms; %s" % BORG_FORMS)
+
+
+def check_borg_spend(args):
+    i, session = 0, False
+    while i < len(args):
+        a = args[i]
+        name = a.split("=", 1)[0]
+        if name == "--session" or name in SPEND_VALUE:
+            _, i = flag_value(args, i, name)
+            session = session or name == "--session"
+        elif a == "--json":
+            i += 1
+        else:
+            raise Deny("borg spend: %r is not allowed; %s" % (a, BORG_FORMS))
+    if not session:
+        raise Deny("borg spend needs --session; %s" % BORG_FORMS)
+
+
 def check_segment(words):
     cmd = words[0].text
-    if cmd not in SIMPLE and cmd not in ("git", "gh"):
-        raise Deny("%r is not in the scout allowlist (git, gh, jq, rg, grep, find, head, tail, wc, ls, cat, sort, "
-                   "uniq, cut)" % cmd)
+    if cmd not in SIMPLE and cmd not in ("git", "gh", "borg"):
+        raise Deny("%r is not in the scout allowlist (git, gh, borg recall/spend, jq, rg, grep, find, head, tail, "
+                   "wc, ls, cat, sort, uniq, cut)" % cmd)
     args = [x.text for x in words[1:]]
     universal(cmd, args)
     if cmd == "git":
         check_git(args)
     elif cmd == "gh":
         check_gh(args)
+    elif cmd == "borg":
+        check_borg(args)
     else:
         check_simple(cmd, args)
 
 
 def deny(reason):
     sys.stderr.write("borg scout guard: denied for borg-scout.\n  - %s\nThe scout's Bash is read-only: git/gh "
-                     "reads, jq, rg, grep, find, head, tail, wc, ls, cat, sort, uniq, cut, joined by a plain pipe. "
+                     "reads, borg recall / borg spend --session, jq, rg, grep, find, head, tail, wc, ls, cat, sort, uniq, cut, "
+                     "joined by a plain pipe. "
                      "Kill switch: BORG_SCOUT_GUARD=0.\n" % reason)
     return 2
 
