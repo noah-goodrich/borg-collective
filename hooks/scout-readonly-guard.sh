@@ -17,7 +17,7 @@
 #   - borg is the past-session catalog only (borg-recall-deny.sh keeps raw transcripts out of the main session and
 #     points at `borg recall`, so a scout must be able to run it): `borg recall <terms>` (--since/--until/--repo/
 #     --role/--raw), `borg recall show <pointer>` (--context N) and `borg spend --session <id>` (--since/--until/
-#     --json). recall archive/purge/rebuild/bench/stats, every other borg subcommand and every drone command deny.
+#     --json). Every recall verb but show (archive/purge/retro/rebuild/stats/reviewed/bench), every other borg subcommand and every drone command deny.
 #   - any `--output*` option (or an abbreviation of it) is denied everywhere except jq, and `-o` everywhere
 #     except grep, rg and jq (`sort -o`, `git log -o` write files).
 # Anything the lexer or a table cannot decide is denied. NOT A SANDBOX: it reads any file the user can, and a
@@ -64,7 +64,7 @@ FIND_BAD = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls")
 SORT_BAD_LONG = ("--output", "--compress-program")
 RG_BAD_LONG = ("--pre", "--hostname-bin", "--search-zip")
 UNIQ_VALUE = ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars")
-RECALL_DENY = ("archive", "purge", "rebuild", "bench", "stats")
+RECALL_VERBS = ("archive", "purge", "retro", "rebuild", "stats", "reviewed", "bench")
 RECALL_VALUE = ("--since", "--until", "--repo", "--role")
 RECALL_ROLES = ("user", "assistant", "tool")
 SPEND_VALUE = ("--since", "--until")
@@ -336,7 +336,7 @@ def check_borg(args):
 
 
 def check_borg_recall(args):
-    if args and args[0] in RECALL_DENY:
+    if args and args[0] in RECALL_VERBS:
         raise Deny("borg recall %s writes or maintains the catalog; %s" % (args[0], BORG_FORMS))
     show = bool(args) and args[0] == "show"
     i, pos = (1 if show else 0), 0
@@ -399,8 +399,8 @@ def check_segment(words):
 
 def deny(reason):
     sys.stderr.write("borg scout guard: denied for borg-scout.\n  - %s\nThe scout's Bash is read-only: git/gh "
-                     "reads, borg recall / borg spend --session, jq, rg, grep, find, head, tail, wc, ls, cat, sort, uniq, cut, "
-                     "joined by a plain pipe. "
+                     "reads, borg recall / borg spend --session, jq, rg, grep, find, head, tail, wc, ls, cat, sort, uniq, "
+                     "cut, joined by a plain pipe. "
                      "Kill switch: BORG_SCOUT_GUARD=0.\n" % reason)
     return 2
 

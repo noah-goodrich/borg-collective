@@ -238,6 +238,9 @@ rm x'
         'borg recall rebuild'
         'borg recall bench'
         'borg recall stats'
+        'borg recall reviewed'
+        'borg recall retro'
+        'borg recall retro done abc'
         'borg recall'
         'borg recall --since 7d'
         'borg recall guard --bogus'
@@ -280,11 +283,29 @@ rm x'
 
 @test "borg: the deny message names the allowed forms" {
     _deny 'borg link'
-    [[ "$output" == *"borg recall"* && "$output" == *"borg spend --session"* ]]
+    [[ "$output" == *"borg recall"* && "$output" == *"borg spend --session"* ]] || false
     _deny 'borg recall purge --all --yes'
-    [[ "$output" == *"borg recall"* ]]
+    [[ "$output" == *"borg recall"* ]] || false
     _deny 'drone up'
     [[ "$output" == *"borg recall"* ]]
+}
+
+@test "borg: every recall verb except show is denied (drift guard)" {
+    local zsh_verbs py_verbs v bad="" n=0
+    zsh_verbs=$(awk '/^cmd_recall\(\)/{f=1;next} f&&/^}/{f=0} f' "${BATS_TEST_DIRNAME}/../borg.zsh" \
+        | sed -nE 's/^ +([a-z][a-z-]*)\).*/\1/p')
+    py_verbs=$(grep -E '^SUBCOMMANDS *=' "${BATS_TEST_DIRNAME}/../borg_core/recall/cli.py" \
+        | grep -oE '"[a-z][a-z-]*"' | tr -d '"')
+    [ -n "$zsh_verbs" ] || { echo "extracted zero verbs from borg.zsh cmd_recall"; false; }
+    [ -n "$py_verbs" ] || { echo "extracted zero verbs from recall/cli.py SUBCOMMANDS"; false; }
+    for v in $zsh_verbs $py_verbs; do
+        [ "$v" = show ] && continue
+        n=$((n + 1))
+        _run_cmd borg-collective:borg-scout "borg recall $v"
+        [ "$status" -eq 2 ] || bad="$bad"$'\n'"  [borg recall $v] -> $status $output"
+    done
+    [ "$n" -gt 0 ] || { echo "no verbs checked"; false; }
+    [ -z "$bad" ] || { echo "recall verbs not denied:$bad"; false; }
 }
 
 @test "borg: the main session and other agents keep full borg" {

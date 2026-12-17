@@ -217,6 +217,7 @@ run-in <BORG> ./install.sh
 ### Main after 0.9.21 (unreleased)
 
 - #687 (recall R2d): adds the Stop hook `hooks/borg-recall-retro.sh`. When a session ends a turn with an unreviewed recall miss of its own, it has the session start a background retro nanoprobe (at most 2 per session). It loads after `claude plugin update` and a session restart.
+- #691 (scout): `hooks/scout-readonly-guard.sh` now lets `borg-scout` run read-only `borg recall <terms>`, `borg recall show <pointer>` and `borg spend --session <id>`. Every other recall verb (archive, purge, retro, rebuild, stats, reviewed, bench) and every other borg subcommand stays denied. It loads after `claude plugin update` and a session restart.
 
 ### Updating to 0.9.21: update order
 
