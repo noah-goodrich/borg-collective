@@ -204,6 +204,115 @@ rm x'
     [ -z "$bad" ] || { echo "wrongly allowed:$bad"; false; }
 }
 
+@test "borg: read-only recall and spend forms are allowed" {
+    local rows=(
+        'borg recall scout allowlist'
+        "borg recall 'scout allowlist'"
+        'borg recall guard --since 2026-12-01 --until 2026-12-16'
+        'borg recall guard --repo borg-collective --role user'
+        'borg recall guard --role assistant --raw'
+        'borg recall guard --role tool'
+        'borg recall --since 7d guard'
+        'borg recall show abc123'
+        'borg recall show abc123 --context 20'
+        'borg recall show abc123 --context 20 | cut -c1-400 | head -150'
+        'borg recall guard --repo x | head -20'
+        'borg spend --session abc123'
+        'borg spend --session abc123 --since 2026-12-01 --until 2026-12-16'
+        'borg spend --session abc123 --json'
+        'borg spend --session abc123 --json | jq .total'
+    )
+    local r bad=""
+    for r in "${rows[@]}"; do
+        _run_cmd borg-collective:borg-scout "$r"
+        [ "$status" -eq 0 ] || bad="$bad"$'\n'"  $r -> $status $output"
+    done
+    [ -z "$bad" ] || { echo "wrongly denied:$bad"; false; }
+}
+
+@test "borg: write verbs, other subcommands and drone are denied" {
+    local rows=(
+        'borg recall archive'
+        'borg recall purge'
+        'borg recall purge --all --yes'
+        'borg recall rebuild'
+        'borg recall bench'
+        'borg recall stats'
+        'borg recall reviewed'
+        'borg recall retro'
+        'borg recall retro done abc'
+        'borg recall'
+        'borg recall --since 7d'
+        'borg recall guard --bogus'
+        'borg recall guard --role admin'
+        'borg recall guard --role'
+        'borg recall guard --since'
+        'borg recall show'
+        'borg recall show a b'
+        'borg recall show abc123 --context x'
+        'borg recall show abc123 --repo r'
+        'borg recall show abc123 --raw'
+        'borg spend'
+        'borg spend --json'
+        'borg spend --session'
+        'borg spend --session x --project y'
+        'borg spend --session x --bogus'
+        'borg spend --session x extra'
+        'borg link'
+        'borg down'
+        'borg next'
+        'borg'
+        'borg --help'
+        'borg recall foo; rm x'
+        'borg recall foo && x'
+        'borg recall foo > f'
+        'borg recall foo | borg link'
+        'borg recall foo | tee f'
+        'drone up'
+        'drone exec repo -- ls'
+        'drone'
+        '/usr/local/bin/borg recall foo'
+    )
+    local r bad=""
+    for r in "${rows[@]}"; do
+        _run_cmd borg-collective:borg-scout "$r"
+        [ "$status" -eq 2 ] || bad="$bad"$'\n'"  [$r] -> $status $output"
+    done
+    [ -z "$bad" ] || { echo "wrongly allowed:$bad"; false; }
+}
+
+@test "borg: the deny message names the allowed forms" {
+    _deny 'borg link'
+    [[ "$output" == *"borg recall"* && "$output" == *"borg spend --session"* ]] || false
+    _deny 'borg recall purge --all --yes'
+    [[ "$output" == *"borg recall"* ]] || false
+    _deny 'drone up'
+    [[ "$output" == *"borg recall"* ]]
+}
+
+@test "borg: every recall verb except show is denied (drift guard)" {
+    local zsh_verbs py_verbs v bad="" n=0
+    zsh_verbs=$(awk '/^cmd_recall\(\)/{f=1;next} f&&/^}/{f=0} f' "${BATS_TEST_DIRNAME}/../borg.zsh" \
+        | sed -nE 's/^ +([a-z][a-z-]*)\).*/\1/p')
+    py_verbs=$(grep -E '^SUBCOMMANDS *=' "${BATS_TEST_DIRNAME}/../borg_core/recall/cli.py" \
+        | grep -oE '"[a-z][a-z-]*"' | tr -d '"')
+    [ -n "$zsh_verbs" ] || { echo "extracted zero verbs from borg.zsh cmd_recall"; false; }
+    [ -n "$py_verbs" ] || { echo "extracted zero verbs from recall/cli.py SUBCOMMANDS"; false; }
+    for v in $zsh_verbs $py_verbs; do
+        [ "$v" = show ] && continue
+        n=$((n + 1))
+        _run_cmd borg-collective:borg-scout "borg recall $v"
+        [ "$status" -eq 2 ] || bad="$bad"$'\n'"  [borg recall $v] -> $status $output"
+    done
+    [ "$n" -gt 0 ] || { echo "no verbs checked"; false; }
+    [ -z "$bad" ] || { echo "recall verbs not denied:$bad"; false; }
+}
+
+@test "borg: the main session and other agents keep full borg" {
+    _allow 'borg link' borg-collective:borg-verifier
+    _allow 'drone up' general-purpose
+}
+
 @test "the bare borg-scout agent_type is gated too" {
     _deny 'git push' borg-scout
     _allow 'git log -1' borg-scout
