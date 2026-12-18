@@ -2,7 +2,7 @@
 
 Reference moved verbatim from the top-level CLAUDE.md.
 
-## Current State (v2, release v0.9.21)
+## Current State (v2, release v0.9.22)
 
 ### Implemented
 - Core borg CLI: init, claude, next, link, switch, scan, add, rm, help, and the
@@ -80,6 +80,7 @@ Reference moved verbatim from the top-level CLAUDE.md.
 - 0.9.19: past-session recall and the cold-return guard. A transcript archive hard-links every `~/.claude/projects` transcript into the state root from SessionStart, PreCompact and SessionEnd hooks (PR 651), `borg recall archive --check` and a `borg link --brief` warning flag a stale or incomplete archive (PR 652), and `borg recall purge` removes archive names (PR 653). The cold-return guard holds the first prompt of a cold, large session (PR 658, below). The price table uses the 5.x list prices, which fixes `borg spend` and the guard's cost line (PR 660). Docs: the recall research and directive (PR 650) and the session-spend directive (PR 656).
 - 0.9.20: the card gate and recall groundwork. The decision gate checks that one-line `Waits on you` decisions in written checkpoints are cards, in dry mode by default with a `card-gate.jsonl` ledger (PR 672, `BORG_CARD_GATE`), and `borg checkpoint-prepare` prints `CARRY_FORWARD` so link-up rewrites carried one-liners as cards (PR 673). Recall gets its catalog schema and sync (R2a, PR 666) and a deny hook for manual transcript reads (R2c, PR 665). Recall search commands (`borg recall`, show, rebuild, stats, bench) land in PR 669, and the recall deny hook stops false positives on plain code searches and no longer starts python per tool call (PR 679). Docs: one setup page (PR 663), R2 spec decisions (PR 664), six directives assimilated (PR 671), the accepted card gate (PR 676).
 - 0.9.21: the cold-return guard writes a fresh checkpoint before it holds a prompt, so `/clear` restores this session's work instead of an older checkpoint (PR 682, trigger `cold-return` through the PreCompact writer).
+- 0.9.22: the recall retro loop and review checks. A turn-end Stop hook (`borg-recall-retro.sh`) starts a background retro nanoprobe for a session's own unreviewed recall miss, at most 2 per session (PR 687); a `started` retro with no `done` row counts as pending again after 24 hours, and the hook skips python3 when the session has no logged miss (PR 694). `borg link --brief` warns on a stale or empty recall catalog and `borg recall stats` prints a day-7 data review, closed with `borg recall reviewed` (PR 686). The recall CLI reads `CLAUDE_CODE_SESSION_ID`, so its events carry the real session (PR 689). `borg-scout` may run read-only `borg recall` and `borg spend --session` (PR 691). `/borg-verify` takes CI checks as test evidence when a repository has no devcontainer (PR 693). `borg doctor` counts `last_ok_at` as guardian activity (PR 684). The agent-gates eval fills `VERIFY WORKTREE` and `HEAD SHA` and stubs `drone` (PR 685).
 - `borg-sync` (lib/borg-sync.zsh): mtime-based file sync helpers shared by the CLI and hooks
 - Auto-memory read instrumentation: `borg-memory-read-log.sh` (PostToolUse/Read) logs every read
   of a Claude Code project-memory file to `$BORG_DIR/memory-hits.log`; `bin/memory-hits-report`

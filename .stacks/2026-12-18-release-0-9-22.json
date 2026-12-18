@@ -1,0 +1,66 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#694",
+    "title": "recall retro loop and doctor fixes"
+  },
+  "desc": "borg 0.9.22: the recall retro trigger and review checks, the scout recall allowance, and doctor, eval and session-id fixes",
+  "program": "2026-12-18-release-0-9-22",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#684",
+      "status": "merged",
+      "why": "doctor counts last_ok_at as guardian activity"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#685",
+      "status": "merged",
+      "why": "agent-gates eval fills VERIFY WORKTREE and HEAD SHA and stubs drone"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#686",
+      "status": "merged",
+      "why": "recall freshness check and day-7 data review"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#687",
+      "status": "merged",
+      "why": "turn-end retro Stop hook for recall misses"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#689",
+      "status": "merged",
+      "why": "recall CLI reads CLAUDE_CODE_SESSION_ID"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#691",
+      "status": "merged",
+      "why": "scout may run read-only borg recall and borg spend"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#693",
+      "status": "merged",
+      "why": "borg-verify takes CI checks as test evidence without a devcontainer"
+    },
+    {
+      "lane": "_default",
+      "order": "8",
+      "ref": "noah-goodrich/borg-collective#694",
+      "status": "merged",
+      "why": "stale started retros are pending again; retro hook fast path"
+    }
+  ]
+}
