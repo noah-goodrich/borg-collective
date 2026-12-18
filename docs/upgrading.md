@@ -2,7 +2,7 @@
 
 A runbook for installing borg on a fresh machine, or for bringing a machine from an older borg to the current release. It is the only setup page: the old `docs/work-machine-setup.md` was folded into section 3 on 2026-12-11. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.21 and main at bd408b27.
+This page was last checked against release 0.9.22 and main at 883f1cee.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -192,13 +192,14 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.21, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.21, below |
-| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.21, below |
-| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.21, below |
-| 0.9.18 | 0.9.19 update order, then 0.9.20, 0.9.21, below |
-| 0.9.19 | 0.9.20 update order, then 0.9.21, below |
-| 0.9.20 | 0.9.21 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.22, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.22, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.22, below |
+| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.22, below |
+| 0.9.18 | 0.9.19 update order, then 0.9.20 to 0.9.22, below |
+| 0.9.19 | 0.9.20 update order, then 0.9.21, 0.9.22, below |
+| 0.9.20 | 0.9.21 update order, then 0.9.22, below |
+| 0.9.21 | 0.9.22 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -214,11 +215,22 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
-### Main after 0.9.21 (unreleased)
+### Updating to 0.9.22: update order
 
-- #687 (recall R2d): adds the Stop hook `hooks/borg-recall-retro.sh`. When a session ends a turn with an unreviewed recall miss of its own, it has the session start a background retro nanoprobe (at most 2 per session). It loads after `claude plugin update` and a session restart.
-- #691 (scout): `hooks/scout-readonly-guard.sh` now lets `borg-scout` run read-only `borg recall <terms>`, `borg recall show <pointer>` and `borg spend --session <id>`. Every other recall verb (archive, purge, retro, rebuild, stats, reviewed, bench) and every other borg subcommand stays denied. It loads after `claude plugin update` and a session restart.
-- #693 (borg-verify): in a repository with no `.devcontainer`, `/borg-verify` takes the PR's CI checks (`gh pr checks`) as its test evidence instead of trying `drone exec`, and the verdict says the tests ran in CI. It never runs tests on the host. It loads after `claude plugin update` and a session restart.
+0.9.22 needs no migration. A machine on 0.9.21 follows the normal upgrade (section 4): `run-in <BORG> ./install.sh`, where `<BORG>` is your borg-collective checkout. An older machine does the earlier sections first, oldest first. Restart every open Claude Code session afterwards so it loads the new hooks and skills. The recall Python is loaded from the borg-collective checkout that the `borg` on PATH runs from, so fast-forward that checkout to 0.9.22. What changes for you:
+
+- #687 (recall R2d): adds the Stop hook `hooks/borg-recall-retro.sh`. When a session ends a turn with an unreviewed recall miss of its own, it has the session start a background retro nanoprobe (at most 2 per session).
+- #694 (recall): a `started` retro with no `done` row counts as pending again after 24 hours, so its own session's hook can restart it, and `borg link` counts it too. The retro Stop hook now skips python3 when the session has no logged miss.
+- #689 (recall): the `borg recall` CLI reads `CLAUDE_CODE_SESSION_ID`, the variable Claude Code exports, so its events and misses carry the real session id. Rows logged before 0.9.22 keep session `unknown`; they are not repaired.
+- #686 (recall R2d): `borg link --brief` warns when the recall catalog is stale or empty (more than 20 unindexed archive files, an unindexed file over a day old, a last sync over 24 hours ago, or zero rows from a non-empty archive), and every warning names `borg recall rebuild`. `borg recall stats` prints a data review, and the briefing shows a review line 7 days after your first organic recall call until you run `borg recall reviewed`.
+- #691 (scout): `hooks/scout-readonly-guard.sh` now lets `borg-scout` run read-only `borg recall <terms>`, `borg recall show <pointer>` and `borg spend --session <id>`. Every other recall verb (archive, purge, retro, rebuild, stats, reviewed, bench) and every other borg subcommand stays denied.
+- #693 (borg-verify): in a repository with no `.devcontainer`, `/borg-verify` takes the PR's CI checks (`gh pr checks`) as its test evidence instead of trying `drone exec`, and the verdict says the tests ran in CI. It never runs tests on the host.
+- #684 (doctor): `borg doctor` counts `last_ok_at` as guardian activity, so a usage guardian that parses every poll and never sweeps is no longer reported as dead.
+- #685 (evals): the agent-gates eval fills `VERIFY WORKTREE` and `HEAD SHA` in the verifier prompt and stubs `drone`, which fixes V1 to V3 failing in the weekly sweep. Nothing changes at runtime.
+
+The hook and skill changes (#687, #691, #693, #694) load after `claude plugin update` and a session restart.
+
+Check: `cat <BORG>/VERSION` prints 0.9.22, and `borg link --brief` runs without a recall warning on a machine whose catalog is current.
 
 ### Updating to 0.9.21: update order
 
