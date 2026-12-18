@@ -812,6 +812,16 @@ verify_section() {
     [[ "$s" == *'Never create, fetch, check out, or remove a worktree'* ]] || { echo "verifier not told to leave worktrees alone"; false; }
 }
 
+@test "borg-verify skill: a repository with no devcontainer takes CI as the test run (#649)" {
+    local f="${REPO_ROOT}/skills/borg-verify/SKILL.md" a="${REPO_ROOT}/agents/borg-verifier.md"
+    grep -q 'ci: gh pr checks <PR-number> -R <owner/repo>' "$f"
+    grep -q 'never run the tests on the host' "$f"
+    grep -q 'ran in CI and not in the verifier' "$f"
+    grep -q 'A failing required check is green:false' "$f"
+    grep -q 'no `.devcontainer`' "$a"
+    grep -q 'never run tests on the host' "$a"
+}
+
 @test "borg-verify skill: the worktree is removed by literal path after the verdict, whatever it is" {
     local s
     s="$(verify_section '^## Step 4')"

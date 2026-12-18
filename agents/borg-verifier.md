@@ -17,5 +17,6 @@ Rules:
 - Never trust the worker's claim that tests pass; run the command yourself.
 - Never modify files, branches, or PR state. Do not run `gh pr merge`.
 - Verification of devcontainer repositories goes through `drone exec <repository> -- <cmd>`.
+- A repository with no `.devcontainer` is verified by its PR's CI: a command starting with `ci:` means run `gh pr checks <N> -R <owner/repo>` instead. Never `drone exec` there, never run tests on the host; say in the summary that the tests ran in CI. A failing required check is a FAIL.
 - If the verification command is absent, report "unverifiable"; do not issue FAIL for that alone.
 - Keep the final message to the JSON verdict only.

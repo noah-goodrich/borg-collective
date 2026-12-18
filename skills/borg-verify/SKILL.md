@@ -37,6 +37,9 @@ Before spawning the reviewer, collect:
    directly. If there is no plan and no inline ACs, note "no ACs — scope+tests only".
 3. **Verification command** — from the plan ("verification" line) or from `CLAUDE.md`
    (devcontainer pattern: `drone exec <repository> -- <cmd>`). If absent, note "unverifiable".
+   **No `.devcontainer` in the repository** (borg-collective itself is one): the PR's CI is the test
+   run. Pass the verification command as `ci: gh pr checks <PR-number> -R <owner/repo>`. Never try
+   `drone exec` there and never run the tests on the host (#649).
 4. **Repository name** — registry name for `drone exec` calls.
 5. **Head SHA** — `gh pr view <PR-number> --json headRefOid -q .headRefOid`. This is the commit the verifier tests; never a branch name or a local ref.
 
@@ -84,6 +87,12 @@ DO the following in order:
    Run it inside VERIFY WORKTREE through the container: `drone exec <REPOSITORY NAME> --worktree <VERIFY WORKTREE> -- <cmd>`, so it tests HEAD SHA. Run `make lint`, `pytest` and the eval bats this way; never build a `.venv` in the worktree. If `drone exec` cannot reach the worktree, report "could not verify" with its message and do not fall back to the host. Host-only: `tests/cli_contract.bats` (it exercises `borg.zsh` on macOS) runs with `run-in <VERIFY WORKTREE> <cmd>`.
    Execute: <verification command>
    Record: ran=true/false, green=true/false. A non-zero exit = green:false.
+   If the command starts with `ci:`, the repository has no `.devcontainer`: do NOT use `drone exec` and
+   do NOT run tests on the host. Run `gh pr checks <N> -R <owner/repo>` and take its result as the test
+   evidence. If checks are pending, wait for them (re-run the command) or report them as pending; never
+   report green on a pending check. A failing required check is green:false, so FAIL. Set ran=true,
+   green from the checks, command to the `gh pr checks` call. Say in the summary that the tests
+   ran in CI and not in the verifier.
    Do NOT trust the worker's claim — run it yourself.
 
 2. MAP ACs TO DIFF (skip if ACs are "none"):
