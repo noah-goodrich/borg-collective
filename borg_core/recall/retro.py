@@ -13,8 +13,8 @@ written BEFORE the block is printed, so a repeat stop finds nothing new, and a l
 block (a block that cannot be remembered could repeat). At most `MAX_PER_SESSION` retros start per session, deduped by
 `signature` across every session. A payload with `stop_hook_active` is never blocked a second time.
 
-MISSES WITH NO RETRO (Cortex, a closed session, the cap) stay in `pending()` and show on `borg link` for the Queen. So does
-a `started` row with no `done` row after STALE_AFTER_HOURS; its own session's hook may then start it again.
+MISSES WITH NO RETRO (Cortex, a closed session, the cap) stay in `pending()` and show on `borg link` for the Queen.
+So does a `started` row with no `done` row after STALE_AFTER_HOURS; its own session's hook may then start it again.
 
 FAILS OPEN: `BORG_RECALL_RETRO=0`, `BORG_NO_SESSION_HOOKS=1`, a headless entrypoint (sdk-*), a missing log, a torn line
 and any crash print nothing and exit 0.
