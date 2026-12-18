@@ -91,3 +91,18 @@ _run() {
     [ "$status" -eq 0 ]
     [[ "$output" == *'/hooks/borg-recall-retro.sh' ]]
 }
+
+@test "a session with no miss in the file exits before python starts" {
+    _miss s2 bbbb
+    local fake="$BATS_TEST_TMPDIR/fakebin"
+    mkdir -p "$fake"
+    printf '#!/bin/sh\ntouch "%s/python-ran"\nexit 0\n' "$BATS_TEST_TMPDIR" >"$fake/python3"
+    chmod +x "$fake/python3"
+    run bash -c "printf '%s' '{\"session_id\":\"s1\"}' | PATH='$fake:$PATH' bash '$HOOK' 2>&1"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ ! -e "$BATS_TEST_TMPDIR/python-ran" ]
+    run bash -c "printf '%s' '{\"session_id\":\"s2\"}' | PATH='$fake:$PATH' bash '$HOOK' 2>&1"
+    [ "$status" -eq 0 ]
+    [ -e "$BATS_TEST_TMPDIR/python-ran" ]
+}

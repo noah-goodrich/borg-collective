@@ -14,6 +14,7 @@ block (a block that cannot be remembered could repeat). At most `MAX_PER_SESSION
 `signature` across every session. A payload with `stop_hook_active` is never blocked a second time.
 
 MISSES WITH NO RETRO (Cortex, a closed session, the cap) stay in `pending()` and show on `borg link` for the Queen.
+So does a `started` row with no `done` row after STALE_AFTER_HOURS; its own session's hook may then start it again.
 
 FAILS OPEN: `BORG_RECALL_RETRO=0`, `BORG_NO_SESSION_HOOKS=1`, a headless entrypoint (sdk-*), a missing log, a torn line
 and any crash print nothing and exit 0.
@@ -25,9 +26,11 @@ CLI: `retro hook` (stdin payload), `retro pending` (the unreviewed misses, one l
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +39,9 @@ from borg_core.recall import usage
 
 MAX_PER_SESSION = 2
 SHOWN_MAX = 3
+# A `started` row with no `done` row this old counts as unreviewed again (the session ignored the block, the spawn was
+# denied, or the worker died); a fresher one is still in flight, so the hook never retriggers it in a tight loop.
+STALE_AFTER_HOURS = 24
 # The source tree the hook runs from (BORG_ROOT when set), so a brief names this machine's checkout.
 REPOSITORY = os.environ.get("BORG_ROOT") or str(Path(__file__).resolve().parents[2])
 WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collective"
@@ -101,9 +107,37 @@ def _append(path: Path, row: dict[str, Any]) -> bool:
     return True
 
 
+def _epoch(ts: Any) -> float | None:
+    """Seconds since the epoch for a `YYYY-MM-DDTHH:MM:SSZ` stamp, or None when it does not parse."""
+    try:
+        return float(calendar.timegm(time.strptime(str(ts), "%Y-%m-%dT%H:%M:%SZ")))
+    except ValueError:
+        return None
+
+
+def _handled() -> set[Any]:
+    """Signatures a retro is finished for or still running on: a `done` row, or a `started` row fresher than the window.
+
+    A `started` row with no parseable stamp counts as stale, so it cannot hide a miss for good.
+    """
+    cutoff = time.time() - STALE_AFTER_HOURS * 3600
+    done: set[Any] = set()
+    newest_start: dict[Any, float] = {}
+    for row in _read(retros_path()):
+        sig = row.get("signature")
+        if row.get("state") == "done":
+            done.add(sig)
+        elif row.get("state") == "started":
+            newest_start[sig] = max(newest_start.get(sig, 0.0), _epoch(row.get("ts")) or 0.0)
+    return done | {sig for sig, at in newest_start.items() if at >= cutoff}
+
+
 def pending() -> list[dict[str, Any]]:
-    """Organic misses with no ledger row, oldest first, one per `signature` (the first occurrence)."""
-    handled = {row.get("signature") for row in _read(retros_path())}
+    """Organic misses with no live retro, oldest first, one per `signature` (the first occurrence).
+
+    "No live retro" is no `done` row and no `started` row inside STALE_AFTER_HOURS.
+    """
+    handled = _handled()
     seen: set[Any] = set()
     rows: list[dict[str, Any]] = []
     for row in _read(usage.misses_path()):
@@ -116,12 +150,13 @@ def pending() -> list[dict[str, Any]]:
 
 
 def started_in(session_id: str) -> int:
-    """How many retros the ledger says this session started."""
+    """How many retros this session has in flight or finished; a stale `started` row no longer takes a slot."""
+    handled = _handled()
     return len(
         {
             r.get("signature")
             for r in _read(retros_path())
-            if r.get("session_id") == session_id and r.get("state") == "started"
+            if r.get("session_id") == session_id and r.get("state") == "started" and r.get("signature") in handled
         }
     )
 

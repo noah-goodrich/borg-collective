@@ -4,6 +4,7 @@ session, the misses with no retro that `borg link` shows, and `retro done`."""
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -164,3 +165,37 @@ def test_done_with_a_note_closes_a_miss_that_did_not_reproduce() -> None:
     assert retro.main(["done", sig, "--note", "not reproducible: archived later"]) == 0
     assert not retro.golden_path().exists()
     assert retro.summary()["count"] == 0
+
+
+def _ledger(sig: str, state: str, hours_ago: float, session: str = "s1") -> None:
+    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours_ago * 3600))
+    retro._append(retro.retros_path(), {"ts": ts, "session_id": session, "signature": sig, "state": state})
+
+
+def test_a_stale_started_row_with_no_done_row_is_pending_again() -> None:
+    row = _miss("alpha")
+    _ledger(row["signature"], "started", retro.STALE_AFTER_HOURS + 1)
+    assert [r["signature"] for r in retro.pending()] == [row["signature"]]
+    assert retro.summary()["count"] == 1
+
+
+def test_a_fresh_started_row_stays_handled() -> None:
+    row = _miss("alpha")
+    _ledger(row["signature"], "started", retro.STALE_AFTER_HOURS - 1)
+    assert retro.pending() == []
+    assert retro.verdict({"session_id": "s1"}) is None
+
+
+def test_a_stale_started_row_with_a_done_row_is_not_pending() -> None:
+    row = _miss("alpha")
+    _ledger(row["signature"], "started", retro.STALE_AFTER_HOURS + 5)
+    _ledger(row["signature"], "done", 1)
+    assert retro.pending() == []
+
+
+def test_the_hook_restarts_a_stale_retro_once_and_then_stays_quiet() -> None:
+    row = _miss("alpha")
+    _ledger(row["signature"], "started", retro.STALE_AFTER_HOURS + 1)
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and row["signature"] in result["reason"]
+    assert retro.verdict({"session_id": "s1"}) is None
