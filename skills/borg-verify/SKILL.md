@@ -91,8 +91,8 @@ DO the following in order:
    do NOT run tests on the host. Run `gh pr checks <N> -R <owner/repo>` and take its result as the test
    evidence. If checks are pending, wait for them (re-run the command) or report them as pending; never
    report green on a pending check. A failing required check is green:false, so FAIL. Set ran=true,
-   green from the checks, command to the `gh pr checks` call, and say in the summary that the tests ran
-   in CI and not in the verifier.
+   green from the checks, command to the `gh pr checks` call. Say in the summary that the tests
+   ran in CI and not in the verifier.
    Do NOT trust the worker's claim — run it yourself.
 
 2. MAP ACs TO DIFF (skip if ACs are "none"):
