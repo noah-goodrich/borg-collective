@@ -108,6 +108,34 @@ want() { printf '%s' "$1" >"$FT/want_sid"; }
     [ "$(rec '.[0].relaunch.cause')" = pane_closed ]
 }
 
+@test "relaunched window gets a plain shell pane on the right, in the same cwd, focus stays on claude" {
+    mk_dead "$SID"
+    want "$SID"
+    run_due
+    [ "$(n_calls split-window)" = 1 ]
+    grep -qE "^split-window -d -h -p 50 -t %9 -c $CWD\$" "$FT/calls.log"
+    ! grep -q "send-keys" "$FT/calls.log"
+}
+
+@test "relaunch onto a window that already has two panes adds no third" {
+    echo 2 >"$FT/window_panes"
+    mk_dead "$SID"
+    want "$SID"
+    run_due
+    [ "$(n_calls new-window)" = 1 ]
+    [ "$(n_calls split-window)" = 0 ]
+}
+
+@test "reboot relaunch (new-session) also gets the right-hand shell pane" {
+    touch "$FT/down"
+    export BORG_RESUME_BOOT_EPOCH=$((NOW - 600))
+    mk_dead "$SID"
+    want "$SID"
+    run_due
+    [ "$(n_calls new-session)" = 1 ]
+    [ "$(n_calls split-window)" = 1 ]
+}
+
 @test "relaunch counts against the S9 session counters" {
     mk_dead "$SID"
     want "$SID"

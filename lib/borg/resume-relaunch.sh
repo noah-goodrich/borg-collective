@@ -262,7 +262,18 @@ _rr_launch() { # <sid> <cwd> <claude-bin> <name> <session>
     _out="${_out%%$'\n'*}"
     case "$_out" in %[0-9]*) ;; *) return 1 ;; esac
     _rr_pane="$_out"
+    _rr_ensure_right_pane "$_rr_pane" "$_cwd"
     return 0
+}
+
+# Every drone window is two panes side by side: claude on the left, a plain shell on the right. A relaunched window
+# gets the same layout as `drone up`. Idempotent (only a one-pane window is split) and best effort: a failed split
+# never fails the relaunch. -d keeps focus on the claude pane.
+_rr_ensure_right_pane() { # <claude pane id> <cwd>
+    local _n
+    _n="$(_bi_tmux display-message -p -t "$1" '#{window_panes}' 2>/dev/null)" || return 0
+    [ "$_n" = 1 ] || return 0
+    _bi_tmux split-window -d -h -p 50 -t "$1" -c "$2" >/dev/null 2>&1 || true
 }
 
 # Exit 0 when the registry row's claude pid is alive with the recorded start (epoch, or a legacy string).

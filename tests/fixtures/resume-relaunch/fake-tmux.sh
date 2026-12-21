@@ -87,6 +87,14 @@ case "$cmd" in
         started "$id"
         echo "$id"
         ;;
+    display-message)
+        log "display-message $*"
+        cat "$FT/window_panes" 2>/dev/null || echo 1
+        ;;
+    split-window)
+        log "split-window $*"
+        echo 2 >"$FT/window_panes"
+        ;;
     capture-pane)
         t=""
         while [ $# -gt 0 ]; do
