@@ -113,12 +113,12 @@ want() { printf '%s' "$1" >"$FT/want_sid"; }
     want "$SID"
     run_due
     [ "$(n_calls split-window)" = 1 ]
-    grep -qE "^split-window -d -h -p 50 -t %9 -c $CWD\$" "$FT/calls.log"
+    grep -qxF "split-window -d -h -p 50 -t %9 -c $CWD" "$FT/calls.log"
     ! grep -q "send-keys" "$FT/calls.log"
 }
 
 @test "relaunch onto a window that already has two panes adds no third" {
-    echo 2 >"$FT/window_panes"
+    echo 2 >"$FT/wp.%9"
     mk_dead "$SID"
     want "$SID"
     run_due

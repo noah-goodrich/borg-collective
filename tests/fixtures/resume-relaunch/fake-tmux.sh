@@ -89,11 +89,21 @@ case "$cmd" in
         ;;
     display-message)
         log "display-message $*"
-        cat "$FT/window_panes" 2>/dev/null || echo 1
+        t=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = "-t" ] && t="$2"
+            shift
+        done
+        cat "$FT/wp.$t" 2>/dev/null || echo 1
         ;;
     split-window)
         log "split-window $*"
-        echo 2 >"$FT/window_panes"
+        t=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = "-t" ] && t="$2"
+            shift
+        done
+        echo 2 >"$FT/wp.$t"
         ;;
     capture-pane)
         t=""

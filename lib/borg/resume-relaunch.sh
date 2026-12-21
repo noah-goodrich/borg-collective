@@ -262,7 +262,6 @@ _rr_launch() { # <sid> <cwd> <claude-bin> <name> <session>
     _out="${_out%%$'\n'*}"
     case "$_out" in %[0-9]*) ;; *) return 1 ;; esac
     _rr_pane="$_out"
-    _rr_ensure_right_pane "$_rr_pane" "$_cwd"
     return 0
 }
 
@@ -401,6 +400,9 @@ EOF
 
     _rr_watch "$_sid" "$_rr_pane" "$_since"
     _res="$_rr_res"
+    # After the startup check, so halving the pane's width never changes what the screen capture saw. Whatever the
+    # outcome, the window the user is left with has the same two panes as a `drone up` window.
+    _rr_ensure_right_pane "$_rr_pane" "$_cwd"
     if [ "$_res" = ok ]; then
         _rw_update "$_lead" --argjson now "$(_rc_now)" --arg p "$_rr_pane" --arg c "$_cause" \
             '.relaunch = {at: $now, pane: $p, cause: $c}'
