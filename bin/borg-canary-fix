@@ -8,7 +8,8 @@
 #   exit non-0 nothing was launched; the reason is on stderr. Includes `gh pr list` failing: fail closed.
 #
 # AT MOST ONE ATTEMPT PER VERSION. Existing state running (live pid), pr_open, no_pr, or any PR for canary-fix/<version>
-# (open, closed or merged) means no relaunch. launch_failed may relaunch: nothing was spent. --retry skips the state and
+# (open, closed or merged) means no relaunch. launch_failed may relaunch: nothing was spent. So may a `running` state whose
+# pid is dead (a reboot or a killed wrapper): it is treated as never started, and that run may have spent budget. --retry skips the state and
 # PR checks on purpose (a live pid still blocks it) and restarts the branch from origin/main, discarding earlier
 # unpushed worker commits.
 #
@@ -119,6 +120,10 @@ run_worker() {
         -p "$prompt" --model sonnet --max-budget-usd 3 \
         --permission-mode acceptEdits --allowedTools "$ALLOWED_TOOLS" --disallowedTools "$DISALLOWED_TOOLS" \
         --settings "$settings" --add-dir "$scratch" >>"$log" 2>&1
+    # 126 / 127: claude was never started (no binary, cannot enter the worktree), so nothing was spent.
+    case $? in
+        126 | 127) finish launch_failed "" "Canary fix for Claude Code $v: the worker could not be started, see $log" ;;
+    esac
     ahead="$(git -C "$REPO" rev-list --count "origin/main..$BRANCH" 2>/dev/null)"
     [ "${ahead:-0}" -gt 0 ] || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (the worker made no commit), see $log"
     git -C "$REPO" -c core.hooksPath=/dev/null push -q --no-verify origin "refs/heads/$BRANCH:refs/heads/$BRANCH" >>"$log" 2>&1 || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (push failed), see $log"
@@ -129,6 +134,7 @@ run_worker() {
     bodyf="$scratch/pr-body.md"
     if [ -L "$bodyf" ] || [ ! -s "$bodyf" ]; then
         bodyf="$scratch/pr-body.default.md"
+        rm -f "$bodyf"
         printf 'Automated fix for the failed canary of Claude Code %s. The worker wrote no description; read the commits.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' "$v" >"$bodyf"
     fi
     url="$(gh pr create -R "$SLUG" --head "$BRANCH" --base main --title "$title" --body-file "$bodyf" 2>>"$log" | tail -n 1)"
@@ -175,7 +181,8 @@ SCRATCH="$CANARY_DIR/fix-$VERSION-scratch"
 LOCK="$CANARY_DIR/fix-$VERSION.lock"
 
 fail_launch() {
-    write_state "$VERSION" launch_failed "" || true
+    # --retry on a version whose PR is open must not turn pr_open into launch_failed.
+    [ "$(jq -r '.status // empty' "$STATEF" 2>/dev/null)" = pr_open ] || write_state "$VERSION" launch_failed "" || true
     notify "Canary fix for Claude Code $VERSION: could not launch: $*"
     die "could not launch the fix worker: $*" 1
 }
@@ -189,7 +196,8 @@ for ((i = 0; i < 100; i++)); do
         break
     fi
     owner="$(cat "$LOCK/pid" 2>/dev/null)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+    # A dead owner, or no owner after 3 s (killed between mkdir and the pid write), is a stale lock.
+    if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || { [ -z "$owner" ] && [ "$i" -ge 30 ]; }; then
         rm -rf "$LOCK"
         continue
     fi
@@ -220,9 +228,11 @@ if [ "$RETRY" = 0 ]; then
         esac
     fi
     # Dedupe 3: a PR for the branch in ANY state. gh failing is fail closed: nothing is launched.
-    PRS="$(gh pr list -R "$SLUG" --head "$BRANCH" --state all --json url,state 2>&1)" \
-        || die "cannot check for an existing PR (gh pr list failed: $PRS); nothing launched" 1
-    if [ "$(printf '%s' "$PRS" | jq 'length' 2>/dev/null)" -gt 0 ] 2>/dev/null; then
+    PRS="$(gh pr list -R "$SLUG" --head "$BRANCH" --state all --json url,state 2>"$LOG.gherr")" \
+        || die "cannot check for an existing PR (gh pr list failed: $(head -c 200 "$LOG.gherr" 2>/dev/null)); nothing launched" 1
+    printf '%s' "$PRS" | jq -e 'type == "array"' >/dev/null 2>&1 \
+        || die "cannot check for an existing PR (gh pr list printed no JSON array); nothing launched" 1
+    if [ "$(printf '%s' "$PRS" | jq 'length')" -gt 0 ]; then
         PR_URL="$(printf '%s' "$PRS" | jq -r '.[0].url')"
         PR_STATE="$(printf '%s' "$PRS" | jq -r '.[0].state')"
         if [ "$PR_STATE" = OPEN ]; then

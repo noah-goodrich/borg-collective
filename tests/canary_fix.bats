@@ -59,6 +59,7 @@ echo "$@" >>"$STUBS/gh.argv"
 case "$*" in
     *"pr list"*)
         [ -n "$GH_STUB_LIST_FAIL" ] && { echo "gh: auth error" >&2; exit 1; }
+        [ -n "$GH_STUB_LIST_WARN" ] && echo "gh: a new version is available" >&2
         if [ -f "$STUBS/pr_list.json" ]; then cat "$STUBS/pr_list.json"; else echo '[]'; fi
         exit 0 ;;
     *"pr create"*)
@@ -157,7 +158,8 @@ write_state() {
     printf '%s' "$s" | jq -e --arg wt "$WT" --arg sc "$SCRATCH" '.sandbox.filesystem.allowWrite | (index($wt) != null) and (index($sc) != null)'
     gitdir="$(git -C "$WT" rev-parse --absolute-git-dir)"
     printf '%s' "$s" | jq -e --arg gd "$gitdir" --arg ob "$(git -C "${BATS_TEST_TMPDIR}/repo" rev-parse --absolute-git-dir)/objects" '.sandbox.filesystem.allowWrite | (index($gd) != null) and (index($ob) != null)'
-    ! printf '%s' "$s" | jq -r '.sandbox.filesystem.allowWrite[]' | grep -qx "$STATE"
+    run bash -c 'printf "%s" "$1" | jq -r ".sandbox.filesystem.allowWrite[]" | grep -qx "$2"' _ "$s" "$STATE"
+    [ "$status" -ne 0 ]
 }
 
 @test "worker environment: BORG_HOME is the worktree and session hooks are off" {
@@ -221,7 +223,8 @@ write_state() {
     [[ "$create" == *"--base main"* ]] || false
     [[ "$create" == *"--title fix(canary): resolve Claude Code 2.1.400 canary failures"* ]] || false
     [[ "$create" == *"--body-file ${SCRATCH}/pr-body.md"* ]] || false
-    ! grep -q 'pr merge' "${STUBS}/gh.argv"
+    run grep -q 'pr merge' "${STUBS}/gh.argv"
+    [ "$status" -eq 1 ]
     grep -q "https://example.test/pr/9" "${STUBS}/osascript.argv"
 }
 
@@ -251,7 +254,8 @@ write_state() {
     run_fix
     wait_status no_pr
     [ "$(git -C "${BATS_TEST_TMPDIR}/origin.git" branch --list | wc -l)" -eq 1 ]
-    ! grep -q 'pr create' "${STUBS}/gh.argv"
+    run grep -q 'pr create' "${STUBS}/gh.argv"
+    [ "$status" -eq 1 ]
     grep -q "no PR opened" "${STUBS}/osascript.argv"
     grep -q "fix-2.1.400.log" "${STUBS}/osascript.argv"
 }
@@ -260,7 +264,8 @@ write_state() {
     git -C "${BATS_TEST_TMPDIR}/repo" config remote.origin.pushurl "${BATS_TEST_TMPDIR}/nowhere.git"
     CLAUDE_STUB_COMMIT=1 run_fix
     wait_status no_pr
-    ! grep -q 'pr create' "${STUBS}/gh.argv"
+    run grep -q 'pr create' "${STUBS}/gh.argv"
+    [ "$status" -eq 1 ]
     grep -q "push" "${STUBS}/osascript.argv"
 }
 
@@ -318,6 +323,21 @@ write_state() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"gh"* ]] || false
     [ ! -f "${STUBS}/claude.argv" ]
+}
+
+@test "dedupe: a warning on gh's stderr does not hide an existing PR" {
+    echo '[{"url":"https://example.test/pr/7","state":"CLOSED"}]' >"${STUBS}/pr_list.json"
+    GH_STUB_LIST_WARN=1 run_fix
+    [ "$status" -eq 0 ]
+    [ ! -f "${STUBS}/claude.argv" ]
+}
+
+@test "--retry with the branch still on origin fails closed and keeps a pr_open state" {
+    printf '{"version":"2.1.400","status":"pr_open","pr_url":"https://example.test/pr/7","log":"x","updated_at":"2026-01-01T00:00:00Z"}\n' >"${STATE}/fix-2.1.400.json" 2>/dev/null || { mkdir -p "$STATE"; printf '{"version":"2.1.400","status":"pr_open","pr_url":"https://example.test/pr/7","log":"x","updated_at":"2026-01-01T00:00:00Z"}\n' >"${STATE}/fix-2.1.400.json"; }
+    git -C "${BATS_TEST_TMPDIR}/repo" push -q origin main:refs/heads/canary-fix/2.1.400
+    run_fix --retry
+    [ "$status" -ne 0 ]
+    [ "$(jq -r .status "${STATE}/fix-2.1.400.json")" = pr_open ]
 }
 
 @test "launch_failed may relaunch: nothing was spent" {
