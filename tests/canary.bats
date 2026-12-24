@@ -276,7 +276,7 @@ STUB
 @test "the committed ledger passes the canary's own row validation" {
     export BORG_CANARY_ACKS_FILE="${BATS_TEST_DIRNAME}/../config/canary-acks.tsv"
     run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
-    [[ "$output" != *"malformed"* ]]
-    [[ "$output" != *"ledger not found"* ]]
+    [[ "$output" != *"malformed"* ]] || false
+    [[ "$output" != *"ledger not found"* ]] || false
     [ "$status" -eq 0 ]
 }
