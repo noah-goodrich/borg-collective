@@ -300,7 +300,7 @@ gate_hash() {
     run gate_hash
     [ "$status" -eq 0 ]
     [ "${#lines[@]}" -eq 1 ]
-    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]] || false
     [ ! -s "${BATS_TEST_TMPDIR}/gate.err" ]
 }
 
@@ -342,7 +342,7 @@ gate_hash() {
     export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/nope.tsv"
     run gate_hash
     [ "$status" -eq 0 ]
-    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]] || false
     grep -q "nope.tsv" "${BATS_TEST_TMPDIR}/gate.err"
 }
 
@@ -361,6 +361,6 @@ gate_hash() {
     mkdir -p "$BORG_HOME"
     run gate_hash
     [ "$status" -eq 0 ]
-    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]] || false
     grep -qi "HEAD" "${BATS_TEST_TMPDIR}/gate.err"
 }
