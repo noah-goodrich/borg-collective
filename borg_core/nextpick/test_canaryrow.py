@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -63,6 +64,7 @@ def test_version_comparison_is_numeric_not_lexical():
         {},
         state(version=""),
         state(version="latest"),
+        state(version="2.1.5\n"),
         state(version=215),
         state(status="weird"),
         state(status=None),
@@ -141,6 +143,8 @@ def test_an_unreadable_file_is_skipped(monkeypatch):
     monkeypatch.setattr(shell, "launcher_version", lambda: None)
     target = write_fix("2.1.5", json.dumps(state()))
     target.chmod(0)
+    if os.access(target, os.R_OK):
+        pytest.skip("running as root: chmod 0 does not hide the file")
     try:
         assert shell.canary_items() == []
     finally:

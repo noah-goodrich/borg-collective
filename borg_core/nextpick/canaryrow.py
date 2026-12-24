@@ -32,7 +32,7 @@ def fix_state(doc: Any) -> dict[str, str] | None:
     if not isinstance(doc, dict):
         return None
     version = doc.get("version")
-    if not isinstance(version, str) or not _VERSION.match(version) or doc.get("status") not in STATUSES:
+    if not isinstance(version, str) or not _VERSION.fullmatch(version) or doc.get("status") not in STATUSES:
         return None
     if not isinstance(doc.get("pr_url"), str) or not isinstance(doc.get("log"), str):
         return None
@@ -51,7 +51,7 @@ def _text(state: dict[str, str]) -> str | None:
 def canary_items(states: list[dict[str, str]], launcher_version: str | None) -> list[dict[str, str]]:
     """Zero or more `{"text", "owner": "YOU"}` items. `states` are `fix_state` documents; `launcher_version` is the
     launcher's `x.y.z`, or None when it could not be read."""
-    current = _key(launcher_version) if launcher_version and _VERSION.match(launcher_version) else None
+    current = _key(launcher_version) if launcher_version and _VERSION.fullmatch(launcher_version) else None
     out: list[dict[str, str]] = []
     for state in sorted(states, key=lambda s: _key(s["version"]), reverse=True):
         if current is not None and _key(state["version"]) <= current:

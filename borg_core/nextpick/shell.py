@@ -217,7 +217,9 @@ def canary_items() -> list[dict[str, str]]:
                 _LOG.debug("canary fix state skipped (unreadable or malformed): %s", target)
                 continue
             states.append(state)
-        return canaryrow.canary_items(states, launcher_version()) if states else []
+        if not any(s["status"] != "running" for s in states):
+            return []
+        return canaryrow.canary_items(states, launcher_version())
     # JUSTIFICATION: an unreadable canary state must mean no row, never a failed chooser.
     except Exception:  # pylint: disable=broad-exception-caught
         return []
