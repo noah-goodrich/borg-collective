@@ -3989,7 +3989,6 @@ cmd_help() {
     store-secret <name> Store a secret in macOS Keychain and wire to secrets.zsh
     cortex-resume [proj] Force-wake a paused Cortex pane (no arg = first pending)
     canary --claude <bin>  Gate a Claude Code upgrade: changelog grep, offline suite, live probes (exit 0 = safe)
-    canary fix --claude <bin> --report <file>  Launch the unattended worker that fixes a failed canary as a PR
     chores run [--base <ref>] [-C <path>]  Chores before a push: stale mentions of what the branch removed, tidy checklist (always exit 0)
     recall archive|purge  archive: hard-link every Claude Code transcript into borg's archive (--check warns if a sweep missed any; BORG_TRANSCRIPT_ARCHIVE=0 disables; EXDEV exits 1). purge --session <id> | --project <dir> | --all --yes [--dry-run]: drop archive names only
                           <terms>: search past sessions (5 cards, 2 KB) [--since D] [--until D] [--repo R] [--role user|assistant|tool] [--raw]

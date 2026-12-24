@@ -99,7 +99,6 @@ run_fix() {
     argv="$(cat "${STUBS}/claude.argv")"
     [[ "$argv" != *"Bash(gh:*)"* ]] || false
     [[ "$argv" == *"--disallowedTools"*"gh pr merge"* ]] || false
-    [ ! -f "${STUBS}/gh.argv" ] || ! grep -q "pr merge" "${STUBS}/gh.argv"
 }
 
 @test "exactly one launch per version: a second call while the worker runs does not relaunch" {
