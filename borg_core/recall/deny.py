@@ -11,6 +11,7 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
   - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+    Neither is a file with a non-``.jsonl`` extension (a workflow script, a tool-results file).
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -71,6 +72,13 @@ def _mentions(text: str) -> bool:
     return False
 
 
+def _is_other_file(path: str) -> bool:
+    """True when the path ends in a file name with a non-transcript extension (a workflow script ``wf.js``, a
+    ``tool-results/x.txt``). Transcripts are ``.jsonl`` (``.jsonl@<n>`` in the archive); a directory or a glob has no such extension."""
+    ext = os.path.splitext(os.path.basename(path.rstrip("/")))[1]
+    return bool(ext) and not ext.startswith(".jsonl") and not any(c in ext for c in "*?[{")
+
+
 def _exempt(segment: str) -> bool:
     words = _WORD_SPLIT.split(segment.strip())
     return os.path.basename(words[0]) in EXEMPT_FIRST_WORDS and "$(" not in segment and "`" not in segment
@@ -113,7 +121,7 @@ def _path_tokens(segment: str) -> list[str]:
         token = token.lstrip("(`").rstrip(")`;")
         if "=" in token and token[:1] not in "/~$":
             token = token.split("=", 1)[1]
-        if token[:1] in ("/", "~", "$") and _mentions(token):
+        if token[:1] in ("/", "~", "$") and _mentions(token) and not _is_other_file(token):
             paths.append(token)
     return paths
 
@@ -167,7 +175,7 @@ def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool
     elif cwd:
         candidates.add(os.path.realpath(os.path.join(cwd, value)))
     for candidate in candidates:
-        if not _mentions(candidate):
+        if not _mentions(candidate) or _is_other_file(candidate):
             continue
         if search or archive.is_transcript(Path(candidate).name) or _archive_pattern().search(candidate):
             return True
