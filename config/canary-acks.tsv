@@ -1,0 +1,21 @@
+# Acknowledged changelog lines for `borg canary` (bin/borg-canary, check_changelog).
+# One row per handled line, 4 TAB-separated columns: version, fingerprint, resolution, reason.
+#   version      the changelog heading the line sits under
+#   fingerprint  first 16 hex of sha256 of the line as the changelog prints it, bullet included:
+#                printf '%s' "- Changed ..." | shasum -a 256 | cut -c1-16
+#   resolution   fixed (borg changed) or not-affected (borg checked, no change)
+#   reason       short text naming the change or the evidence
+# A reworded line has a new fingerprint and fails again. A malformed row fails the canary.
+2.1.352	aaca25340c3c4f08	not-affected	/code-review output is read by a person, not parsed by borg; docs/agent-routing.md Diff review now states the new scope, labels and /simplify split; no borg skill, agent or hook waits for Important, Pre-existing or Nit (nits hidden below max)
+2.1.348	0b1a11a579185128	not-affected	/code-review output is read by a person, not parsed by borg; docs/agent-routing.md Diff review now states the new scope, labels and /simplify split; no borg skill, agent or hook waits for Important, Pre-existing or Nit (nits hidden below max)
+2.1.347	371cb9e9392b7c0d	fixed	docs/agent-routing.md Diff review states the no-target scope: whole branch, current stack branch; grep of hooks, skills, agents, borg_core shows no caller relying on the old scope
+2.1.347	fe1b8966a6c05eee	fixed	docs/agent-routing.md Diff review states labels and that Important is gone; rg for Important and Pre-existing over hooks, skills, agents, borg_core finds no consumer
+2.1.346	5f760081b8725cd0	fixed	docs/agents/nanoprobes.md now tells workers how to edit hook scripts under auto-mode checks (Edit or Write in the worktree, report a hold as a blocker)
+2.1.341	fc2e7df7d6cd3df7	not-affected	Windows only and borg is macOS and Linux; no hook rewrites a command: rg updatedInput over hooks, borg_core, scripts, config, lib finds nothing, so no hook doubles backslashes
+2.1.329	e8a75a0abd3759e6	not-affected	borg-resume schedules one non-recurring CronCreate per session and documents it as lost when the session exits (skills/borg-resume/SKILL.md); the launchd watcher is the durable path; no borg flow saves a task into a later session
+2.1.329	1b951ed631edfdf0	fixed	docs/agent-routing.md Diff review states the whole-branch default; borg runs /code-review only by hand from a main session, no script depends on the diff scope
+2.1.329	eec55c434b49e457	not-affected	borg never calls /code-review with --fix or a PR URL from a script; a manual run that stops is reported by the skill itself (docs/agent-routing.md Diff review)
+2.1.329	f5982f99c4f245bb	not-affected	borg guards are fail-open by contract (tests/pretooluse_failopen.bats) and exit 0 on every internal error, so the new Code Mode default equals borg's intent; onFailure block deliberately NOT set, reasons in docs/evidence/2026-12-03-pretooluse-guard-timings.md
+2.1.328	4b79efc73cbba43c	fixed	docs/agent-routing.md Diff review says /code-review returns no cleanups and points reuse, simplification and efficiency to /simplify; pre-commit-remind.sh already routes cleanups to /simplify
+2.1.328	51b411dfe1957cf0	fixed	docs/agent-routing.md Diff review warns not to wait for Important, Pre-existing or Nit tags; no borg consumer of those tags found
+2.1.327	8b1f8e1a87c24754	not-affected	evals/link-next builds a sandbox plugin with no hooks (sandbox.sh) and passes explicit --allow-tools; evals/orchestrator-skills uses claude -p with a PermissionRequest hook that only allows one file, not plugin eval; neither relies on a hook overriding a deny rule

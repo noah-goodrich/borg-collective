@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# borg-canary-proof: the ONE proof command the canary fix worker may run (see bin/borg-canary-fix).
+# `bin/borg-canary-proof <candidate binary> <canary report> <scratch dir>`
+#
+# It proves, offline and against ITS OWN repository, what the failed canary report says failed:
+#   changelog      re-runs bin/borg-canary with no live probes and the offline suite stubbed out, reading the changelog
+#                  from <scratch>/CHANGELOG.md (a copy the launcher fetched; the worker's sandbox has no network),
+#                  and requires the changelog check to PASS.
+#   offline-tests  runs ONLY the bats files the report's `failing bats files:` line lists, else every bats file the
+#                  report names (not the whole suite: the worker's Bash calls time out
+#                  at 10 minutes and the suite takes about 20) and requires them to pass. A report that names no
+#                  bats file cannot be proved this way.
+#   probe-*        never run: they are live model calls. Reported UNPROVABLE; the PR must say it is confirmable only
+#                  by the live canary after merge.
+# It sets BORG_HOME to its own repository and ignores the caller's BORG_HOME, ack file, term file, test command and
+# live flag, so a worker (or a stale environment) cannot point the proof at another checkout's ledger or tests.
+#
+# Output, one line per FAIL in the report: PROVED, FAILED, CANNOT PROVE or UNPROVABLE <check>.
+# Exit 0 = nothing FAILED and nothing CANNOT PROVE. 1 = a check FAILED. 2 = usage / no FAIL line in the report.
+# 3 = a check could not be proved by this script.
+
+set -uo pipefail
+
+BORG_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export BORG_HOME
+unset BORG_CANARY_ACKS_FILE BORG_CANARY_TERMS_FILE BORG_CANARY_TEST_CMD BORG_CANARY_LOG_DIR BORG_CANARY_CHANGELOG_URL
+export BORG_CANARY_LIVE=0
+
+die() {
+    echo "borg-canary-proof: $*" >&2
+    exit 2
+}
+
+[ $# -eq 3 ] || die "usage: bin/borg-canary-proof <candidate binary> <canary report> <scratch dir>"
+CAND="$1" REPORT="$2" SCRATCH="$3"
+[ -x "$CAND" ] || die "candidate is not an executable file: $CAND"
+[ -f "$REPORT" ] || die "report is not a file: $REPORT"
+[ -d "$SCRATCH" ] || die "scratch is not a directory: $SCRATCH"
+
+checks="$(sed -n 's/^FAIL \([a-z0-9-]*\):.*/\1/p' "$REPORT" | sort -u)"
+[ -n "$checks" ] || die "the report has no FAIL line; nothing to prove"
+
+rc=0
+note_rc() { [ "$rc" -eq 1 ] || rc="$1"; }
+
+prove_changelog() {
+    local out
+    out="$(BORG_CANARY_TEST_CMD=true BORG_CANARY_LOG_DIR="$SCRATCH/proof-log" \
+        BORG_CANARY_CHANGELOG_URL="file://$SCRATCH/CHANGELOG.md" "$BORG_HOME/bin/borg-canary" --claude "$CAND" 2>&1)"
+    if printf '%s\n' "$out" | grep -q '^PASS changelog'; then
+        echo "PROVED changelog: $(printf '%s\n' "$out" | grep -m1 '^PASS changelog')"
+    else
+        echo "FAILED changelog: $(printf '%s\n' "$out" | grep -A8 '^FAIL changelog' | head -n 9)"
+        note_rc 1
+    fi
+}
+
+prove_offline() {
+    local f files=() out
+    # The report's `failing bats files:` line (bin/borg-canary) is exact; without it, every bats file the report names.
+    local listed
+    listed="$(sed -n 's/^ *failing bats files: //p' "$REPORT")"
+    if [ -z "$listed" ]; then
+        listed="$(cat "$REPORT")"
+    fi
+    for f in $(printf '%s\n' "$listed" | grep -oE '[A-Za-z0-9_./-]+\.bats' | sort -u); do
+        [ -f "$BORG_HOME/$f" ] && files+=("$f")
+    done
+    if [ ${#files[@]} -eq 0 ]; then
+        echo "CANNOT PROVE offline-tests: the report names no bats file that exists in this repository; diagnose from the report detail and say so in the PR"
+        note_rc 3
+        return
+    fi
+    if out="$(cd "$BORG_HOME" && bats "${files[@]}" 2>&1)"; then
+        echo "PROVED offline-tests: bats ${files[*]} passed"
+    else
+        echo "FAILED offline-tests: bats ${files[*]}"
+        printf '%s\n' "$out" | tail -n 15
+        note_rc 1
+    fi
+}
+
+while IFS= read -r c; do
+    case "$c" in
+        changelog) prove_changelog ;;
+        offline-tests) prove_offline ;;
+        *) echo "UNPROVABLE $c: it can only be confirmed by the live canary after merge; say so in the PR" ;;
+    esac
+done <<<"$checks"
+exit "$rc"

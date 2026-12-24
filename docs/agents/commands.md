@@ -59,6 +59,59 @@ borg recall archive [--quiet | --check]
                          healthy or switched off. `borg link --brief`
                          prints the headline as one line. See
                          borg_core/recall/canary.py.
+borg canary --claude <binary>
+                         Gate a Claude Code upgrade (bin/borg-canary): a
+                         changelog grep against config/canary-terms.txt,
+                         the offline suite, three live probes. Exit 0 =
+                         safe. A flagged changelog line that was reviewed
+                         and handled goes in config/canary-acks.tsv, one
+                         row of 4 TAB-separated columns: version, 16-hex
+                         sha256 fingerprint of the exact line (bullet
+                         included), `fixed` or `not-affected`, and a
+                         reason naming the change or evidence. An acked
+                         line prints as acknowledged; an unacked match
+                         FAILs; a reworded line FAILs again; a malformed
+                         row or missing ledger FAILs. Header comment of
+                         bin/borg-canary has the fingerprint command.
+borg canary --gate-hash  Print one line: the sha256 (64 lowercase hex) of
+                         the verdict inputs other than the candidate: the
+                         ack ledger, config/canary-terms.txt and the HEAD
+                         of BORG_HOME. Exit 0, no network, no claude. A
+                         missing input hashes as empty and warns on
+                         stderr. The heal script compares it to lift a
+                         hold once borg changes.
+borg canary fix --claude <abs binary> --report <abs report> [--retry]
+                         After a failed canary: launch ONE detached
+                         unattended `claude -p` worker
+                         (bin/borg-canary-fix, prompt
+                         config/canary-fix-prompt.md) in a worktree on
+                         canary-fix/<version>, in its own session so
+                         launchd cannot kill it. The worker edits and
+                         commits only: it never pushes and never touches
+                         GitHub. When it exits the wrapper pushes
+                         exactly canary-fix/<version> (no force) and
+                         runs `gh pr create`; a human merges. One
+                         attempt per version: a live worker, state
+                         pr_open or no_pr, or a PR in any state (closed
+                         too) means no relaunch and exit 0 with the
+                         reason; launch_failed may relaunch; --retry
+                         overrides. `gh pr list` failing exits non-zero
+                         and launches nothing. Worker flags: --model
+                         sonnet, --max-budget-usd 3, acceptEdits, a
+                         scoped --allowedTools list (git
+                         add/commit/status/diff/log/show, bats, rg,
+                         grep, shasum, printf, cut, ls, head, tail, jq
+                         and bin/borg-canary-proof), --disallowedTools
+                         (gh, git push, claude,
+                         claude-tcc-heal, curl), a Bash sandbox
+                         with no network, BORG_HOME set to the worktree.
+                         Proof: bin/borg-canary-proof <candidate>
+                         <report> <scratch> checks the changelog and the
+                         failing bats files, never a live probe.
+                         State: <state root>/canary/fix-<version>.json
+                         with status
+                         running|pr_open|no_pr|launch_failed, pr_url,
+                         log, updated_at.
 borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          Remove archive names only, never anything under
                          ~/.claude/projects. --session: every name of
