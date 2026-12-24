@@ -154,7 +154,7 @@ write_state() {
 }
 
 @test "worker environment: BORG_HOME is the worktree and session hooks are off" {
-    BORG_HOME=/nonexistent/main run_fix
+    BORG_HOME="${BATS_TEST_DIRNAME}/.." run_fix
     [ "$status" -eq 0 ]
     wait_status no_pr
     [ "$(cat "${STUBS}/claude.borghome")" = "$WT" ]
@@ -186,6 +186,7 @@ write_state() {
     [ -f "${STATE}/fix-2.1.400.pid" ]
     kill -0 "$(cat "${STATE}/fix-2.1.400.pid")"
     wait_status no_pr
+    for i in $(seq 1 50); do [ -f "${STATE}/fix-2.1.400.pid" ] || break; sleep 0.1; done
     [ ! -f "${STATE}/fix-2.1.400.pid" ]
 }
 
@@ -227,7 +228,7 @@ write_state() {
     code="$(grep -v '^ *#' "$BIN")"
     [[ "$code" != *"pr merge"* ]] || false
     [[ "$code" != *"--force"* ]] || false
-    [ "$(printf '%s\n' "$code" | grep -c 'push')" -eq 1 ]
+    [ "$(printf '%s\n' "$code" | grep -v 'DISALLOWED_TOOLS=' | grep -c 'push')" -eq 1 ]
     printf '%s\n' "$code" | grep 'push' | grep -q 'refs/heads/\$BRANCH:refs/heads/\$BRANCH'
 }
 
@@ -241,8 +242,7 @@ write_state() {
 }
 
 @test "push rejected: state no_pr and a notification, no PR create" {
-    printf '#!/bin/sh\nexit 1\n' >"${BATS_TEST_TMPDIR}/origin.git/hooks/pre-receive"
-    chmod +x "${BATS_TEST_TMPDIR}/origin.git/hooks/pre-receive"
+    git -C "${BATS_TEST_TMPDIR}/repo" config remote.origin.pushurl "${BATS_TEST_TMPDIR}/nowhere.git"
     CLAUDE_STUB_COMMIT=1 run_fix
     wait_status no_pr
     ! grep -q 'pr create' "${STUBS}/gh.argv"
@@ -422,7 +422,7 @@ write_state() {
             seg="${seg# }"
             word="${seg%% *}"
             case "$word" in
-                git | bats | make | rg | grep | shasum | printf | cut | ls | head | tail | jq | cat | sed | gh | env | mkdir | curl | claude | bin/*) ;;
+                git | bats | make | rg | grep | shasum | printf | cut | ls | head | tail | jq | cat | sed | gh | env | mkdir | curl | claude | bin/borg-canary-proof) ;;
                 *) continue ;;
             esac
             if [ "$word" = git ]; then

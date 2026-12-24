@@ -1,35 +1,51 @@
 #!/usr/bin/env bash
 # borg-canary-fix: launch ONE unattended worker that fixes a failed `borg canary`, as a PR for approval, never a skip.
-# `borg canary fix --claude <absolute candidate binary> --report <absolute canary report path>`.
+# `borg canary fix --claude <absolute candidate binary> --report <absolute canary report path> [--retry]`.
 #
 # Contract (the heal script and the `borg next` row rely on it): returns quickly, never waits on the worker.
-#   exit 0     a worker was launched, or one is already running, or an open fix PR exists for that candidate
-#              version (its URL is printed).
-#   exit non-0 nothing was launched; the reason is on stderr.
+#   exit 0     a worker was launched, or this version was already attempted (running, a PR in any state, an earlier
+#              no_pr run); the reason (and the PR URL when there is one) is printed.
+#   exit non-0 nothing was launched; the reason is on stderr. Includes `gh pr list` failing: fail closed.
 #
-# Steps: derive the candidate version (first x.y.z of `<candidate> --version`, as bin/borg-canary does); dedupe on an
-# open PR for branch canary-fix/<version> and on a live pid file; else make a worktree on that branch off origin/main
-# under the borg worktree root and start the detached wrapper, which runs `claude -p` with config/canary-fix-prompt.md.
+# AT MOST ONE ATTEMPT PER VERSION. Existing state running (live pid), pr_open, no_pr, or any PR for canary-fix/<version>
+# (open, closed or merged) means no relaunch. launch_failed may relaunch: nothing was spent. --retry skips the state and
+# PR checks on purpose (a live pid still blocks it).
+#
+# THE WORKER NEVER PUSHES AND NEVER TOUCHES GITHUB. It edits and commits in its worktree and writes a PR title and body
+# to <scratch>/pr-title.txt and <scratch>/pr-body.md. After it exits, this script (the deterministic wrapper) pushes
+# exactly canary-fix/<version> (explicit refspec, no force, hooks off), runs `gh pr create`, writes the state file and
+# notifies. A failure on any path is recorded as launch_failed (nothing spent) or no_pr (the worker ran) and notified.
+#
+# Steps: derive the candidate version (first x.y.z of `<candidate> --version`); take a mkdir lock; dedupe; fetch
+# origin/main (a failed fetch is launch_failed); prune dead worktrees; `git worktree add -B canary-fix/<version>` off
+# the fresh origin/main; copy the report and the changelog into the scratch dir; start the wrapper in a NEW SESSION
+# (launchd kills the rest of the process group when the heal job exits; macOS has no setsid binary, so perl or python3
+# does it). The wrapper writes its own pid file, then runs the worker through borg_claude_launch.
 #
 # State file: <state root>/canary/fix-<version>.json, <state root> = ${XDG_STATE_HOME:-$HOME/.local/state}/borg
 #   {"version": "<x.y.z>", "status": "running"|"pr_open"|"no_pr"|"launch_failed", "pr_url": "<url or empty>",
 #    "log": "<absolute log path>", "updated_at": "<ISO-8601 UTC>"}
-# Written `running` at launch, `launch_failed` on a launch error, `pr_open` (also from the dedupe path) or `no_pr` when
-# the worker exits. Beside it: fix-<version>.pid (the wrapper) and fix-<version>.log (the worker's output).
+# Beside it: fix-<version>.pid (the wrapper, live while it works), .log (the worker's output), -scratch/ (the report
+# copy, the changelog copy, the PR title and body, the proof's logs), .lock (the launch lock).
 #
-# PERMISSIONS of the unattended worker (precedent: evals/agent-gates/live.sh, the orchestrator-skills evals):
-#   --permission-mode acceptEdits  file edits inside the worktree and --add-dir dirs are accepted without a prompt;
-#                                  nothing else is widened. Never --dangerously-skip-permissions or bypassPermissions.
-#   --allowedTools                 Read, Edit, Write plus Bash scoped to the job: git, bats, make, rg and plain read
-#                                  tools, `env BORG_CANARY_LIVE=0 ...` for the offline proof run, and the gh
-#                                  subcommands pr create/view/list/edit/checks. gh is never allowed as a whole.
-#   --disallowedTools              belt and braces: gh pr merge, gh api, claude, claude-tcc-heal, force pushes.
+# THE WORKER (precedent: evals/agent-gates/live.sh):
+#   --permission-mode acceptEdits  edits inside the worktree and the scratch dir are accepted; nothing else is widened.
+#                                  Never --dangerously-skip-permissions or bypassPermissions.
+#   --allowedTools                 Read, Edit, Write, read-only and commit git subcommands, bats, rg, grep, shasum,
+#                                  printf, cut, ls, head, tail, jq and bin/borg-canary-proof. No gh, no git push, no
+#                                  make, sed, cat, mkdir and no `env` prefix rule.
+#   --disallowedTools              second layer: gh, git push, claude, claude-tcc-heal, curl.
+#   --settings                     Bash sandbox: enabled, fail closed, no unsandboxed escape, no network, writes only to
+#                                  the worktree, the scratch dir and the git dirs a commit in the worktree needs.
+#   --add-dir <scratch>            only the scratch dir, never the state dir.
 #   --model sonnet --max-budget-usd 3   the cost ceiling; the run ends when it is spent.
+#   env: BORG_HOME = the worktree (so the proof reads the worktree's ledger and tests), BORG_NO_SESSION_HOOKS=1.
 # Anything not listed is denied, because `-p` has no one to ask.
 #
 # Env (all optional; tests set them):
 #   BORG_CANARY_FIX_REPO      git repository to branch from (default: BORG_HOME, the repo this script lives in).
 #   BORG_CANARY_FIX_SLUG      GitHub repository for gh (default: noah-goodrich/borg-collective).
+#   BORG_CANARY_CHANGELOG_URL changelog source copied into the scratch dir (same variable bin/borg-canary reads).
 #   BORG_CLAUDE_BIN           absolute claude binary (default: lib/borg/claude-bin.sh resolution).
 
 set -uo pipefail
@@ -37,14 +53,15 @@ set -uo pipefail
 BORG_HOME="${BORG_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 REPO="${BORG_CANARY_FIX_REPO:-$BORG_HOME}"
 SLUG="${BORG_CANARY_FIX_SLUG:-noah-goodrich/borg-collective}"
+CHANGELOG_URL="${BORG_CANARY_CHANGELOG_URL:-https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md}"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
 CANARY_DIR="$STATE_ROOT/canary"
 PROMPT_FILE="$BORG_HOME/config/canary-fix-prompt.md"
 SELF="${BASH_SOURCE[0]}"
 case "$SELF" in /*) ;; *) SELF="$PWD/$SELF" ;; esac
 
-ALLOWED_TOOLS='Read Edit Write Bash(git:*) Bash(bats:*) Bash(make:*) Bash(rg:*) Bash(grep:*) Bash(shasum:*) Bash(printf:*) Bash(ls:*) Bash(cat:*) Bash(sed:*) Bash(head:*) Bash(tail:*) Bash(mkdir:*) Bash(jq:*) Bash(env BORG_CANARY_LIVE=0:*) Bash(gh pr create:*) Bash(gh pr view:*) Bash(gh pr list:*) Bash(gh pr edit:*) Bash(gh pr checks:*)'
-DISALLOWED_TOOLS='Bash(gh pr merge:*) Bash(gh api:*) Bash(claude:*) Bash(claude-tcc-heal:*) Bash(git push --force:*) Bash(git push -f:*)'
+ALLOWED_TOOLS='Read Edit Write Bash(git add:*) Bash(git commit:*) Bash(git status:*) Bash(git diff:*) Bash(git log:*) Bash(git show:*) Bash(bats:*) Bash(rg:*) Bash(grep:*) Bash(shasum:*) Bash(printf:*) Bash(cut:*) Bash(ls:*) Bash(head:*) Bash(tail:*) Bash(jq:*) Bash(bin/borg-canary-proof:*)'
+DISALLOWED_TOOLS='Bash(gh:*) Bash(git push:*) Bash(claude:*) Bash(claude-tcc-heal:*) Bash(curl:*)'
 
 # Usage: write_state <version> <status> <pr_url>   (atomic: tmp file, then mv)
 write_state() {
@@ -55,42 +72,65 @@ write_state() {
         >"$f.tmp.$$" && mv "$f.tmp.$$" "$f"
 }
 
-# URL of the open PR for the branch, or empty (also empty when gh fails).
-open_pr_url() {
-    gh pr list -R "$SLUG" --head "canary-fix/$1" --state open --json url --jq '.[0].url // empty' 2>/dev/null | head -n 1
+notify() {
+    osascript -e "display notification \"$1\" with title \"borg canary fix\"" >/dev/null 2>&1 || true
 }
 
-# Detached wrapper (re-invoked as `--run-worker`): run the worker, then record the outcome and notify.
-# Args: version worktree claude_bin candidate report prompt_file
+# Detached wrapper (re-invoked as `--run-worker`, in its own session): run the worker, then publish and record.
+# Args: version worktree claude_bin candidate
 run_worker() {
-    local v="$1" wt="$2" claude_bin="$3" cand="$4" report="$5" pfile="$6"
-    local log="$CANARY_DIR/fix-$v.log" pidf="$CANARY_DIR/fix-$v.pid" scratch="$CANARY_DIR/fix-$v-scratch" prompt url msg
+    local v="$1" wt="$2" claude_bin="$3" cand="$4"
+    local BRANCH="canary-fix/$1" log="$CANARY_DIR/fix-$1.log" pidf="$CANARY_DIR/fix-$1.pid"
+    local scratch="$CANARY_DIR/fix-$1-scratch" prompt settings gitdir common ahead title bodyf url
     echo "$$" >"$pidf"
-    mkdir -p "$scratch"
-    prompt="$(cat "$pfile")
+    # finish <status> <url> <message>: record, notify, drop the pid file last (a pid-less running state is never seen).
+    finish() {
+        write_state "$v" "$1" "$2"
+        notify "$3"
+        rm -f "$pidf"
+        exit 0
+    }
+    cd "$wt" || finish launch_failed "" "Canary fix for Claude Code $v: cannot enter the worktree $wt, see $log"
+    gitdir="$(git -C "$wt" rev-parse --absolute-git-dir)"
+    common="$(cd "$gitdir" && cd "$(git -C "$wt" rev-parse --git-common-dir)" && pwd)"
+    settings="$(jq -cn --arg wt "$wt" --arg sc "$scratch" --arg gd "$gitdir" --arg cm "$common" \
+        '{sandbox: {enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false,
+          filesystem: {allowWrite: [$wt, $sc, $gd, ($cm + "/objects"), ($cm + "/refs/heads/canary-fix"), ($cm + "/logs/refs/heads/canary-fix")]},
+          network: {allowedDomains: []}}}')"
+    prompt="$(cat "$PROMPT_FILE")
 
 ## This run
 
 - Candidate version: $v
 - Candidate binary: $cand
-- Canary report: $report
-- Branch: canary-fix/$v (you are on it, in the worktree $wt)
-- Scratch dir for the proof run's BORG_CANARY_LOG_DIR: $scratch
-- GitHub repository: $SLUG"
-    cd "$wt" || exit 1
-    "$claude_bin" -p "$prompt" --model sonnet --max-budget-usd 3 \
+- Canary report (a copy): $scratch/report.log
+- Changelog (a copy, for the proof): $scratch/CHANGELOG.md
+- Branch: $BRANCH (you are on it, in the worktree $wt)
+- Scratch dir: $scratch
+- Proof command: bin/borg-canary-proof $cand $scratch/report.log $scratch
+- Write the PR title (one line) to $scratch/pr-title.txt and the PR body to $scratch/pr-body.md"
+    # shellcheck source=../lib/borg/claude-bin.sh
+    . "$BORG_HOME/lib/borg/claude-bin.sh"
+    CLAUDE_BIN="$claude_bin"
+    borg_claude_launch --cwd "$wt" --env "BORG_HOME=$wt" --env BORG_NO_SESSION_HOOKS=1 \
+        -p "$prompt" --model sonnet --max-budget-usd 3 \
         --permission-mode acceptEdits --allowedTools "$ALLOWED_TOOLS" --disallowedTools "$DISALLOWED_TOOLS" \
-        --add-dir "${report%/*}" --add-dir "$scratch" >>"$log" 2>&1
-    url="$(open_pr_url "$v")"
-    if [ -n "$url" ]; then
-        write_state "$v" pr_open "$url"
-        msg="Canary fix PR for Claude Code $v: $url"
-    else
-        write_state "$v" no_pr ""
-        msg="Canary fix for Claude Code $v: no PR opened, see $log"
+        --settings "$settings" --add-dir "$scratch" >>"$log" 2>&1
+    ahead="$(git -C "$wt" rev-list --count origin/main..HEAD 2>/dev/null)"
+    [ "${ahead:-0}" -gt 0 ] || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (the worker made no commit), see $log"
+    git -C "$wt" -c core.hooksPath=/dev/null push -q --no-verify origin "refs/heads/$BRANCH:refs/heads/$BRANCH" >>"$log" 2>&1 || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (push failed), see $log"
+    title="$(head -n 1 "$scratch/pr-title.txt" 2>/dev/null | cut -c1-120)"
+    [ -n "$title" ] || title="fix(canary): resolve Claude Code $v canary failures"
+    bodyf="$scratch/pr-body.md"
+    if [ ! -s "$bodyf" ]; then
+        bodyf="$scratch/pr-body.default.md"
+        printf 'Automated fix for the failed canary of Claude Code %s. The worker wrote no description; read the commits.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' "$v" >"$bodyf"
     fi
-    osascript -e "display notification \"$msg\" with title \"borg canary fix\"" >/dev/null 2>&1 || true
-    rm -f "$pidf"
+    url="$(gh pr create -R "$SLUG" --head "$BRANCH" --base main --title "$title" --body-file "$bodyf" 2>>"$log" | tail -n 1)"
+    case "$url" in
+        http*) finish pr_open "$url" "Canary fix PR for Claude Code $v: $url" ;;
+        *) finish no_pr "" "Canary fix for Claude Code $v: no PR opened (gh pr create failed), see $log" ;;
+    esac
 }
 
 if [ "${1:-}" = --run-worker ]; then
@@ -104,12 +144,13 @@ die() {
     exit "${2:-2}"
 }
 
-CANDIDATE="" REPORT=""
+CANDIDATE="" REPORT="" RETRY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --claude) CANDIDATE="${2:-}"; shift 2 || die "--claude needs a value" ;;
         --report) REPORT="${2:-}"; shift 2 || die "--report needs a value" ;;
-        *) die "usage: borg canary fix --claude <absolute candidate binary> --report <absolute report path>" ;;
+        --retry) RETRY=1; shift ;;
+        *) die "usage: borg canary fix --claude <absolute candidate binary> --report <absolute report path> [--retry]" ;;
     esac
 done
 [ -n "$CANDIDATE" ] || die "--claude <absolute candidate binary> is required"
@@ -124,21 +165,36 @@ VERSION="$("$CANDIDATE" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+
 BRANCH="canary-fix/$VERSION"
 LOG="$CANARY_DIR/fix-$VERSION.log"
 PIDF="$CANARY_DIR/fix-$VERSION.pid"
+STATEF="$CANARY_DIR/fix-$VERSION.json"
+SCRATCH="$CANARY_DIR/fix-$VERSION-scratch"
+LOCK="$CANARY_DIR/fix-$VERSION.lock"
 
 fail_launch() {
     write_state "$VERSION" launch_failed "" || true
+    notify "Canary fix for Claude Code $VERSION: could not launch: $*"
     die "could not launch the fix worker: $*" 1
 }
 
-# Dedupe 1: an open fix PR for this candidate version.
-URL="$(open_pr_url "$VERSION")"
-if [ -n "$URL" ]; then
-    write_state "$VERSION" pr_open "$URL" || die "cannot write state under $CANARY_DIR" 1
-    echo "$URL"
-    exit 0
-fi
+# A mkdir lock around dedupe plus launch. A lock whose owner is dead is stale and is taken over.
+mkdir -p "$CANARY_DIR" || die "cannot create $CANARY_DIR" 1
+got_lock=0
+for ((i = 0; i < 100; i++)); do
+    if mkdir "$LOCK" 2>/dev/null; then
+        got_lock=1
+        break
+    fi
+    owner="$(cat "$LOCK/pid" 2>/dev/null)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+        rm -rf "$LOCK"
+        continue
+    fi
+    sleep 0.1
+done
+[ "$got_lock" = 1 ] || die "another launch for $VERSION holds $LOCK" 1
+echo "$$" >"$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 
-# Dedupe 2: a live worker. A pid file whose process is gone is stale and means nothing.
+# Dedupe 1: a live worker. A pid file whose process is gone is stale and means nothing.
 if [ -f "$PIDF" ]; then
     OLD="$(cat "$PIDF" 2>/dev/null)"
     if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null; then
@@ -147,28 +203,75 @@ if [ -f "$PIDF" ]; then
     fi
 fi
 
+if [ "$RETRY" = 0 ]; then
+    # Dedupe 2: an earlier attempt recorded in the state file. launch_failed and a dead `running` do not count.
+    if [ -f "$STATEF" ]; then
+        ST="$(jq -r '.status // empty' "$STATEF" 2>/dev/null)"
+        case "$ST" in
+            pr_open | no_pr)
+                echo "canary fix for $VERSION was already attempted (state $ST, $(jq -r '.pr_url // empty' "$STATEF")); not relaunching (use --retry to override); log $LOG"
+                exit 0
+                ;;
+        esac
+    fi
+    # Dedupe 3: a PR for the branch in ANY state. gh failing is fail closed: nothing is launched.
+    PRS="$(gh pr list -R "$SLUG" --head "$BRANCH" --state all --json url,state 2>&1)" \
+        || die "cannot check for an existing PR (gh pr list failed: $PRS); nothing launched" 1
+    if [ "$(printf '%s' "$PRS" | jq 'length' 2>/dev/null)" -gt 0 ] 2>/dev/null; then
+        PR_URL="$(printf '%s' "$PRS" | jq -r '.[0].url')"
+        PR_STATE="$(printf '%s' "$PRS" | jq -r '.[0].state')"
+        if [ "$PR_STATE" = OPEN ]; then
+            write_state "$VERSION" pr_open "$PR_URL" || die "cannot write state under $CANARY_DIR" 1
+            echo "$PR_URL"
+        else
+            echo "a PR for $BRANCH already exists ($PR_STATE): $PR_URL; not relaunching (use --retry to override)"
+        fi
+        exit 0
+    fi
+fi
+
 # shellcheck source=../lib/borg/claude-bin.sh
 . "$BORG_HOME/lib/borg/claude-bin.sh"
 borg_resolve_claude_bin || fail_launch "no claude binary found (set BORG_CLAUDE_BIN)"
 [ -f "$PROMPT_FILE" ] || fail_launch "worker prompt missing: $PROMPT_FILE"
-
-WT_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/${REPO##*/}"
-WT="$WT_ROOT/canary-fix-$VERSION"
-if [ ! -d "$WT" ]; then
-    mkdir -p "$WT_ROOT" || fail_launch "cannot create worktree root $WT_ROOT"
-    git -C "$REPO" fetch -q origin main 2>/dev/null || true
-    if git -C "$REPO" show-ref --verify -q "refs/heads/$BRANCH"; then
-        git -C "$REPO" worktree add -q "$WT" "$BRANCH" >/dev/null 2>&1 || fail_launch "git worktree add failed for existing branch $BRANCH"
-    else
-        git -C "$REPO" worktree add -q "$WT" -b "$BRANCH" origin/main >/dev/null 2>&1 || fail_launch "git worktree add failed for $BRANCH off origin/main"
-    fi
+if command -v perl >/dev/null 2>&1; then
+    NEWSESSION=(perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or die "exec: $!"')
+elif command -v python3 >/dev/null 2>&1; then
+    NEWSESSION=(python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])')
+else
+    fail_launch "neither perl nor python3 is available to start the worker in its own session"
 fi
 
+# Fresh base: a failed fetch is launch_failed. A branch already on origin would make the wrapper's push non-fast-forward.
+git -C "$REPO" fetch -q origin main 2>/dev/null || fail_launch "git fetch origin main failed"
+REMOTE="$(git -C "$REPO" ls-remote --heads origin "$BRANCH" 2>/dev/null)" || fail_launch "git ls-remote origin failed (fetch side)"
+[ -z "$REMOTE" ] || fail_launch "branch $BRANCH already exists on origin; delete it or open the PR by hand"
+
+WT_ROOT="$STATE_ROOT/worktrees/${REPO##*/}"
+WT="$WT_ROOT/canary-fix-$VERSION"
+mkdir -p "$WT_ROOT" || fail_launch "cannot create worktree root $WT_ROOT"
+git -C "$REPO" worktree prune
+if [ -e "$WT" ]; then
+    git -C "$REPO" worktree remove -f "$WT" >/dev/null 2>&1 || fail_launch "worktree path $WT exists and cannot be removed"
+fi
+git -C "$REPO" worktree add -q -B "$BRANCH" "$WT" origin/main >/dev/null 2>&1 || fail_launch "git worktree add failed for $BRANCH off origin/main"
+
+# Scratch: the worker's only writable dir outside its worktree. A copy of the report and of the changelog, so the
+# worker needs neither the state dir nor the network.
+rm -rf "$SCRATCH"
+mkdir -p "$SCRATCH" || fail_launch "cannot create $SCRATCH"
+cp "$REPORT" "$SCRATCH/report.log" || fail_launch "cannot copy the report into $SCRATCH"
+curl -fsSL --max-time 30 "$CHANGELOG_URL" -o "$SCRATCH/CHANGELOG.md" 2>/dev/null || fail_launch "cannot fetch the changelog from $CHANGELOG_URL"
+
 write_state "$VERSION" running "" || die "cannot write state under $CANARY_DIR" 1
-nohup "$SELF" --run-worker "$VERSION" "$WT" "$BORG_CLAUDE_BIN" "$CANDIDATE" "$REPORT" "$PROMPT_FILE" \
+rm -f "$PIDF"
+nohup "${NEWSESSION[@]}" "$SELF" --run-worker "$VERSION" "$WT" "$BORG_CLAUDE_BIN" "$CANDIDATE" \
     </dev/null >/dev/null 2>&1 &
-WPID=$!
-echo "$WPID" >"$PIDF"
-disown "$WPID" 2>/dev/null || true
-echo "canary fix worker launched for $VERSION (pid $WPID); log $LOG; state $CANARY_DIR/fix-$VERSION.json"
+disown "$!" 2>/dev/null || true
+# The wrapper writes its own pid file first thing; wait for it so a caller that returns now can already see it.
+for ((i = 0; i < 50; i++)); do
+    [ -s "$PIDF" ] && break
+    sleep 0.1
+done
+echo "canary fix worker launched for $VERSION (pid $(cat "$PIDF" 2>/dev/null)); log $LOG; state $STATEF"
 exit 0

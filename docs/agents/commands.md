@@ -80,20 +80,36 @@ borg canary --gate-hash  Print one line: the sha256 (64 lowercase hex) of
                          missing input hashes as empty and warns on
                          stderr. The heal script compares it to lift a
                          hold once borg changes.
-borg canary fix --claude <abs binary> --report <abs report>
+borg canary fix --claude <abs binary> --report <abs report> [--retry]
                          After a failed canary: launch ONE detached
-                         unattended `claude -p` worker (bin/borg-canary-fix,
-                         prompt config/canary-fix-prompt.md) in a worktree on
-                         canary-fix/<version>. It fixes borg or acks each
-                         changelog line like #700, proves it offline and
-                         opens a PR; it never merges. Returns at once: exit 0
-                         = launched, already running, or an open PR exists
-                         (URL printed); non-zero = could not launch (reason
-                         on stderr). Worker flags: --model sonnet,
-                         --max-budget-usd 3, acceptEdits plus a scoped
-                         --allowedTools list, never skip-permissions.
-                         State: <state root>/canary/fix-<version>.json with
-                         status running|pr_open|no_pr|launch_failed, pr_url,
+                         unattended `claude -p` worker
+                         (bin/borg-canary-fix, prompt
+                         config/canary-fix-prompt.md) in a worktree on
+                         canary-fix/<version>, in its own session so
+                         launchd cannot kill it. The worker edits and
+                         commits only: it never pushes and never touches
+                         GitHub. When it exits the wrapper pushes
+                         exactly canary-fix/<version> (no force) and
+                         runs `gh pr create`; a human merges. One
+                         attempt per version: a live worker, state
+                         pr_open or no_pr, or a PR in any state (closed
+                         too) means no relaunch and exit 0 with the
+                         reason; launch_failed may relaunch; --retry
+                         overrides. `gh pr list` failing exits non-zero
+                         and launches nothing. Worker flags: --model
+                         sonnet, --max-budget-usd 3, acceptEdits, a
+                         scoped --allowedTools list (git
+                         add/commit/status/diff/log/show, bats, rg,
+                         grep, shasum, printf, cut, ls, head, tail, jq
+                         and bin/borg-canary-proof), --disallowedTools
+                         (gh, git push, claude, curl), a Bash sandbox
+                         with no network, BORG_HOME set to the worktree.
+                         Proof: bin/borg-canary-proof <candidate>
+                         <report> <scratch> checks the changelog and the
+                         failing bats files, never a live probe.
+                         State: <state root>/canary/fix-<version>.json
+                         with status
+                         running|pr_open|no_pr|launch_failed, pr_url,
                          log, updated_at.
 borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          Remove archive names only, never anything under
