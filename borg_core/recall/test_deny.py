@@ -201,3 +201,18 @@ def test_a_string_or_a_path_in_another_segment_is_not_a_transcript_read(command:
 )
 def test_a_reader_and_a_transcript_path_in_one_segment_is_denied(command: str) -> None:
     assert deny.decide(_payload("Bash", {"command": command})) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -ho '\"label\":\"[^\"]*\"' ~/.claude/projects/-x/s/subagents/workflows/wf_1/agent-a.meta.json",
+        "cat /Users/me/.claude/projects/-x/s/subagents/workflows/wf_1/agent-a.meta.json "
+        "/Users/me/.claude/projects/-x/s/subagents/workflows/wf_1/agent-b.meta.json",
+        "jq .label ~/.claude/projects/-x/s/workflows/scripts/run.js",
+    ],
+)
+def test_bash_read_of_non_transcript_file_under_projects_is_allowed(command: str) -> None:
+    """Workflow ``*.meta.json`` and scripts sit under projects/ but are not transcripts (retro 156c7d9e)."""
+    assert deny.names_transcript("Bash", {"command": command}) is None
+    assert deny.decide(_payload("Bash", {"command": command})) == 0

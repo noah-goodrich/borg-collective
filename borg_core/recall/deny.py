@@ -42,6 +42,7 @@ EXEMPT_FIRST_WORDS = frozenset({"borg", "drone", "git", "gh", "echo", "printf"})
 GREPS = frozenset("grep egrep fgrep rg ag ack ugrep zgrep".split())
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
 INTERPRETERS = frozenset("python python3 node ruby perl awk gawk".split())
+DATA_SUFFIXES = frozenset({".json", ".js", ".md", ".txt", ".sh", ".yaml", ".yml"})
 _WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")
 _SEGMENT_SPLIT = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\n|;|&&|\|\||\||&")
 _RUN = re.compile(r"[^\s'\"`;|&()<>]*")
@@ -95,6 +96,12 @@ def _segments(command: str) -> list[str]:
     return out
 
 
+def _is_data_file(token: str) -> bool:
+    """A file under projects/ that is not a transcript (workflow ``*.meta.json``, scripts, notes): reading it is fine.
+    A directory, a ``*.jsonl`` and an archive copy (``*.jsonl@<inode>``) stay denied."""
+    return os.path.splitext(token)[1] in DATA_SUFFIXES and not _archive_pattern().search(token)
+
+
 def _path_tokens(segment: str) -> list[str]:
     """Tokens of a segment that look like paths (absolute, ``~``, or ``$VAR`` led). The pattern argument of grep and
     its kin is dropped: it is searched for, not read."""
@@ -113,7 +120,7 @@ def _path_tokens(segment: str) -> list[str]:
         token = token.lstrip("(`").rstrip(")`;")
         if "=" in token and token[:1] not in "/~$":
             token = token.split("=", 1)[1]
-        if token[:1] in ("/", "~", "$") and _mentions(token):
+        if token[:1] in ("/", "~", "$") and _mentions(token) and not _is_data_file(token):
             paths.append(token)
     return paths
 
