@@ -28,6 +28,7 @@ borg_core/                  Python core the CLI dispatches into (see Architectur
     evals/runstats.py       Pure half: parse result, record, Wilson, report
     evals/sweep/            Weekly live eval sweep: core.py (pure), shell.py, cli.py
     nextpick/sweeprow.py    Pure: the `borg next` item the eval sweep raises
+    nextpick/canaryrow.py   Pure: the `borg next` rows the canary fix worker raises (state: <state root>/canary/fix-<version>.json)
     launchd/borg.eval-sweep.plist   Weekly sweep agent (opt-in: BORG_EVAL_SWEEP=1)
     handoff/                `borg handoff`: core.py (pure template + lint), shell.py, cli.py, fixtures/
     chores/                 `borg chores run`: core.py (pure command parser), scan.py (stale mentions), cli.py, gate.py (one-time stop decision)

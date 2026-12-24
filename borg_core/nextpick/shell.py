@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,7 @@ from typing import Any
 from borg_core import paths, plan_resolve, retention
 from borg_core.link import core as link_core
 from borg_core.link import shell as link_shell
-from borg_core.nextpick import sweeprow
+from borg_core.nextpick import canaryrow, sweeprow
 from borg_core.planstate import shell as planstate_shell
 from borg_core.recon import core as recon_core
 
@@ -172,9 +174,60 @@ def sweep_items(now_epoch: float) -> list[dict[str, str]]:
         return []
 
 
+LAUNCHER_TIMEOUT = 5.0
+_TRIPLE = re.compile(r"\d+\.\d+\.\d+")
+_LOG = logging.getLogger(__name__)
+
+
+def canary_dir() -> Path:
+    """`<state root>/canary`, where the canary fix worker writes `fix-<version>.json` (contract: canaryrow.py)."""
+    return paths.state_root() / "canary"
+
+
+def launcher_version() -> str | None:
+    """First x.y.z of `<launcher> --version`, the launcher being `$BORG_CANARY_LAUNCHER` or `claude` (as bin/borg-canary
+    resolves it). None when it cannot be run or read within `LAUNCHER_TIMEOUT`."""
+    try:
+        done = subprocess.run(
+            [os.environ.get("BORG_CANARY_LAUNCHER") or "claude", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=LAUNCHER_TIMEOUT,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    found = _TRIPLE.search(done.stdout)
+    return found[0] if found else None
+
+
+def canary_items() -> list[dict[str, str]]:
+    """The `borg next` rows the canary fix worker raises, or []. Fail-open: a malformed or unreadable state file is
+    skipped (logged at debug), so it can never break `borg next` or `borg link`. The decisions are
+    `canaryrow.canary_items`."""
+    try:
+        states = []
+        for target in sorted(canary_dir().glob("fix-*.json")):
+            try:
+                state = canaryrow.fix_state(json.loads(target.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                state = None
+            if state is None:
+                _LOG.debug("canary fix state skipped (unreadable or malformed): %s", target)
+                continue
+            states.append(state)
+        if not any(s["status"] != "running" for s in states):
+            return []
+        return canaryrow.canary_items(states, launcher_version())
+    # JUSTIFICATION: an unreadable canary state must mean no row, never a failed chooser.
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+
+
 def queen_owned() -> dict[str, dict[str, Any]]:
     """`{"queen": {"items": owned items, "mtime": float | None}}`: the Queen's newest checkpoint items plus the
-    weekly eval sweep's item, or `{}`. Fail-open.
+    weekly eval sweep's item and the canary fix-PR rows, or `{}`. Fail-open.
 
     The Queen is not in the registry; its checkpoints live in `<orchestrator root>/.borg/checkpoints`. The read is the
     one repositories use (`link.shell.read_latest_checkpoint`, then `recon.core.checkpoint_owned_items`), so the rows
@@ -189,7 +242,7 @@ def queen_owned() -> dict[str, dict[str, Any]]:
     # JUSTIFICATION: an unreadable Queen checkpoint must mean no Queen rows, never a failed chooser.
     except Exception:  # pylint: disable=broad-exception-caught
         items = []
-    items = [*items, *sweep_items(datetime.now(timezone.utc).timestamp())]
+    items = [*items, *sweep_items(datetime.now(timezone.utc).timestamp()), *canary_items()]
     return {QUEEN: {"items": items, "mtime": mtime}} if items else {}
 
 
