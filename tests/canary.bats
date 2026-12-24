@@ -280,3 +280,87 @@ STUB
     [[ "$output" != *"ledger not found"* ]] || false
     [ "$status" -eq 0 ]
 }
+
+# ---- --gate-hash: a digest of the verdict inputs other than the candidate -------------------------------------------
+
+# A throwaway git repo as BORG_HOME, so HEAD can move without touching the real checkout.
+make_home() {
+    export BORG_HOME="${BATS_TEST_TMPDIR}/home"
+    mkdir -p "$BORG_HOME"
+    git -C "$BORG_HOME" init -q
+    git -C "$BORG_HOME" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+}
+
+gate_hash() {
+    "$BIN" --gate-hash 2>"${BATS_TEST_TMPDIR}/gate.err"
+}
+
+@test "gate-hash: one line of 64 lowercase hex, exit 0, no candidate needed" {
+    make_home
+    run gate_hash
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    [ ! -s "${BATS_TEST_TMPDIR}/gate.err" ]
+}
+
+@test "gate-hash: stable when nothing changes" {
+    make_home
+    a="$(gate_hash)"
+    b="$(gate_hash)"
+    [ "$a" = "$b" ]
+}
+
+@test "gate-hash: changes when the ledger changes" {
+    make_home
+    a="$(gate_hash)"
+    ack 2.1.330 "$BARE_LINE" fixed "changed"
+    b="$(gate_hash)"
+    [ "$a" != "$b" ]
+}
+
+@test "gate-hash: changes when the terms file changes" {
+    make_home
+    cp "$BORG_CANARY_TERMS_FILE" "${BATS_TEST_TMPDIR}/terms.txt"
+    export BORG_CANARY_TERMS_FILE="${BATS_TEST_TMPDIR}/terms.txt"
+    a="$(gate_hash)"
+    printf 'newterm\n' >>"$BORG_CANARY_TERMS_FILE"
+    b="$(gate_hash)"
+    [ "$a" != "$b" ]
+}
+
+@test "gate-hash: changes when HEAD of BORG_HOME moves" {
+    make_home
+    a="$(gate_hash)"
+    git -C "$BORG_HOME" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m two
+    b="$(gate_hash)"
+    [ "$a" != "$b" ]
+}
+
+@test "gate-hash: a missing input still prints a hash, with a warning on stderr" {
+    make_home
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/nope.tsv"
+    run gate_hash
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    grep -q "nope.tsv" "${BATS_TEST_TMPDIR}/gate.err"
+}
+
+@test "gate-hash: a missing file hashes like an empty one" {
+    make_home
+    : >"${BATS_TEST_TMPDIR}/empty.tsv"
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/empty.tsv"
+    a="$(gate_hash)"
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/nope.tsv"
+    b="$(gate_hash)"
+    [ "$a" = "$b" ]
+}
+
+@test "gate-hash: a BORG_HOME with no HEAD still prints a hash and warns" {
+    export BORG_HOME="${BATS_TEST_TMPDIR}/nogit"
+    mkdir -p "$BORG_HOME"
+    run gate_hash
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ ^[0-9a-f]{64}$ ]]
+    grep -qi "HEAD" "${BATS_TEST_TMPDIR}/gate.err"
+}
