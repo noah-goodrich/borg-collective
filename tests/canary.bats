@@ -201,8 +201,8 @@ STUB
     [ "$status" -ne 0 ]
     [[ "$output" == *"FAIL changelog"* ]] || false
     [[ "$output" == *"Deprecated \`SendMessage\`"* ]] || false
-    [[ "$output" != *"Removed the \`--bare\`"*"FAIL"* ]]
-    [[ "$output" != *"FAIL changelog"*"Removed the \`--bare\`"* ]]
+    [[ "$output" == *"1 unacknowledged"* ]] || false
+    [[ "$output" != *"Removed the"* ]]
 }
 
 @test "ledger: a line whose text changed no longer matches its ack and FAILs" {
