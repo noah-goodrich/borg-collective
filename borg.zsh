@@ -1307,8 +1307,14 @@ cmd_resume() {
 }
 
 # borg canary --claude <binary>: gate a Claude Code CLI upgrade (changelog grep, offline suite, live probes).
-# Thin delegate to bin/borg-canary. BORG_CANARY_BIN overrides the binary (tests).
+# Thin delegate to bin/borg-canary; `fix` goes to bin/borg-canary-fix. BORG_CANARY_BIN / BORG_CANARY_FIX_BIN override (tests).
 cmd_canary() {
+    if [[ "${1:-}" == fix ]]; then
+        local fixbin="${BORG_CANARY_FIX_BIN:-$BORG_HOME/bin/borg-canary-fix}"
+        [[ -x "$fixbin" ]] || die "borg-canary-fix not found at $fixbin"
+        BORG_HOME="$BORG_HOME" "$fixbin" "${@:2}"
+        return
+    fi
     local bin="${BORG_CANARY_BIN:-$BORG_HOME/bin/borg-canary}"
     [[ -x "$bin" ]] || die "borg-canary not found at $bin"
     BORG_HOME="$BORG_HOME" "$bin" "$@"
