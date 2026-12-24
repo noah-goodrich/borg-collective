@@ -73,6 +73,13 @@ borg canary --claude <binary>
                          FAILs; a reworded line FAILs again; a malformed
                          row or missing ledger FAILs. Header comment of
                          bin/borg-canary has the fingerprint command.
+borg canary --gate-hash  Print one line: the sha256 (64 lowercase hex) of
+                         the verdict inputs other than the candidate: the
+                         ack ledger, config/canary-terms.txt and the HEAD
+                         of BORG_HOME. Exit 0, no network, no claude. A
+                         missing input hashes as empty and warns on
+                         stderr. The heal script compares it to lift a
+                         hold once borg changes.
 borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          Remove archive names only, never anything under
                          ~/.claude/projects. --session: every name of
