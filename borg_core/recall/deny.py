@@ -99,7 +99,8 @@ def _segments(command: str) -> list[str]:
 def _is_data_file(token: str) -> bool:
     """A file under projects/ that is not a transcript (workflow ``*.meta.json``, scripts, notes): reading it is fine.
     A directory, a ``*.jsonl`` and an archive copy (``*.jsonl@<inode>``) stay denied."""
-    return os.path.splitext(token)[1] in DATA_SUFFIXES and not _archive_pattern().search(token)
+    suffix = os.path.splitext(token)[1]
+    return suffix in DATA_SUFFIXES and not re.search(r"[<>]", token) and not _archive_pattern().search(token)
 
 
 def _path_tokens(segment: str) -> list[str]:
@@ -174,7 +175,7 @@ def _path_names_transcript(value: str, cwd: str | None, *, search: bool) -> bool
     elif cwd:
         candidates.add(os.path.realpath(os.path.join(cwd, value)))
     for candidate in candidates:
-        if not _mentions(candidate):
+        if not _mentions(candidate) or _is_data_file(candidate):
             continue
         if search or archive.is_transcript(Path(candidate).name) or _archive_pattern().search(candidate):
             return True

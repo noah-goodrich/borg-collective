@@ -216,3 +216,13 @@ def test_bash_read_of_non_transcript_file_under_projects_is_allowed(command: str
     """Workflow ``*.meta.json`` and scripts sit under projects/ but are not transcripts (retro 156c7d9e)."""
     assert deny.names_transcript("Bash", {"command": command}) is None
     assert deny.decide(_payload("Bash", {"command": command})) == 0
+
+
+def test_attached_redirect_does_not_hide_a_transcript_read() -> None:
+    command = "cat ~/.claude/projects/-x/s.jsonl>/tmp/out.txt"
+    assert deny.names_transcript("Bash", {"command": command}) == command
+
+
+def test_grep_tool_on_non_transcript_file_under_projects_is_allowed() -> None:
+    path = "/Users/me/.claude/projects/-x/s/subagents/workflows/wf_1/agent-a.meta.json"
+    assert deny.names_transcript("Grep", {"path": path, "pattern": "label"}) is None
