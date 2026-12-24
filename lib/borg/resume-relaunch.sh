@@ -265,6 +265,16 @@ _rr_launch() { # <sid> <cwd> <claude-bin> <name> <session>
     return 0
 }
 
+# Every drone window is two panes side by side: claude on the left, a plain shell on the right. A relaunched window
+# gets the same layout as `drone up`. Idempotent (only a one-pane window is split) and best effort: a failed split
+# never fails the relaunch. -d keeps focus on the claude pane.
+_rr_ensure_right_pane() { # <claude pane id> <cwd>
+    local _n
+    _n="$(_bi_tmux display-message -p -t "$1" '#{window_panes}' 2>/dev/null)" || return 0
+    [ "$_n" = 1 ] || return 0
+    _bi_tmux split-window -d -h -p 50 -t "$1" -c "$2" >/dev/null 2>&1 || true
+}
+
 # Exit 0 when the registry row's claude pid is alive with the recorded start (epoch, or a legacy string).
 _rr_original_alive() { # <registry file>
     local _p _e _s
@@ -390,6 +400,9 @@ EOF
 
     _rr_watch "$_sid" "$_rr_pane" "$_since"
     _res="$_rr_res"
+    # After the startup check, so halving the pane's width never changes what the screen capture saw. Whatever the
+    # outcome, the window the user is left with has the same two panes as a `drone up` window.
+    _rr_ensure_right_pane "$_rr_pane" "$_cwd"
     if [ "$_res" = ok ]; then
         _rw_update "$_lead" --argjson now "$(_rc_now)" --arg p "$_rr_pane" --arg c "$_cause" \
             '.relaunch = {at: $now, pane: $p, cause: $c}'
