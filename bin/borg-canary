@@ -5,6 +5,15 @@
 # Stdout is one line per check: PASS, FAIL or SKIP plus the reason (a FAIL may add indented detail lines).
 # The same report is written to <state root>/canary/<candidate version>.log.
 #
+# Ack ledger (config/canary-acks.tsv): a flagged changelog line that was reviewed and handled is recorded there so the
+# next candidate does not fail on it again. One row per line, 4 TAB-separated columns:
+#   <version>  <fingerprint>  <resolution>  <reason>
+# version = the changelog heading the line sits under. fingerprint = first 16 hex of the sha256 of the line exactly as
+# the changelog prints it (the bullet included): printf '%s' "<line>" | shasum -a 256 | cut -c1-16. resolution =
+# `fixed` (borg changed) or `not-affected` (borg checked, no change). reason = short text naming the change or the
+# evidence. `#` comments and blank lines are ignored. An acked line is reported as acknowledged; an unacked match
+# still FAILs; reworded text gets a new fingerprint and FAILs again; a malformed row or missing file FAILs the check.
+#
 # Checks, in order:
 #   changelog          changelog entries newer than the launcher's version up to the candidate's, grepped for
 #                      Removed/Deprecated/Renamed/Unshipped/Changed lines naming a term in config/canary-terms.txt.
@@ -19,6 +28,7 @@
 #   BORG_CANARY_CHANGELOG_URL  changelog source (default: the Claude Code CHANGELOG.md on GitHub). file:// works.
 #   BORG_CANARY_LAUNCHER       the binary the launcher points at today (default: `claude` on PATH).
 #   BORG_CANARY_TERMS_FILE     canary term list (default: <repo>/config/canary-terms.txt).
+#   BORG_CANARY_ACKS_FILE      ack ledger (default: <repo>/config/canary-acks.tsv), see above.
 #   BORG_CANARY_TEST_CMD       the offline suite command (default: make -C <repo> test-bats).
 #   BORG_CANARY_LOG_DIR        report directory (default: <state root>/canary).
 #   BORG_CANARY_LIVE           0 skips the live probes. CI=<anything> skips them too.
@@ -29,6 +39,7 @@ BORG_HOME="${BORG_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 CHANGELOG_URL="${BORG_CANARY_CHANGELOG_URL:-https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md}"
 LAUNCHER="${BORG_CANARY_LAUNCHER:-claude}"
 TERMS_FILE="${BORG_CANARY_TERMS_FILE:-$BORG_HOME/config/canary-terms.txt}"
+ACKS_FILE="${BORG_CANARY_ACKS_FILE:-$BORG_HOME/config/canary-acks.tsv}"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
 LOG_DIR="${BORG_CANARY_LOG_DIR:-$STATE_ROOT/canary}"
 PROBE_MODEL="${BORG_CANARY_MODEL:-haiku}"
@@ -80,9 +91,18 @@ record() {
     return 0
 }
 
+# First 16 hex of the sha256 of stdin: the fingerprint of a changelog line in the ack ledger.
+sha16() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -c1-16
+    else
+        sha256sum | cut -c1-16
+    fi
+}
+
 # ---- 1. changelog grep ------------------------------------------------------------------------------------------
 check_changelog() {
-    local current body hits
+    local current body hits acks_bad acks_ok="" acked="" ack_n=0
     current="$(version_of "$LAUNCHER")"
     if [ -z "$current" ]; then
         record FAIL changelog "cannot read the launcher's current version from '$LAUNCHER --version'"
@@ -92,6 +112,26 @@ check_changelog() {
         record FAIL changelog "canary term list not found: $TERMS_FILE"
         return
     fi
+    if [ ! -f "$ACKS_FILE" ]; then
+        record FAIL changelog "ack ledger not found: $ACKS_FILE"
+        return
+    fi
+    # Ledger rows: version, fingerprint, resolution, reason. A malformed row fails the check; it is never skipped.
+    acks_bad="$(awk -F'\t' '
+        /^#/ || /^[ \t\r]*$/ { next }
+        NF != 4 { printf "line %d: malformed ack row, expected 4 tab-separated columns, got %d\n", NR, NF; next }
+        $1 !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { printf "line %d: malformed ack row, bad version \"%s\"\n", NR, $1; next }
+        length($2) != 16 || $2 !~ /^[0-9a-f]+$/ { printf "line %d: malformed ack row, fingerprint must be 16 lowercase hex\n", NR; next }
+        $3 != "fixed" && $3 != "not-affected" { printf "line %d: malformed ack row, resolution must be fixed or not-affected, got \"%s\"\n", NR, $3; next }
+        $4 ~ /^[ \t]*$/ { printf "line %d: malformed ack row, empty reason\n", NR; next }' "$ACKS_FILE")"
+    if [ -n "$acks_bad" ]; then
+        local -a bad_detail=()
+        local line
+        while IFS= read -r line; do bad_detail+=("$line"); done <<<"$acks_bad"
+        record FAIL changelog "ack ledger $ACKS_FILE has ${#bad_detail[@]} malformed row(s)" "${bad_detail[@]}"
+        return
+    fi
+    acks_ok="$(awk -F'\t' '/^#/ || /^[ \t\r]*$/ { next } { print }' "$ACKS_FILE")"
     if ! body="$(curl -fsSL --max-time 30 "$CHANGELOG_URL" 2>/dev/null)" || [ -z "$body" ]; then
         record FAIL changelog "changelog unreachable ($CHANGELOG_URL); the next run retries"
         return
@@ -110,7 +150,7 @@ check_changelog() {
         terms+=("$t")
     done <"$TERMS_FILE"
     hits=""
-    local ver line term
+    local ver line term fp res
     while IFS=$'\t' read -r ver line; do
         [ -n "$ver" ] || continue
         # in range: current < ver <= candidate
@@ -120,7 +160,14 @@ check_changelog() {
         printf '%s\n' "$line" | grep -qiE "$keyword" || continue
         for term in "${terms[@]}"; do
             if printf '%s\n' "$line" | grep -qF -- "$term"; then
-                hits+="${ver}: ${line}"$'\n'
+                fp="$(printf '%s' "$line" | sha16)"
+                res="$(printf '%s\n' "$acks_ok" | awk -F'\t' -v v="$ver" -v f="$fp" '$1 == v && $2 == f { print $3 ": " $4; exit }')"
+                if [ -n "$res" ]; then
+                    acked+="${ver}: ${res}"$'\n'
+                    ack_n=$((ack_n + 1))
+                else
+                    hits+="${ver}: ${line}"$'\n'
+                fi
                 break
             fi
         done
@@ -128,7 +175,11 @@ check_changelog() {
     if [ -n "$hits" ]; then
         local -a detail=()
         while IFS= read -r line; do detail+=("$line"); done <<<"${hits%$'\n'}"
-        record FAIL changelog "${#detail[@]} line(s) between $current and $CAND_VERSION name a canary term" "${detail[@]}"
+        record FAIL changelog "${#detail[@]} unacknowledged line(s) between $current and $CAND_VERSION name a canary term ($ack_n acknowledged)" "${detail[@]}"
+    elif [ "$ack_n" -gt 0 ]; then
+        local -a ack_detail=()
+        while IFS= read -r line; do ack_detail+=("acknowledged $line"); done <<<"${acked%$'\n'}"
+        record PASS changelog "$ack_n canary-term line(s) acknowledged in the ledger ($current to $CAND_VERSION)" "${ack_detail[@]}"
     else
         record PASS changelog "no canary term in Removed/Deprecated/Renamed/Unshipped/Changed lines ($current to $CAND_VERSION)"
     fi

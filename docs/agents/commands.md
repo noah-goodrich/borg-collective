@@ -59,6 +59,20 @@ borg recall archive [--quiet | --check]
                          healthy or switched off. `borg link --brief`
                          prints the headline as one line. See
                          borg_core/recall/canary.py.
+borg canary --claude <binary>
+                         Gate a Claude Code upgrade (bin/borg-canary): a
+                         changelog grep against config/canary-terms.txt,
+                         the offline suite, three live probes. Exit 0 =
+                         safe. A flagged changelog line that was reviewed
+                         and handled goes in config/canary-acks.tsv, one
+                         row of 4 TAB-separated columns: version, 16-hex
+                         sha256 fingerprint of the exact line (bullet
+                         included), `fixed` or `not-affected`, and a
+                         reason naming the change or evidence. An acked
+                         line prints as acknowledged; an unacked match
+                         FAILs; a reworded line FAILs again; a malformed
+                         row or missing ledger FAILs. Header comment of
+                         bin/borg-canary has the fingerprint command.
 borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          Remove archive names only, never anything under
                          ~/.claude/projects. --session: every name of

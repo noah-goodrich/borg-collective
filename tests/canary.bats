@@ -10,6 +10,8 @@ setup() {
     export BORG_CANARY_TERMS_FILE="${FX}/terms.txt"
     export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-clean.md"
     export BORG_CANARY_TEST_CMD="true"
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/acks.tsv"
+    printf '# empty ledger\n' >"$BORG_CANARY_ACKS_FILE"
     export CI=1
     unset BORG_CANARY_LIVE
     mkdir -p "${BATS_TEST_TMPDIR}/bin"
@@ -17,6 +19,19 @@ setup() {
     make_claude "${BATS_TEST_TMPDIR}/bin/launcher" "2.1.326"
     export BORG_CANARY_LAUNCHER="${BATS_TEST_TMPDIR}/bin/launcher"
 }
+
+# Ledger fingerprint of a changelog line: first 16 hex of the sha256 of the line text, as the changelog prints it.
+fp() {
+    printf '%s' "$1" | shasum -a 256 | cut -c1-16
+}
+
+# Usage: ack <version> <line text> <resolution> <reason>   (appends a ledger row)
+ack() {
+    printf '%s\t%s\t%s\t%s\n' "$1" "$(fp "$2")" "$3" "$4" >>"$BORG_CANARY_ACKS_FILE"
+}
+
+BARE_LINE="- Removed the \`--bare\` flag from print mode"
+SEND_LINE="- Deprecated \`SendMessage\` in favor of a new tool"
 
 make_claude() {
     printf '#!/bin/sh\necho "%s (Claude Code)"\n' "$2" >"$1"
@@ -163,4 +178,105 @@ STUB
     grep -q "kill-session" "$TMUX_CALLS"
     [[ "$report" == *"FAIL probe-statusline"*"${BORG_CANARY_LOG_DIR}/probe-cwd"* ]] || false
     [[ "$report" == *"trust"* ]]
+}
+
+# ---- acknowledgement ledger -------------------------------------------------------------------------------------
+
+@test "ledger: every flagged line acked: PASS, exit 0, lines reported as acknowledged with the reason" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    ack 2.1.330 "$BARE_LINE" fixed "borg-canary no longer passes --bare"
+    ack 2.1.327 "$SEND_LINE" not-affected "borg never calls SendMessage"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PASS changelog"* ]] || false
+    [[ "$output" == *"acknowledged"* ]] || false
+    [[ "$output" == *"borg never calls SendMessage"* ]] || false
+    [[ "$output" != *"FAIL"* ]]
+}
+
+@test "ledger: one line unacked: FAIL lists only the unacked line" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    ack 2.1.330 "$BARE_LINE" fixed "borg-canary no longer passes --bare"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"Deprecated \`SendMessage\`"* ]] || false
+    [[ "$output" == *"1 unacknowledged"* ]] || false
+    [[ "$output" != *"Removed the"* ]]
+}
+
+@test "ledger: a line whose text changed no longer matches its ack and FAILs" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    ack 2.1.330 "$BARE_LINE" fixed "r"
+    ack 2.1.327 "- Deprecated \`SendMessage\` in favour of an old tool" not-affected "r"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"Deprecated \`SendMessage\`"* ]]
+}
+
+@test "ledger: an ack is keyed by version too: the right text under another version does not match" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    ack 2.1.330 "$BARE_LINE" fixed "r"
+    ack 2.1.329 "$SEND_LINE" not-affected "r"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]]
+}
+
+@test "ledger: comments and blank lines are ignored" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    printf '\n# note\n\n' >>"$BORG_CANARY_ACKS_FILE"
+    ack 2.1.330 "$BARE_LINE" fixed "r"
+    ack 2.1.327 "$SEND_LINE" not-affected "r"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -eq 0 ]
+}
+
+@test "ledger: an unknown resolution fails loudly, naming the row" {
+    export BORG_CANARY_CHANGELOG_URL="file://${FX}/changelog-hit.md"
+    ack 2.1.330 "$BARE_LINE" ignored "r"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"malformed"* ]] || false
+    [[ "$output" == *"line 2"* ]]
+}
+
+@test "ledger: a row with no reason fails loudly" {
+    printf '2.1.330\t%s\tfixed\t\n' "$(fp "$BARE_LINE")" >>"$BORG_CANARY_ACKS_FILE"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"malformed"* ]]
+}
+
+@test "ledger: a row with too few columns fails loudly even when the changelog is clean" {
+    printf '2.1.330\tdeadbeefdeadbeef\tfixed\n' >>"$BORG_CANARY_ACKS_FILE"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"malformed"* ]]
+}
+
+@test "ledger: a bad fingerprint or version fails loudly" {
+    printf '2.1.330\tnothex\tfixed\tr\n' >>"$BORG_CANARY_ACKS_FILE"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"malformed"* ]]
+}
+
+@test "ledger: a missing ledger file is a FAIL, never a silent empty ledger" {
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_TMPDIR}/nope.tsv"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"FAIL changelog"* ]] || false
+    [[ "$output" == *"ledger"* ]]
+}
+
+@test "the committed ledger passes the canary's own row validation" {
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_DIRNAME}/../config/canary-acks.tsv"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" != *"malformed"* ]] || false
+    [[ "$output" != *"ledger not found"* ]] || false
+    [ "$status" -eq 0 ]
 }
