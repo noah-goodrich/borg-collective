@@ -114,3 +114,25 @@ EOF
     [ "$status" -eq 2 ]
     [[ "$output" == *"no FAIL"* ]] || false
 }
+
+@test "offline-tests: runs exactly the files on the report's failing bats files line" {
+    printf '@test "a" { true; }\n' >"$FIX/tests/a.bats"
+    printf '@test "b" { true; }\n' >"$FIX/tests/b.bats"
+    printf '@test "c" { false; }\n' >"$FIX/tests/c.bats"
+    printf 'FAIL offline-tests: offline suite exited 1\n    failing test: tests/a.bats: x\n    failing bats files: tests/a.bats tests/b.bats\n    # (in test file tests/c.bats, line 1)\n' >"$REPORT"
+    run "$PROOF" "$CAND" "$REPORT" "$SC"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PROVED offline-tests: bats tests/a.bats tests/b.bats passed"* ]] || false
+}
+
+@test "offline-tests: a stubbed failing suite's report feeds the proof end to end" {
+    printf '@test "bad" { false; }\n' >"$FIX/tests/bad.bats"
+    printf '@test "good" { true; }\n' >"$FIX/tests/good.bats"
+    printf 'echo "not ok 1 bad"\necho "# (in test file tests/bad.bats, line 1)"\nexit 1\n' >"${BATS_TEST_TMPDIR}/suite.sh"
+    BORG_CANARY_LIVE=0 BORG_CANARY_TEST_CMD="bash ${BATS_TEST_TMPDIR}/suite.sh" BORG_CANARY_LOG_DIR="${BATS_TEST_TMPDIR}/logs" \
+        BORG_CANARY_CHANGELOG_URL="file://$SC/CHANGELOG.md" BORG_CANARY_ACKS_FILE="$FIX/config/canary-acks.tsv" \
+        BORG_CANARY_TERMS_FILE="$FIX/config/canary-terms.txt" "$FIX/bin/borg-canary" --claude "$CAND" >"$REPORT" || true
+    grep -q 'failing bats files: tests/bad.bats$' "$REPORT"
+    run "$PROOF" "$CAND" "$REPORT" "$SC"
+    [[ "$output" == *"FAILED offline-tests: bats tests/bad.bats"* ]] || false
+}

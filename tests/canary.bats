@@ -364,3 +364,64 @@ gate_hash() {
     [[ "$output" =~ ^[0-9a-f]{64}$ ]] || false
     grep -qi "HEAD" "${BATS_TEST_TMPDIR}/gate.err"
 }
+
+# A stub suite that prints bats TAP output for two failing files and exits 1.
+tap_stub() {
+    cat >"${BATS_TEST_TMPDIR}/suite.sh" <<'STUB'
+echo "1..4"
+echo "ok 1 fine"
+echo "not ok 2 first broken"
+echo "# (in test file tests/alpha.bats, line 7)"
+echo "#   \`false' failed"
+echo "not ok 3 second broken"
+echo "# (in test file tests/alpha.bats, line 12)"
+echo "not ok 4 third broken"
+echo "# (in test file tests/beta.bats, line 3)"
+exit 1
+STUB
+    export BORG_CANARY_TEST_CMD="bash ${BATS_TEST_TMPDIR}/suite.sh"
+}
+
+@test "failing offline suite: the report lists every failing test with its bats file" {
+    tap_stub
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"failing test: tests/alpha.bats: first broken"* ]] || false
+    [[ "$output" == *"failing test: tests/alpha.bats: second broken"* ]] || false
+    [[ "$output" == *"failing test: tests/beta.bats: third broken"* ]] || false
+    [[ "$output" == *"failing bats files: tests/alpha.bats tests/beta.bats"* ]] || false
+}
+
+@test "failing offline suite: the existing 5-line tail is kept" {
+    tap_stub
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" == *"(in test file tests/beta.bats, line 3)"* ]] || false
+}
+
+@test "failing offline suite: more than 20 failing tests print 20 and a +N more line" {
+    cat >"${BATS_TEST_TMPDIR}/suite.sh" <<'STUB'
+for i in $(seq 1 25); do
+    echo "not ok $i broken $i"
+    echo "# (in test file tests/f$i.bats, line 1)"
+done
+exit 1
+STUB
+    export BORG_CANARY_TEST_CMD="bash ${BATS_TEST_TMPDIR}/suite.sh"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [ "$(printf '%s\n' "$output" | grep -c 'failing test: ')" -eq 20 ]
+    [[ "$output" == *"+5 more failing test(s)"* ]] || false
+}
+
+@test "failing offline suite with no TAP failures: no failing-test lines" {
+    export BORG_CANARY_TEST_CMD="echo make exploded; exit 2"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" == *"FAIL offline-tests: offline suite exited 2"* ]] || false
+    [[ "$output" != *"failing test:"* ]] || false
+    [[ "$output" != *"failing bats files"* ]] || false
+}
+
+@test "passing offline suite: the report line is exactly the old one" {
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" == *"PASS offline-tests: offline suite passed"* ]] || false
+    [[ "$output" != *"failing"* ]] || false
+}
