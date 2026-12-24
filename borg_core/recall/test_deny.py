@@ -94,6 +94,12 @@ def test_the_configured_source_root_and_the_real_archive_dir_are_denied() -> Non
         ("Bash", {"command": "grep -r foo src/"}),
         ("Bash", {"command": "grep -n -E 'phase' /Users/me/.claude/projects/-x/abc/workflows/scripts/wf.js"}),
         ("Bash", {"command": "cat /Users/me/.claude/projects/-x/abc/tool-results/out.txt"}),
+        (
+            "Bash",
+            {
+                "command": 'grep -ho \'"label":"[^"]*"\' /Users/me/.claude/projects/-x/abc/workflows/wf_1/agent-a.meta.json'
+            },
+        ),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/abc/workflows/scripts/wf.js"}),
         ("Bash", {"command": "cat docs/borg/transcripts.md"}),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/memory/MEMORY.md"}),
