@@ -17,7 +17,10 @@
 # Checks, in order:
 #   changelog          changelog entries newer than the launcher's version up to the candidate's, grepped for
 #                      Removed/Deprecated/Renamed/Unshipped/Changed lines naming a term in config/canary-terms.txt.
-#   offline-tests      borg's no-network suite (make test-bats).
+#   offline-tests      borg's no-network suite (make test-bats). On FAIL the detail lists each failing test as
+#                      `failing test: <bats file>: <name>` (parsed from TAP `not ok` lines; at most 20, then a `+N more
+#                      failing test(s)` line), one `failing bats files: <f> <f>` line that bin/borg-canary-proof runs, and
+#                      the last 5 lines of output. A PASS line is unchanged.
 #   probe-sessionstart a SessionStart hook fires under `-p`.
 #   probe-handback     a subagent handback lands in agents.jsonl (via hooks/borg-nanoprobe-log.sh).
 #   probe-statusline   the statusline JSON still carries rate_limits.
@@ -215,6 +218,25 @@ check_changelog() {
 }
 
 # ---- 2. offline suite -------------------------------------------------------------------------------------------
+# Failing tests in the bats TAP output passed as $1: up to OFFLINE_MAX_TESTS `failing test: <file>: <name>` lines, a
+# `+N more failing test(s)` line past that, then one `failing bats files: <f> <f>` line (the proof script runs exactly
+# those). A `not ok` takes its file from the `# (in test file F, line N)` line bats prints under it. Prints nothing when
+# the output has no TAP failure (a make or bats crash), so the tail alone carries the report.
+OFFLINE_MAX_TESTS=20
+OFFLINE_MAX_FILES=50
+failing_tests() {
+    printf '%s\n' "$1" | awk -v maxt="$OFFLINE_MAX_TESTS" -v maxf="$OFFLINE_MAX_FILES" '
+        function flush() { if (name != "") { n++; if (n <= maxt) printf "failing test: %s: %s\n", (file == "" ? "?" : file), name
+            if (file != "" && !(file in seen)) { seen[file] = 1; order[++nf] = file } } name = ""; file = "" }
+        /^not ok / { flush(); name = $0; sub(/^not ok [0-9]+ (- )?/, "", name); if (name == "") name = "(unnamed)"; next }
+        /^ok / { flush(); next }
+        name != "" && file == "" && match($0, /\(in test file [^,)]+/) { file = substr($0, RSTART + 14, RLENGTH - 14) }
+        END { flush()
+            if (n > maxt) printf "+%d more failing test(s)\n", n - maxt
+            if (nf > 0) { line = "failing bats files:"; for (i = 1; i <= nf && i <= maxf; i++) line = line " " order[i]
+                if (nf > maxf) line = line " (+" nf - maxf " more)"; print line } }'
+}
+
 check_offline() {
     local out rc
     if [ -n "${BORG_CANARY_TEST_CMD:-}" ]; then
@@ -227,10 +249,11 @@ check_offline() {
     if [ "$rc" -eq 0 ]; then
         record PASS offline-tests "offline suite passed"
     else
-        local -a tail_lines=()
+        local -a detail=()
         local l
-        while IFS= read -r l; do tail_lines+=("$l"); done < <(printf '%s\n' "$out" | tail -n 5)
-        record FAIL offline-tests "offline suite exited $rc" "${tail_lines[@]}"
+        while IFS= read -r l; do detail+=("$l"); done < <(failing_tests "$out")
+        while IFS= read -r l; do detail+=("$l"); done < <(printf '%s\n' "$out" | tail -n 5)
+        record FAIL offline-tests "offline suite exited $rc" "${detail[@]}"
     fi
 }
 

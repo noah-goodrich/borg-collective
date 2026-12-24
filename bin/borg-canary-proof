@@ -6,7 +6,8 @@
 #   changelog      re-runs bin/borg-canary with no live probes and the offline suite stubbed out, reading the changelog
 #                  from <scratch>/CHANGELOG.md (a copy the launcher fetched; the worker's sandbox has no network),
 #                  and requires the changelog check to PASS.
-#   offline-tests  runs ONLY the bats files the report names (not the whole suite: the worker's Bash calls time out
+#   offline-tests  runs ONLY the bats files the report's `failing bats files:` line lists, else every bats file the
+#                  report names (not the whole suite: the worker's Bash calls time out
 #                  at 10 minutes and the suite takes about 20) and requires them to pass. A report that names no
 #                  bats file cannot be proved this way.
 #   probe-*        never run: they are live model calls. Reported UNPROVABLE; the PR must say it is confirmable only
@@ -56,7 +57,13 @@ prove_changelog() {
 
 prove_offline() {
     local f files=() out
-    for f in $(grep -oE '[A-Za-z0-9_./-]+\.bats' "$REPORT" | sort -u); do
+    # The report's `failing bats files:` line (bin/borg-canary) is exact; without it, every bats file the report names.
+    local listed
+    listed="$(sed -n 's/^ *failing bats files: //p' "$REPORT")"
+    if [ -z "$listed" ]; then
+        listed="$(cat "$REPORT")"
+    fi
+    for f in $(printf '%s\n' "$listed" | grep -oE '[A-Za-z0-9_./-]+\.bats' | sort -u); do
         [ -f "$BORG_HOME/$f" ] && files+=("$f")
     done
     if [ ${#files[@]} -eq 0 ]; then
