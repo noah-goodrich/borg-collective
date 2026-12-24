@@ -121,7 +121,7 @@ check_changelog() {
         /^#/ || /^[ \t\r]*$/ { next }
         NF != 4 { printf "line %d: malformed ack row, expected 4 tab-separated columns, got %d\n", NR, NF; next }
         $1 !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { printf "line %d: malformed ack row, bad version \"%s\"\n", NR, $1; next }
-        $2 !~ /^[0-9a-f]{16}$/ { printf "line %d: malformed ack row, fingerprint must be 16 lowercase hex\n", NR; next }
+        length($2) != 16 || $2 !~ /^[0-9a-f]+$/ { printf "line %d: malformed ack row, fingerprint must be 16 lowercase hex\n", NR; next }
         $3 != "fixed" && $3 != "not-affected" { printf "line %d: malformed ack row, resolution must be fixed or not-affected, got \"%s\"\n", NR, $3; next }
         $4 ~ /^[ \t]*$/ { printf "line %d: malformed ack row, empty reason\n", NR; next }' "$ACKS_FILE")"
     if [ -n "$acks_bad" ]; then

@@ -273,11 +273,10 @@ STUB
     [[ "$output" == *"ledger"* ]]
 }
 
-@test "the committed ledger is well formed: 4 tab-separated columns, known resolution, 16-hex fingerprint" {
-    run awk -F'\t' '
-        /^#/ || /^[ \t]*$/ { next }
-        NF != 4 || $1 !~ /^[0-9]+\.[0-9]+\.[0-9]+$/ || $2 !~ /^[0-9a-f]{16}$/ || ($3 != "fixed" && $3 != "not-affected") || $4 == "" {
-            print "bad row " NR; bad = 1 }
-        END { exit bad }' "${BATS_TEST_DIRNAME}/../config/canary-acks.tsv"
+@test "the committed ledger passes the canary's own row validation" {
+    export BORG_CANARY_ACKS_FILE="${BATS_TEST_DIRNAME}/../config/canary-acks.tsv"
+    run "$BIN" --claude "${BATS_TEST_TMPDIR}/bin/cand"
+    [[ "$output" != *"malformed"* ]]
+    [[ "$output" != *"ledger not found"* ]]
     [ "$status" -eq 0 ]
 }
