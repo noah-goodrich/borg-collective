@@ -21,9 +21,11 @@ setup() {
     git -C "${BATS_TEST_TMPDIR}/repo" push -q origin main
     export BORG_CANARY_FIX_REPO="${BATS_TEST_TMPDIR}/repo"
     # Stubs. claude records argv and cwd, optionally sleeps, optionally "opens a PR" (gh then reports one).
-    cat >"${STUBS}/claude" <<'EOF'
+    mkdir -p "${STUBS}/c"
+    cat >"${STUBS}/c/claude" <<'EOF'
 #!/bin/sh
 echo "$PWD" >"$STUBS/claude.cwd"
+echo x >>"$STUBS/claude.count"
 echo "$@" >>"$STUBS/claude.argv"
 [ -n "$CLAUDE_STUB_SLEEP" ] && sleep "$CLAUDE_STUB_SLEEP"
 [ -n "$CLAUDE_STUB_OPENS_PR" ] && echo "https://example.test/pr/9" >"$STUBS/pr_url"
@@ -42,8 +44,8 @@ EOF
 #!/bin/sh
 echo "$@" >>"$STUBS/osascript.argv"
 EOF
-    chmod +x "${STUBS}/claude" "${STUBS}/gh" "${STUBS}/osascript"
-    export PATH="${STUBS}:${PATH}"
+    chmod +x "${STUBS}/c/claude" "${STUBS}/gh" "${STUBS}/osascript"
+    export PATH="${STUBS}:${STUBS}/c:${PATH}"
     printf '#!/bin/sh\necho "2.1.400 (Claude Code)"\n' >"${BATS_TEST_TMPDIR}/cand"
     chmod +x "${BATS_TEST_TMPDIR}/cand"
     CAND="${BATS_TEST_TMPDIR}/cand"
@@ -72,7 +74,7 @@ run_fix() {
     [ "$(jq -r .version "${STATE}/fix-2.1.400.json")" = 2.1.400 ]
     [ "$(jq -r .log "${STATE}/fix-2.1.400.json")" = "${STATE}/fix-2.1.400.log" ]
     [ "$(jq -r .pr_url "${STATE}/fix-2.1.400.json")" = "" ]
-    [[ "$(jq -r .updated_at "${STATE}/fix-2.1.400.json")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
+    [[ "$(jq -r .updated_at "${STATE}/fix-2.1.400.json")" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || false
     wait_status no_pr
     [[ "$(cat "${STUBS}/claude.cwd")" == *"/worktrees/repo/canary-fix-2.1.400" ]] || false
     [ "$(git -C "${BATS_TEST_TMPDIR}/repo" branch --list canary-fix/2.1.400 | wc -l)" -eq 1 ]
@@ -87,7 +89,7 @@ run_fix() {
     [[ "$argv" == *"--max-budget-usd 3"* ]] || false
     [[ "$argv" == *"--permission-mode acceptEdits"* ]] || false
     [[ "$argv" == *"--allowedTools"* ]] || false
-    [[ "$argv" != *"dangerously-skip-permissions"* ]]
+    [[ "$argv" != *"dangerously-skip-permissions"* ]] || false
     [[ "$argv" != *"bypassPermissions"* ]]
 }
 
@@ -107,7 +109,7 @@ run_fix() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"already running"* ]] || false
     wait_status no_pr
-    [ "$(wc -l <"${STUBS}/claude.argv")" -eq 1 ]
+    [ "$(wc -l <"${STUBS}/claude.count")" -eq 1 ]
 }
 
 @test "open PR for the candidate version: print URL, exit 0, state pr_open, no launch" {
@@ -128,7 +130,7 @@ run_fix() {
     run_fix
     [ "$status" -eq 0 ]
     wait_status no_pr
-    [ "$(wc -l <"${STUBS}/claude.argv")" -eq 1 ]
+    [ "$(wc -l <"${STUBS}/claude.count")" -eq 1 ]
 }
 
 @test "state goes running then pr_open with the URL, and a notification is raised" {
@@ -158,10 +160,14 @@ run_fix() {
 }
 
 @test "missing claude on PATH: launch_failed" {
-    export BORG_CLAUDE_BIN="" BORG_CLAUDE_SEARCH_DIRS="${BATS_TEST_TMPDIR}/none"
-    rm "${STUBS}/claude"
-    run env PATH="${STUBS}:/usr/bin:/bin" "$BIN" --claude "$CAND" --report "$REPORT"
+    mkdir -p "${BATS_TEST_TMPDIR}/clean"
+    local t
+    for t in git jq grep head cat dirname sh bash env mv date mkdir rm; do
+        ln -sf "$(command -v "$t")" "${BATS_TEST_TMPDIR}/clean/$t"
+    done
+    run env PATH="${BATS_TEST_TMPDIR}/clean:${STUBS}" BORG_CLAUDE_SEARCH_DIRS="${BATS_TEST_TMPDIR}/none" HOME="${BATS_TEST_TMPDIR}/nohome" "$BIN" --claude "$CAND" --report "$REPORT"
     [ "$status" -ne 0 ]
+    [[ "$output" == *"claude"* ]] || false
     [ "$(jq -r .status "${STATE}/fix-2.1.400.json")" = launch_failed ]
 }
 

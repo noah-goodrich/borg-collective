@@ -80,6 +80,21 @@ borg canary --gate-hash  Print one line: the sha256 (64 lowercase hex) of
                          missing input hashes as empty and warns on
                          stderr. The heal script compares it to lift a
                          hold once borg changes.
+borg canary fix --claude <abs binary> --report <abs report>
+                         After a failed canary: launch ONE detached
+                         unattended `claude -p` worker (bin/borg-canary-fix,
+                         prompt config/canary-fix-prompt.md) in a worktree on
+                         canary-fix/<version>. It fixes borg or acks each
+                         changelog line like #700, proves it offline and
+                         opens a PR; it never merges. Returns at once: exit 0
+                         = launched, already running, or an open PR exists
+                         (URL printed); non-zero = could not launch (reason
+                         on stderr). Worker flags: --model sonnet,
+                         --max-budget-usd 3, acceptEdits plus a scoped
+                         --allowedTools list, never skip-permissions.
+                         State: <state root>/canary/fix-<version>.json with
+                         status running|pr_open|no_pr|launch_failed, pr_url,
+                         log, updated_at.
 borg recall purge (--session <id> | --project <dir> | --all --yes) [--dry-run]
                          Remove archive names only, never anything under
                          ~/.claude/projects. --session: every name of
