@@ -998,6 +998,19 @@ _drone_link_plan() {
     info "Plan linked: PROJECT_PLAN.md -> $target"
 }
 
+# A new branch must start from origin's default branch, not from whatever the main checkout has checked out: with no
+# start point `git worktree add -b` inherits that HEAD. Prints the ref (origin/HEAD's target, else origin/main), or
+# nothing when the repository has no usable origin, so the caller falls back to HEAD.
+_drone_default_base() {
+    local repository_dir="$1" ref
+    git -C "$repository_dir" fetch -q origin 2>/dev/null || true
+    for ref in "$(git -C "$repository_dir" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main; do
+        [[ -n "$ref" ]] && git -C "$repository_dir" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1 \
+            && { print -r -- "$ref"; return 0; }
+    done
+    return 0
+}
+
 cmd_feature() {
     local feature="${2:-}"
     [[ -z "$feature" ]] && die "Usage: drone feature <repository> <branch>"
@@ -1017,7 +1030,9 @@ cmd_feature() {
         if git -C "$repository_dir" show-ref --verify --quiet "refs/heads/$feature" 2>/dev/null; then
             git -C "$repository_dir" worktree add "$work_dir" "$feature"
         else
-            git -C "$repository_dir" worktree add -b "$feature" "$work_dir"
+            local base
+            base=$(_drone_default_base "$repository_dir")
+            git -C "$repository_dir" worktree add --no-track -b "$feature" "$work_dir" ${base:+"$base"}
         fi
         info "Worktree created: $work_dir (branch: $feature)"
         _drone_link_plan "$repository_dir" "$work_dir"

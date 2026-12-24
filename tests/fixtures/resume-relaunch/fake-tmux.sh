@@ -87,6 +87,24 @@ case "$cmd" in
         started "$id"
         echo "$id"
         ;;
+    display-message)
+        log "display-message $*"
+        t=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = "-t" ] && t="$2"
+            shift
+        done
+        cat "$FT/wp.$t" 2>/dev/null || echo 1
+        ;;
+    split-window)
+        log "split-window $*"
+        t=""
+        while [ $# -gt 0 ]; do
+            [ "$1" = "-t" ] && t="$2"
+            shift
+        done
+        echo 2 >"$FT/wp.$t"
+        ;;
     capture-pane)
         t=""
         while [ $# -gt 0 ]; do
