@@ -74,7 +74,8 @@ def _mentions(text: str) -> bool:
 
 def _is_other_file(path: str) -> bool:
     """True when the path ends in a file name with a non-transcript extension (a workflow script ``wf.js``, a
-    ``tool-results/x.txt``). Transcripts are ``.jsonl`` (``.jsonl@<n>`` in the archive); a directory or a glob has no such extension."""
+    ``tool-results/x.txt``). Transcripts are ``.jsonl`` (``.jsonl@<n>`` in the archive); a directory or a
+    glob has no such extension."""
     ext = os.path.splitext(os.path.basename(path.rstrip("/")))[1]
     return bool(ext) and not ext.startswith(".jsonl") and not any(c in ext for c in "*?[{")
 
