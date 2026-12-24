@@ -9,7 +9,8 @@
 #
 # AT MOST ONE ATTEMPT PER VERSION. Existing state running (live pid), pr_open, no_pr, or any PR for canary-fix/<version>
 # (open, closed or merged) means no relaunch. launch_failed may relaunch: nothing was spent. --retry skips the state and
-# PR checks on purpose (a live pid still blocks it).
+# PR checks on purpose (a live pid still blocks it) and restarts the branch from origin/main, discarding earlier
+# unpushed worker commits.
 #
 # THE WORKER NEVER PUSHES AND NEVER TOUCHES GITHUB. It edits and commits in its worktree and writes a PR title and body
 # to <scratch>/pr-title.txt and <scratch>/pr-body.md. After it exits, this script (the deterministic wrapper) pushes
@@ -90,7 +91,9 @@ run_worker() {
         rm -f "$pidf"
         exit 0
     }
-    cd "$wt" || finish launch_failed "" "Canary fix for Claude Code $v: cannot enter the worktree $wt, see $log"
+    # The wrapper runs unsandboxed with the owner's credentials: it works from the main repository, whose config the
+    # worker cannot write, never from the worktree whose `.git` pointer and git dir the worker can.
+    [ -d "$wt" ] && cd "$REPO" || finish launch_failed "" "Canary fix for Claude Code $v: cannot enter the worktree $wt, see $log"
     gitdir="$(git -C "$wt" rev-parse --absolute-git-dir)"
     common="$(cd "$gitdir" && cd "$(git -C "$wt" rev-parse --git-common-dir)" && pwd)"
     settings="$(jq -cn --arg wt "$wt" --arg sc "$scratch" --arg gd "$gitdir" --arg cm "$common" \
@@ -116,13 +119,15 @@ run_worker() {
         -p "$prompt" --model sonnet --max-budget-usd 3 \
         --permission-mode acceptEdits --allowedTools "$ALLOWED_TOOLS" --disallowedTools "$DISALLOWED_TOOLS" \
         --settings "$settings" --add-dir "$scratch" >>"$log" 2>&1
-    ahead="$(git -C "$wt" rev-list --count origin/main..HEAD 2>/dev/null)"
+    ahead="$(git -C "$REPO" rev-list --count "origin/main..$BRANCH" 2>/dev/null)"
     [ "${ahead:-0}" -gt 0 ] || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (the worker made no commit), see $log"
-    git -C "$wt" -c core.hooksPath=/dev/null push -q --no-verify origin "refs/heads/$BRANCH:refs/heads/$BRANCH" >>"$log" 2>&1 || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (push failed), see $log"
-    title="$(head -n 1 "$scratch/pr-title.txt" 2>/dev/null | cut -c1-120)"
+    git -C "$REPO" -c core.hooksPath=/dev/null push -q --no-verify origin "refs/heads/$BRANCH:refs/heads/$BRANCH" >>"$log" 2>&1 || finish no_pr "" "Canary fix for Claude Code $v: no PR opened (push failed), see $log"
+    # A symlinked title or body is ignored: the worker must not make the wrapper publish another file.
+    title=""
+    [ -L "$scratch/pr-title.txt" ] || title="$(head -n 1 "$scratch/pr-title.txt" 2>/dev/null | cut -c1-120)"
     [ -n "$title" ] || title="fix(canary): resolve Claude Code $v canary failures"
     bodyf="$scratch/pr-body.md"
-    if [ ! -s "$bodyf" ]; then
+    if [ -L "$bodyf" ] || [ ! -s "$bodyf" ]; then
         bodyf="$scratch/pr-body.default.md"
         printf 'Automated fix for the failed canary of Claude Code %s. The worker wrote no description; read the commits.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' "$v" >"$bodyf"
     fi
@@ -273,5 +278,8 @@ for ((i = 0; i < 50; i++)); do
     [ -s "$PIDF" ] && break
     sleep 0.1
 done
+if [ ! -s "$PIDF" ] && [ "$(jq -r '.status // empty' "$STATEF" 2>/dev/null)" = running ]; then
+    fail_launch "the wrapper did not start (no pid file); see $LOG"
+fi
 echo "canary fix worker launched for $VERSION (pid $(cat "$PIDF" 2>/dev/null)); log $LOG; state $STATEF"
 exit 0

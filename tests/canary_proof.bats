@@ -51,9 +51,9 @@ ack_changelog() {
 
 @test "the proof reads the changelog from the scratch copy, not the network" {
     printf 'FAIL changelog: x\n' >"$REPORT"
-    ack_changelog
     run env -u BORG_CANARY_CHANGELOG_URL "$PROOF" "$CAND" "$REPORT" "$SC"
-    [ "$status" -eq 0 ]
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Removed frobnicate command"* ]] || false
 }
 
 @test "caller env cannot redirect it: BORG_HOME, ack file, test command and live flag are ignored" {

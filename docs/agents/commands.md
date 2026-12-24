@@ -102,7 +102,8 @@ borg canary fix --claude <abs binary> --report <abs report> [--retry]
                          add/commit/status/diff/log/show, bats, rg,
                          grep, shasum, printf, cut, ls, head, tail, jq
                          and bin/borg-canary-proof), --disallowedTools
-                         (gh, git push, claude, curl), a Bash sandbox
+                         (gh, git push, claude,
+                         claude-tcc-heal, curl), a Bash sandbox
                          with no network, BORG_HOME set to the worktree.
                          Proof: bin/borg-canary-proof <candidate>
                          <report> <scratch> checks the changelog and the

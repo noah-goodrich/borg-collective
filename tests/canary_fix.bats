@@ -43,6 +43,11 @@ if [ -n "$CLAUDE_STUB_COMMIT" ]; then
     if [ -z "$CLAUDE_STUB_NOFILES" ]; then
         echo "fix(canary): resolve Claude Code 2.1.400 canary failures" >"$SCRATCH/pr-title.txt"
         echo "tl;dr stub body" >"$SCRATCH/pr-body.md"
+        if [ -n "$CLAUDE_STUB_LINK" ]; then
+            echo secret >"$STUBS/secret"
+            rm -f "$SCRATCH/pr-body.md"
+            ln -s "$STUBS/secret" "$SCRATCH/pr-body.md"
+        fi
     fi
 fi
 [ -n "$CLAUDE_STUB_FAIL" ] && exit 1
@@ -150,6 +155,8 @@ write_state() {
     [ "$(printf '%s' "$s" | jq -r .sandbox.failIfUnavailable)" = true ]
     [ "$(printf '%s' "$s" | jq -c .sandbox.network.allowedDomains)" = '[]' ]
     printf '%s' "$s" | jq -e --arg wt "$WT" --arg sc "$SCRATCH" '.sandbox.filesystem.allowWrite | (index($wt) != null) and (index($sc) != null)'
+    gitdir="$(git -C "$WT" rev-parse --absolute-git-dir)"
+    printf '%s' "$s" | jq -e --arg gd "$gitdir" --arg ob "$(git -C "${BATS_TEST_TMPDIR}/repo" rev-parse --absolute-git-dir)/objects" '.sandbox.filesystem.allowWrite | (index($gd) != null) and (index($ob) != null)'
     ! printf '%s' "$s" | jq -r '.sandbox.filesystem.allowWrite[]' | grep -qx "$STATE"
 }
 
@@ -216,6 +223,14 @@ write_state() {
     [[ "$create" == *"--body-file ${SCRATCH}/pr-body.md"* ]] || false
     ! grep -q 'pr merge' "${STUBS}/gh.argv"
     grep -q "https://example.test/pr/9" "${STUBS}/osascript.argv"
+}
+
+@test "a worker that symlinks the PR body to another file: the wrapper does not publish it" {
+    CLAUDE_STUB_COMMIT=1 CLAUDE_STUB_LINK=1 run_fix
+    wait_status pr_open
+    create="$(grep 'pr create' "${STUBS}/gh.argv")"
+    [[ "$create" != *"--body-file ${SCRATCH}/pr-body.md"* ]] || false
+    [[ "$create" == *"pr-body.default.md"* ]] || false
 }
 
 @test "a worker that commits but wrote no title or body: the wrapper still opens a generic PR" {
