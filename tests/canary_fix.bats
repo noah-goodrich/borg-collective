@@ -347,7 +347,7 @@ write_state() {
 
 @test "worktree: a stale local branch and a stale origin/main are replaced by fresh origin/main" {
     git -C "${BATS_TEST_TMPDIR}/repo" branch canary-fix/2.1.400
-    git clone -q "${BATS_TEST_TMPDIR}/origin.git" "${BATS_TEST_TMPDIR}/other"
+    git clone -q -b main "${BATS_TEST_TMPDIR}/origin.git" "${BATS_TEST_TMPDIR}/other"
     git -C "${BATS_TEST_TMPDIR}/other" commit -q --allow-empty -m newer
     git -C "${BATS_TEST_TMPDIR}/other" push -q origin main
     run_fix
