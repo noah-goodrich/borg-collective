@@ -10,7 +10,8 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
-  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - A path under a project's ``memory`` or ``tool-results`` directory (project memory; a session's saved tool output)
+    is not a transcript: never denied.
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -56,6 +57,12 @@ def _archive_pattern() -> re.Pattern[str]:
     return re.compile(f"(?:borg/transcripts|{re.escape(str(archive.archive_dir()))})(?![\\w.-])")
 
 
+def _is_exempt_run(run: str) -> bool:
+    """Claude Code's per-project memory and a session's own persisted tool output (``<session>/tool-results/``) are not
+    transcripts: the "Output too large ... saved to" pointer sends a session there, so denying it strands the session."""
+    return any(marker in run + "/" for marker in ("/memory/", "/tool-results/"))
+
+
 def _mentions(text: str) -> bool:
     """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
     if _archive_pattern().search(text):
@@ -65,7 +72,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            if not _is_exempt_run(run):
                 return True
             start = at + len(needle)
     return False

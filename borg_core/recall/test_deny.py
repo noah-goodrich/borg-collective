@@ -94,6 +94,12 @@ def test_the_configured_source_root_and_the_real_archive_dir_are_denied() -> Non
         ("Bash", {"command": "grep -r foo src/"}),
         ("Bash", {"command": "cat docs/borg/transcripts.md"}),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/memory/MEMORY.md"}),
+        (
+            "Bash",
+            {"command": "sed -n '40,200p' /Users/me/.claude/projects/-x/s1/tool-results/b0ukorxmi.txt | head -c 6000"},
+        ),
+        ("Read", {"file_path": "/Users/me/.claude/projects/-x/s1/tool-results/b0ukorxmi.txt"}),
+        ("Grep", {"pattern": "x", "path": "/Users/me/.claude/projects/-x/s1/tool-results"}),
         ("Read", {"file_path": "/Users/me/dev/repo/README.md"}),
         ("Grep", {"pattern": "x", "path": "/Users/me/.claude/projects/-x/memory"}),
         ("Grep", {"pattern": ".claude/projects", "path": "/Users/me/dev/repo"}),
