@@ -82,6 +82,16 @@ _run() {
     [ "$status" -eq 0 ]
 }
 
+@test "pass: a session's own tool-results spill files are not transcripts (retro 898eadd1)" {
+    local d=/Users/me/.claude/projects/-x/faa1416f/tool-results/bzjzci8su.txt
+    _run "$(_bash "tail -15 $d")"
+    [ "$status" -eq 0 ]
+    _run "$(jq -nc --arg p "$d" '{tool_name:"Grep", tool_input:{pattern:"x", path:$p}}')"
+    [ "$status" -eq 0 ]
+    _run "$(_bash "cat /Users/me/.claude/projects/-x/faa1416f.jsonl")"
+    [ "$status" -eq 2 ]
+}
+
 @test "pass: a string search for the projects dir, and a path in another pipeline segment, are not reads (#668)" {
     _run "$(_bash 'grep -rn ".claude/projects" borg_core hooks')"
     [ "$status" -eq 0 ]
