@@ -156,7 +156,7 @@ WITH c AS (
   SELECT r.id, r.uuid, r.ts, r.role, f.project, f.session,
          c.bm * CASE r.role WHEN 'tool_use' THEN 0.5 ELSE 1.0 END AS score
   FROM c JOIN records r ON r.id = c.id JOIN files f ON f.id = r.file_id
-  WHERE NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE '%borg recall%')
+  WHERE NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE 'Bash borg recall%')
     AND COALESCE(r.ts, '') >= :since AND COALESCE(r.ts, '') < :until
     AND (:role = '' OR r.role = :role)
     AND (:repo = '' OR f.project = :repo OR f.project LIKE '%-' || :repo)
@@ -170,7 +170,7 @@ _NEWEST_SQL = """
 SELECT r.id, r.uuid, r.ts, r.role, f.project, f.session, 0.0
 FROM records r JOIN files f ON f.id = r.file_id
 WHERE r.id IN (SELECT rowid FROM records_fts WHERE records_fts MATCH :q ORDER BY rowid DESC LIMIT 200)
-  AND NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE '%borg recall%')
+  AND NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE 'Bash borg recall%')
   AND COALESCE(r.ts, '') >= :since AND COALESCE(r.ts, '') < :until
   AND (:role = '' OR r.role = :role)
   AND (:repo = '' OR f.project = :repo OR f.project LIKE '%-' || :repo)
