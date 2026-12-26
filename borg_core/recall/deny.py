@@ -10,7 +10,8 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
-  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - A path under a project's ``memory`` directory is Claude Code's project memory, and one under a session's
+    ``tool-results`` directory is a saved tool output (``.txt``): neither is a transcript, never denied.
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -44,6 +45,7 @@ SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
 INTERPRETERS = frozenset("python python3 node ruby perl awk gawk".split())
 _WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")
 _SEGMENT_SPLIT = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\n|;|&&|\|\||\||&")
+_NOT_TRANSCRIPT_DIRS = ("memory", "tool-results")
 _RUN = re.compile(r"[^\s'\"`;|&()<>]*")
 
 
@@ -65,7 +67,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            if not any(f"/{kept}/" in run + "/" for kept in _NOT_TRANSCRIPT_DIRS):
                 return True
             start = at + len(needle)
     return False
