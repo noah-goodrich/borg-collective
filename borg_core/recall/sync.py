@@ -92,7 +92,6 @@ class _Ctx:
     res: SyncResult
     detached: bool
     deadline_at: float | None
-    exclude: str | None
     extract_fn: Extractor
 
     def expired(self) -> bool:
@@ -403,7 +402,6 @@ def _run(ctx: _Ctx, now_ns: int) -> None:
     known = _known_files(conn)
     gone, new, work = _plan(ctx, known, found, now_ns)
     _apply_plan(ctx, gone, new, dirs, dirs != old_dirs)
-    work = [rel for rel in work if ctx.exclude is None or ctx.exclude not in _file_identity(rel)[1:]]
     for i, rel in enumerate(work):
         if ctx.expired() or not _index_file(ctx, rel):
             ctx.res.deadline_hit = ctx.res.deadline_hit or ctx.expired()
@@ -419,7 +417,6 @@ def sync(
     db: Path | None = None,
     detached: bool = False,
     deadline_s: float | None = SYNC_DEADLINE_S,
-    exclude_session: str | None = None,
     extract_fn: Extractor = extract.extract_line,
     now_ns: int | None = None,
 ) -> SyncResult:
@@ -452,7 +449,7 @@ def sync(
     root = archive_root if archive_root is not None else archive.archive_dir()
     deadline_at = None if deadline_s is None else time.monotonic() + deadline_s
     try:
-        _run(_Ctx(conn, root, res, detached, deadline_at, exclude_session, extract_fn), now_ns or time.time_ns())
+        _run(_Ctx(conn, root, res, detached, deadline_at, extract_fn), now_ns or time.time_ns())
     except _Locked:
         res.skipped_locked = True
     finally:
@@ -489,7 +486,7 @@ def rebuild(
         try:
             conn = catalog.create(tmp, busy_timeout_ms=DETACHED_BUSY_MS, wal=False)
             try:
-                ctx = _Ctx(conn, root, res, True, None, None, extract_fn)
+                ctx = _Ctx(conn, root, res, True, None, extract_fn)
                 _run(ctx, time.time_ns())
                 conn.execute("PRAGMA journal_mode=WAL")
             finally:
