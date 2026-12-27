@@ -11,6 +11,8 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
   - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - A path under a session's ``tool-results`` directory is the full output Claude Code persisted for a tool call (a
+    ``.txt`` file the model itself was told to read): not a transcript, never denied.
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -65,7 +67,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            if "/memory/" not in run + "/" and "/tool-results/" not in run:
                 return True
             start = at + len(needle)
     return False
