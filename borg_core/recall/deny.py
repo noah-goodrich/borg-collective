@@ -59,7 +59,7 @@ def _archive_pattern() -> re.Pattern[str]:
 
 
 def _mentions(text: str) -> bool:
-    """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
+    """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files or a session's ``tool-results`` files)."""
     if _archive_pattern().search(text):
         return True
     for needle in _project_needles():
@@ -67,7 +67,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/" and "/tool-results/" not in run:
+            if "/memory/" not in run + "/" and "/tool-results/" not in run + "/":
                 return True
             start = at + len(needle)
     return False
