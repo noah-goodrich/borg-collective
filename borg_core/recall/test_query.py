@@ -67,6 +67,25 @@ def test_zero_hits_retries_with_or_and_says_so() -> None:
     assert "matched any term" in query.render(result, "alpha gamma", 0.01)
 
 
+def test_few_and_hits_are_topped_up_with_any_term_hits_after_them() -> None:
+    _session("-proj-a", "s1", ["trial signup email password account", "ok"])
+    _session("-proj-b", "s2", ["the enterprise trial account exists with a key pair", "done"])
+    result = query.search(_build(), "trial signup email password account")
+    assert [h.session for h in result.hits][0] == "s1"
+    assert {"s1", "s2"} <= {h.session for h in result.hits}
+    assert result.relaxed
+    assert "matched any term" in query.render(result, "trial signup email password account", 0.01)
+
+
+def test_five_and_hits_are_not_relaxed() -> None:
+    for i in range(5):
+        _session("-proj-a", f"s{i}", ["alpha beta here", "ok"])
+    _session("-proj-b", "other", ["alpha alone", "ok"])
+    result = query.search(_build(), "alpha beta")
+    assert not result.relaxed
+    assert {h.session for h in result.hits} == {f"s{i}" for i in range(5)}
+
+
 def test_tripped_query_deadline_gives_window_retry_and_header() -> None:
     _session("-proj-a", "s1", [f"borg note {i}" for i in range(40)])
     result = query.search(_build(), "borg note", query_deadline_s=0.0, progress_every=1)

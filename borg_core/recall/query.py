@@ -2,7 +2,7 @@
 
 The design is docs/plans/directives/2026-12-10-past-session-recall-catalog.md, "Query". In order:
 
-    terms     each term double-quoted and ANDed; zero hits retries as OR (``relaxed``); ``raw`` passes FTS5 syntax
+    terms     each term double-quoted and ANDed; fewer than five hits tops up with OR hits after them (``relaxed``); ``raw`` passes FTS5 syntax
               through
     refusal   a single term whose cached document frequency (``term_df``) is over 5% of rows is never ranked: it returns
               the match count and the newest 5 by rowid
@@ -316,10 +316,15 @@ def search(
     cap = CANDIDATES_FILTERED if filtered else CANDIDATES
     match = match_expr(terms, raw=raw)
     answer, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
-    if not answer.hits and len(words) > 1 and not raw:
+    if len(answer.hits) < CARDS and len(words) > 1 and not raw:
+        # few AND hits would hide an answer worded differently: keep them first, then top up with any-term hits
         match = match_expr(terms, any_term=True)
-        answer, path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
-        result.relaxed = True
+        wider, wider_path = _answer(conn, match, flt, cap, query_deadline_s, window_deadline_s, progress_every)
+        seen = {h.id for h in answer.hits}
+        extra = [h for h in wider.hits if h.id not in seen]
+        answer = _Ranked((answer.hits + extra)[:CARDS], wider.total, wider.capped)
+        result.relaxed = bool(extra)
+        path = wider_path if extra else path
     result.hits, result.matches, result.path = answer.hits, answer.total, path
     result.candidates_capped = answer.capped
     _snippets(conn, answer.hits, match, ranked=path != "newest")
