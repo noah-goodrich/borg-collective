@@ -106,3 +106,12 @@ _run() {
     [ "$status" -eq 0 ]
     [ -e "$BATS_TEST_TMPDIR/python-ran" ]
 }
+
+@test "the retro brief and the worker agent definitions forbid git stash" {
+    _miss s1 aaaa
+    _run '{"session_id":"s1","hook_event_name":"Stop"}'
+    [ "$status" -eq 0 ]
+    [[ "$(printf '%s' "$output" | jq -r .reason)" == *"Never use \`git stash\`"* ]] || false
+    grep -q "Never use \`git stash\`" "${BATS_TEST_DIRNAME}/../agents/borg-nanoprobe.md"
+    grep -q "Never use \`git stash\`" "${BATS_TEST_DIRNAME}/../agents/borg-grunt.md"
+}

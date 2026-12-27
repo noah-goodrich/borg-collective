@@ -128,6 +128,7 @@ Lifecycle steps:
 
 **Safety rules:**
 - Never remove a worktree with uncommitted changes — report them in `blockers` instead.
+- Never use `git stash` (no stash, pop, apply or drop): `refs/stash` is one ref shared by every worktree, so a pop can take another worker's entry. To park work, commit it on your own branch (`git commit -q -m "wip: ..."`, amend or squash later) or write a patch file inside your own worktree. If you find changes in your worktree that you did not make, report them in `blockers` and leave them alone.
 - Never put worktrees inside `.borg/` (reserved for user checkpoints).
 - `borg reap-worktrees` will auto-clean any borg worktree whose branch has merged or that is
   older than `BORG_REAP_STALE_HOURS` (default 12h). This is your safety net.

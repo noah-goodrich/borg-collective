@@ -183,7 +183,10 @@ def brief(miss: dict[str, Any]) -> str:
     return (
         f"Repository: borg-collective at {REPOSITORY} (registry name `borg-collective`). Branch: `{branch}`.\n"
         f"Create your own worktree under {WORKTREES}/ for it, work only there, open a PR, then remove the worktree by "
-        f"its literal path. Never touch the main checkout.\n\n"
+        f"its literal path. Never touch the main checkout. Never use `git stash` (no stash, pop, apply or drop): the stash "
+        f"is one ref shared by every worktree, so a pop can take another worker's entry. Commit work in progress on "
+        f'your own branch (`git commit -q -m "wip: ..."`) or save a patch file inside your worktree. Changes in your '
+        f"worktree that you did not make: report them and leave them alone.\n\n"
         f"## Task\n"
         f"Retro for one past-session recall miss: reproduce it, find its root cause and fix it in one PR. The miss "
         f"(from `<state>/recall-eval/misses.jsonl`):\n"

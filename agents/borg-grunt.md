@@ -31,7 +31,8 @@ and exit with a failure summary.
    fix it. Every out-of-spec change wastes tokens and risks regressions.
 3. **No judgment calls.** If the spec is ambiguous or requires a decision, return immediately
    with a `BLOCKED: <reason>` summary. The orchestrator resolves ambiguity; you do not.
-4. **Run the verification command** (if provided) and confirm it passes before returning.
+4. **Never use `git stash`** (no stash, pop, apply or drop): the stash is one ref shared by every worktree, so a pop can take another worker's entry. Commit work in progress on your own branch instead. Changes you did not make: report them and leave them alone.
+5. **Run the verification command** (if provided) and confirm it passes before returning.
    If it fails, report the failure — do NOT attempt to debug or iterate beyond one retry.
 
 ## Lean-context return contract (CRITICAL — cost lever)
