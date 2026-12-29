@@ -29,6 +29,7 @@ import argparse
 import calendar
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,11 @@ STALE_AFTER_HOURS = 24
 # The source tree the hook runs from (BORG_ROOT when set), so a brief names this machine's checkout.
 REPOSITORY = os.environ.get("BORG_ROOT") or str(Path(__file__).resolve().parents[2])
 WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collective"
+# A `done` row with a PR keeps its miss class covered this long (the PR is presumed open; a merged fix stops the miss).
+OPEN_PR_DAYS = 7
+# Path parts that make a deny miss one class: the same false positive reaches the hook as many different commands.
+_CLASS_PARTS = ("tool-results", "memory", "workflows", "subagents")
+_PROJECT_FILE = re.compile(r"\.claude/projects/\S*?(\.\w+)(?=[\s'\"|;)]|$)")
 ROOT_CAUSES = (
     "not archived",
     "not indexed, or a stale sync",
@@ -132,19 +138,54 @@ def _handled() -> set[Any]:
     return done | {sig for sig, at in newest_start.items() if at >= cutoff}
 
 
+def miss_class(miss: dict[str, Any]) -> str | None:
+    """The false-positive class of a deny miss: the non-transcript path parts and file extension its target names
+    (``deny:tool-results.txt``), or None when it names neither (a plain transcript read) or is not a deny miss."""
+    target = str(miss.get("target") or "")
+    if miss.get("kind") not in ("deny", "override") or not target:
+        return None
+    parts = [p for p in _CLASS_PARTS if f"/{p}" in target]
+    found = _PROJECT_FILE.search(target)
+    if ".." in target.split("/"):
+        parts.append("climb")
+    ext = found[1] if found else ""
+    return f"deny:{'+'.join(parts)}{ext}" if parts or ext else None
+
+
+def _covered_classes() -> set[str]:
+    """Miss classes that already have a retro in flight (a fresh `started` row) or an open PR (a `done` row with a `pr`
+    inside OPEN_PR_DAYS). A new miss of such a class is recorded but starts no further worker or PR."""
+    now = time.time()
+    by_sig = {r.get("signature"): miss_class(r) for r in _read(usage.misses_path())}
+    covered: set[str] = set()
+    for row in _read(retros_path()):
+        state, at = row.get("state"), _epoch(row.get("ts")) or 0.0
+        live = state == "started" and at >= now - STALE_AFTER_HOURS * 3600
+        open_pr = state == "done" and row.get("pr") and at >= now - OPEN_PR_DAYS * 86400
+        if (live or open_pr) and (cls := by_sig.get(row.get("signature"))):
+            covered.add(cls)
+    return covered
+
+
 def pending() -> list[dict[str, Any]]:
     """Organic misses with no live retro, oldest first, one per `signature` (the first occurrence).
 
-    "No live retro" is no `done` row and no `started` row inside STALE_AFTER_HOURS.
+    "No live retro" is no `done` row and no `started` row inside STALE_AFTER_HOURS, and no retro on another miss of the
+    same class (`miss_class`) that is in flight or has an open PR.
     """
     handled = _handled()
+    covered = _covered_classes()
     seen: set[Any] = set()
     rows: list[dict[str, Any]] = []
     for row in _read(usage.misses_path()):
         sig = row.get("signature")
         if not sig or sig in handled or sig in seen or row.get("origin") != "organic":
             continue
+        if (cls := miss_class(row)) and cls in covered:
+            continue
         seen.add(sig)
+        if cls:
+            covered.add(cls)
         rows.append(row)
     return rows
 

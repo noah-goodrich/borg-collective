@@ -199,3 +199,57 @@ def test_the_hook_restarts_a_stale_retro_once_and_then_stays_quiet() -> None:
     result = retro.verdict({"session_id": "s1"})
     assert result is not None and row["signature"] in result["reason"]
     assert retro.verdict({"session_id": "s1"}) is None
+
+
+def _deny(target: str, session: str = "s1") -> dict[str, Any]:
+    return usage.log_miss("deny", subject=target, session_id=session, cwd="/work", transcript_path="/t/s1.jsonl")
+
+
+TOOL_RESULTS = "~/.claude/projects/-x/abc/tool-results/%s.txt"
+
+
+def test_deny_misses_of_one_class_start_one_worker_not_one_per_command() -> None:
+    _deny(f"sed -n '1,9p' {TOOL_RESULTS % 'b1'}")
+    _deny(f"grep -o x {TOOL_RESULTS % 'b2'} | sort -u")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and result["reason"].count("=== Retro brief") == 1
+    assert len(retro.pending()) == 0
+
+
+def test_a_new_miss_of_a_class_with_a_retro_in_flight_is_recorded_but_starts_nothing() -> None:
+    _deny(f"cat {TOOL_RESULTS % 'b1'}")
+    assert retro.verdict({"session_id": "s1"}) is not None
+    later = _deny(f"tail {TOOL_RESULTS % 'b9'}", session="s2")
+    assert later["signature"] in {r["signature"] for r in _rows(usage.misses_path())}
+    assert retro.verdict({"session_id": "s2"}) is None
+    assert retro.summary()["count"] == 0
+
+
+def test_a_class_with_an_open_pr_stays_covered_until_the_window_passes() -> None:
+    first = _deny(f"cat {TOOL_RESULTS % 'b1'}")
+    ledger = {"ts": usage.now_iso(), "session_id": "s1", "signature": first["signature"], "state": "done", "pr": "u/1"}
+    retro._append(retro.retros_path(), ledger)
+    _deny(f"cat {TOOL_RESULTS % 'b2'}", session="s2")
+    assert retro.verdict({"session_id": "s2"}) is None
+    old = retro._epoch(ledger["ts"]) - (retro.OPEN_PR_DAYS + 1) * 86400
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(old))
+    retro.retros_path().write_text(json.dumps({**ledger, "ts": stamp}) + "\n", encoding="utf-8")
+    assert retro.verdict({"session_id": "s2"}) is not None
+
+
+def test_different_classes_and_unclassed_denies_each_get_a_retro() -> None:
+    _deny(f"cat {TOOL_RESULTS % 'b1'}")
+    _deny("cat ~/.claude/projects/-x/abc/workflows/scripts/wf.js")
+    _deny("find ~/.claude/projects -name 'agent-1*'")
+    _deny("find ~/.claude/projects -name 'agent-2*'")
+    pending = retro.pending()
+    assert len(pending) == 4
+
+
+def test_miss_class_names_the_path_shape() -> None:
+    assert retro.miss_class({"kind": "deny", "target": f"cat {TOOL_RESULTS % 'b1'}"}) == "deny:tool-results.txt"
+    assert retro.miss_class({"kind": "deny", "target": "cat ~/.claude/projects/-x/a/tool-results/../s.jsonl"}) == (
+        "deny:tool-results+climb.jsonl"
+    )
+    assert retro.miss_class({"kind": "deny", "target": "find ~/.claude/projects -name x"}) is None
+    assert retro.miss_class({"kind": "zero_hit", "terms": "tool-results"}) is None

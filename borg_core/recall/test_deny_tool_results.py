@@ -29,10 +29,10 @@ def _decide(tool: str, tool_input: dict[str, Any]) -> int:
 
 PASS_CASES = [
     ("Bash", {"command": f"cat {P}/abc/tool-results/out.txt"}),
-    ("Bash", {"command": f"tail -n 1 ~/.claude/projects/-x/abc-123/tool-results/b1.txt"}),
+    ("Bash", {"command": "tail -n 1 ~/.claude/projects/-x/abc-123/tool-results/b1.txt"}),
     ("Bash", {"command": f"sed -n '36,175p' {P}/8ecd/tool-results/bhtfdkkut.txt"}),
     ("Bash", {"command": f"grep -n foo {P}/8ecd/tool-results/b1.txt | head"}),
-    ("Bash", {"command": f"sed -n '1,9p' ~/.claude/projects/-x/abc/tool-results/b1.txt | grep -E '^[+]'"}),
+    ("Bash", {"command": "sed -n '1,9p' ~/.claude/projects/-x/abc/tool-results/b1.txt | grep -E '^[+]'"}),
     ("Bash", {"command": f"sed -n '40,200p' {P}/s1/tool-results/b0ukorxmi.txt | head -c 6000"}),
     ("Bash", {"command": f"sed -n '/a/,/b/p' {P}/28c8/tool-results/bnqx95m3r.txt | cut -c1-520 | head -40"}),
     ("Bash", {"command": f"grep -vE '^x' {P}/abc-123/tool-results/b1.txt | cut -c1-700 | sed -n '1,75p'"}),
@@ -48,7 +48,7 @@ PASS_CASES = [
 DENY_CASES = [
     ("Bash", {"command": f"cat {P}/s.jsonl"}),
     ("Bash", {"command": f'find {P} -name "agent-abc*"'}),
-    ("Bash", {"command": f'find /Users/me/.claude/projects -name "agent-abc*"'}),
+    ("Bash", {"command": 'find /Users/me/.claude/projects -name "agent-abc*"'}),
     ("Bash", {"command": f"cat {P}/abc/tool-results/../../s.jsonl"}),
     ("Bash", {"command": f"cat {P}/abc/tool-results/../s.jsonl"}),
     ("Bash", {"command": f"cat {P}/abc/subagents/agent-1.jsonl"}),
