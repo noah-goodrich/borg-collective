@@ -231,7 +231,9 @@ def test_a_class_with_an_open_pr_stays_covered_until_the_window_passes() -> None
     retro._append(retro.retros_path(), ledger)
     _deny(f"cat {TOOL_RESULTS % 'b2'}", session="s2")
     assert retro.verdict({"session_id": "s2"}) is None
-    old = retro._epoch(ledger["ts"]) - (retro.OPEN_PR_DAYS + 1) * 86400
+    stamped = retro._epoch(ledger["ts"])
+    assert stamped is not None
+    old = stamped - (retro.OPEN_PR_DAYS + 1) * 86400
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(old))
     retro.retros_path().write_text(json.dumps({**ledger, "ts": stamp}) + "\n", encoding="utf-8")
     assert retro.verdict({"session_id": "s2"}) is not None
