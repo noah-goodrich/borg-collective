@@ -36,7 +36,7 @@ PASS_CASES = [
     ("Bash", {"command": f"sed -n '40,200p' {P}/s1/tool-results/b0ukorxmi.txt | head -c 6000"}),
     ("Bash", {"command": f"sed -n '/a/,/b/p' {P}/28c8/tool-results/bnqx95m3r.txt | cut -c1-520 | head -40"}),
     ("Bash", {"command": f"grep -vE '^x' {P}/abc-123/tool-results/b1.txt | cut -c1-700 | sed -n '1,75p'"}),
-    ("Bash", {"command": f"grep -o 'pat[0-9]*' {P}/<session-uuid>/tool-results/<id>.txt | sort -u | head -5"}),
+    ("Bash", {"command": f"grep -o 'pat[0-9]*' {P}/2f9c1e7a-0b3d/tool-results/b7q2x.txt | sort -u | head -5"}),
     ("Bash", {"command": f"grep -n -E 'phase' {P}/abc/workflows/scripts/wf.js"}),
     ("Bash", {"command": f'grep -ho \'"label":"[^"]*"\' {P}/abc/workflows/wf_1/agent-a.meta.json'}),
     ("Read", {"file_path": f"{P}/s1/tool-results/b0ukorxmi.txt"}),

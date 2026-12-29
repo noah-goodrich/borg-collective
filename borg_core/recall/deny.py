@@ -10,7 +10,9 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
-  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - Not transcripts, never denied: a path under a project's ``memory`` or a session's ``tool-results`` directory, and a
+    file below a session directory with a non-``.jsonl`` extension (a workflow script, ``*.meta.json``). A path that
+    climbs out with ``..`` gets no such pass (``_not_a_transcript``).
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -56,8 +58,22 @@ def _archive_pattern() -> re.Pattern[str]:
     return re.compile(f"(?:borg/transcripts|{re.escape(str(archive.archive_dir()))})(?![\\w.-])")
 
 
+def _not_a_transcript(run: str) -> bool:
+    """``run`` is the path text after ``.claude/projects``. Claude Code keeps non-transcript files there: project memory,
+    a session's saved tool output (``<project>/<session>/tool-results/<id>.txt``), workflow scripts. A ``..`` component
+    voids the pass (``tool-results/../../s.jsonl``). The extension rule needs a file below a session directory, so a
+    project directory with a dot in its name is still a transcript location."""
+    parts = run.split("/")
+    if ".." in parts:
+        return False
+    if "memory" in parts or "tool-results" in parts:
+        return True
+    ext = os.path.splitext(parts[-1])[1]
+    return len(parts) > 3 and bool(ext) and not ext.startswith(".jsonl") and not any(c in ext for c in "*?[{")
+
+
 def _mentions(text: str) -> bool:
-    """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
+    """True when ``text`` names a transcript location (not counting the non-transcript files, ``_not_a_transcript``)."""
     if _archive_pattern().search(text):
         return True
     for needle in _project_needles():
@@ -65,7 +81,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            if not _not_a_transcript(run):
                 return True
             start = at + len(needle)
     return False
