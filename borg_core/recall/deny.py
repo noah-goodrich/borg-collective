@@ -10,7 +10,8 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
-  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - A path under a project's ``memory`` directory is Claude Code's project memory, and one under ``tool-results`` is
+    a persisted tool output ("Output too large ... saved to"), not a transcript: never denied.
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -57,7 +58,7 @@ def _archive_pattern() -> re.Pattern[str]:
 
 
 def _mentions(text: str) -> bool:
-    """True when ``text`` names a transcript location (not counting Claude Code's per-project memory files)."""
+    """True when ``text`` names a transcript location (not counting per-project memory and tool-results)."""
     if _archive_pattern().search(text):
         return True
     for needle in _project_needles():
@@ -65,7 +66,8 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            tail = run + "/"
+            if ".." in run or not ("/memory/" in tail or "/tool-results/" in tail):
                 return True
             start = at + len(needle)
     return False

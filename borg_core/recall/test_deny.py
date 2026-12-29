@@ -91,6 +91,9 @@ def test_the_configured_source_root_and_the_real_archive_dir_are_denied() -> Non
         ("Bash", {"command": "ls ~/.claude/projects"}),
         ("Bash", {"command": "rm -f ~/.claude/projects/-x/old.txt"}),
         ("Bash", {"command": "grep -r foo ~/.claude/projects/-x/memory/"}),
+        ("Bash", {"command": "sed -n '1,9p' ~/.claude/projects/-x/abc/tool-results/b1.txt | grep -E '^[+]'"}),
+        ("Bash", {"command": "cat /Users/me/.claude/projects/-x/abc/tool-results/b1.txt"}),
+        ("Grep", {"pattern": "x", "path": "/Users/me/.claude/projects/-x/abc/tool-results"}),
         ("Bash", {"command": "grep -r foo src/"}),
         ("Bash", {"command": "cat docs/borg/transcripts.md"}),
         ("Read", {"file_path": "/Users/me/.claude/projects/-x/memory/MEMORY.md"}),
@@ -104,6 +107,11 @@ def test_the_configured_source_root_and_the_real_archive_dir_are_denied() -> Non
 def test_other_calls_pass(tool: str, tool_input: dict[str, Any]) -> None:
     assert deny.decide(_payload(tool, tool_input)) == 0
     assert _rows(usage.usage_path()) == []
+
+
+def test_a_tool_results_path_that_climbs_out_is_still_denied() -> None:
+    command = "cat ~/.claude/projects/-x/abc/tool-results/../../s.jsonl"
+    assert deny.decide(_payload("Bash", {"command": command})) == 2
 
 
 @pytest.mark.parametrize("agent_type", ["borg-collective:borg-nanoprobe", "borg-scout", "Explore"])
