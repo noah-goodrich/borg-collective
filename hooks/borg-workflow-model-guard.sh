@@ -46,10 +46,14 @@ ALLOWED_TYPES = (
     "borg-collective:borg-reviewer",
     "borg-collective:borg-verifier",
     "claude-code-guide",
+    "snowflake-cortex-code:cortex-router-agent",
 )
 # Built-in types whose definition pins no effort: they inherit the session's xhigh, so a call must
 # carry an effort. (No model is required: the built-in already runs Haiku.)
 EFFORT_REQUIRED_TYPES = ("claude-code-guide",)
+# Plugin types whose definition pins no model: they inherit the session's Opus, so a call must carry a
+# model. (No effort is required: the Cortex router agent pins low.)
+MODEL_REQUIRED_TYPES = ("snowflake-cortex-code:cortex-router-agent",)
 RESEARCH_PREFIX = "research-tools:"
 # The research-tools skill tells Cortex to dispatch by the bare agent name; same gate as the prefixed form.
 RESEARCH_BARE_TYPES = ("research-analyst",)
@@ -191,6 +195,9 @@ def cap_problems(model, effort, need_pin, agent_type=None):
     if model is None:
         if need_pin:
             out.append("no model: an unpinned call inherits Opus. Pass model: 'sonnet' or 'haiku'")
+        elif isinstance(agent_type, str) and agent_type.strip() in MODEL_REQUIRED_TYPES:
+            out.append("%s pins no model, so it inherits the session's Opus. Pass model: 'haiku' "
+                       "(or 'sonnet')" % agent_type.strip())
     elif isinstance(model, Dyn):
         out.append("model must be a string literal (%s); use 'sonnet' or 'haiku'" % model.why)
     elif not (isinstance(model, str) and MODEL_RE.match(model.strip().lower())):
