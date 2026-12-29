@@ -10,7 +10,8 @@ DENIED (main session only): a Bash, Grep, Glob or Read call whose command or pat
     as an argument; a grep pattern or a path in another segment does not count (``_bash_names_transcript``).
     ``git``, ``gh``, ``echo`` and ``printf`` segments (without ``$(``), and any command whose first word is ``borg`` or
     ``drone``, are never denied.
-  - A path under a project's ``memory`` directory is Claude Code's project memory, not a transcript: never denied.
+  - A path under a project's ``memory`` directory is Claude Code's project memory, and one under ``tool-results`` is a
+    spilled tool output (retro f93ea6a6), not a transcript: never denied.
   Known limit: a search of the parent ``~/.claude`` recurses into ``projects`` without naming it, and passes.
 ALLOWED: any payload carrying ``agent_type`` (subagents, nanoprobes; a main session carries none, see
 ``hooks/borg-chores-gate.sh``), and ``borg recall`` itself (it reads the archive inside its own process).
@@ -42,6 +43,9 @@ EXEMPT_FIRST_WORDS = frozenset({"borg", "drone", "git", "gh", "echo", "printf"})
 GREPS = frozenset("grep egrep fgrep rg ag ack ugrep zgrep".split())
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
 INTERPRETERS = frozenset("python python3 node ruby perl awk gawk".split())
+# Under a project directory but not transcripts: Claude Code's memory, and the spill files it writes for a large tool
+# result (``<session>/tool-results/*.txt``), which a session reads back by hand.
+NON_TRANSCRIPT_DIRS = ("/memory/", "/tool-results/")
 _WORD_SPLIT = re.compile(r"[\s'\";|&()<>`]+")
 _SEGMENT_SPLIT = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\n|;|&&|\|\||\||&")
 _RUN = re.compile(r"[^\s'\"`;|&()<>]*")
@@ -65,7 +69,7 @@ def _mentions(text: str) -> bool:
         while (at := text.find(needle, start)) != -1:
             rest = _RUN.match(text, at + len(needle))
             run = rest[0] if rest else ""
-            if "/memory/" not in run + "/":
+            if not any(marker in run + "/" for marker in NON_TRANSCRIPT_DIRS):
                 return True
             start = at + len(needle)
     return False
