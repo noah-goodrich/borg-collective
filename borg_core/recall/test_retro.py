@@ -249,7 +249,7 @@ def test_different_classes_and_unclassed_denies_each_get_a_retro() -> None:
 def test_miss_class_names_the_path_shape() -> None:
     assert retro.miss_class({"kind": "deny", "target": f"cat {TOOL_RESULTS % 'b1'}"}) == "deny:tool-results.txt"
     assert retro.miss_class({"kind": "deny", "target": "cat ~/.claude/projects/-x/a/tool-results/../s.jsonl"}) == (
-        "deny:tool-results+climb.jsonl"
+        "deny:tool-results+climb"
     )
     assert retro.miss_class({"kind": "deny", "target": "find ~/.claude/projects -name x"}) is None
     assert retro.miss_class({"kind": "zero_hit", "terms": "tool-results"}) is None

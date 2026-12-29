@@ -49,8 +49,8 @@ WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collectiv
 # A `done` row with a PR keeps its miss class covered this long (the PR is presumed open; a merged fix stops the miss).
 OPEN_PR_DAYS = 7
 # Path parts that make a deny miss one class: the same false positive reaches the hook as many different commands.
-_CLASS_PARTS = ("tool-results", "memory", "workflows", "subagents")
-_PROJECT_FILE = re.compile(r"(?:\.claude|CLAUDE_CONFIG_DIR\}?)/projects/\S*?(\.\w+)(?=[\s'\"|;)]|$)")
+_CLASS_PARTS = ("tool-results", "memory", "workflows")
+_PROJECT_PATH = re.compile(r"(?:\.claude|CLAUDE_CONFIG_DIR\}?)/projects/([^\s'\"|;)]*)")
 _CLIMB = re.compile(r"/\.\.(?=[/\s'\"|;)]|$)")
 ROOT_CAUSES = (
     "not archived",
@@ -145,11 +145,15 @@ def miss_class(miss: dict[str, Any]) -> str | None:
     target = str(miss.get("target") or "")
     if miss.get("kind") not in ("deny", "override") or not target:
         return None
-    parts = [p for p in _CLASS_PARTS if f"/{p}" in target]
-    found = _PROJECT_FILE.search(target)
-    if _CLIMB.search(target):
+    found = _PROJECT_PATH.search(target)
+    if not found:
+        return None
+    path = found[1]
+    parts = [p for p in _CLASS_PARTS if f"{p}/" in f"{path}/"]
+    if _CLIMB.search(f"/{path}"):
         parts.append("climb")
-    ext = found[1] if found and not found[1].startswith(".jsonl") else ""
+    ext = os.path.splitext(path.rstrip("/"))[1]
+    ext = "" if ext.startswith(".jsonl") else ext
     return f"deny:{'+'.join(parts)}{ext}" if parts or ext else None
 
 
