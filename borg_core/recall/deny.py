@@ -59,10 +59,10 @@ def _archive_pattern() -> re.Pattern[str]:
 
 
 def _not_a_transcript(run: str) -> bool:
-    """``run`` is the path text after ``.claude/projects``. Claude Code keeps non-transcript files there: project memory,
-    a session's saved tool output (``<project>/<session>/tool-results/<id>.txt``), workflow scripts. A ``..`` component
-    voids the pass (``tool-results/../../s.jsonl``). The extension rule needs a file below a session directory, so a
-    project directory with a dot in its name is still a transcript location."""
+    """``run`` is the path text after ``.claude/projects``. Claude Code keeps non-transcript files there: project
+    memory, a session's saved tool output (``<project>/<session>/tool-results/<id>.txt``), workflow scripts. A ``..``
+    component voids the pass (``tool-results/../../s.jsonl``). The extension rule needs a file below a session
+    directory, so a project directory with a dot in its name is still a transcript location."""
     parts = run.split("/")
     if ".." in parts:
         return False
