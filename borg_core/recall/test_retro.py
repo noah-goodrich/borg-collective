@@ -253,3 +253,23 @@ def test_miss_class_names_the_path_shape() -> None:
     )
     assert retro.miss_class({"kind": "deny", "target": "find ~/.claude/projects -name x"}) is None
     assert retro.miss_class({"kind": "zero_hit", "terms": "tool-results"}) is None
+
+
+def test_miss_class_sees_a_trailing_climb_out_and_a_config_dir_path() -> None:
+    assert retro.miss_class({"kind": "deny", "target": "find ~/.claude/projects/-x/a/tool-results/.. -name x"}) == (
+        "deny:tool-results+climb"
+    )
+    assert retro.miss_class({"kind": "deny", "target": "cat $CLAUDE_CONFIG_DIR/projects/-x/a/tool-results/b.txt"}) == (
+        "deny:tool-results.txt"
+    )
+
+
+def test_an_older_same_class_miss_from_another_session_does_not_hide_this_sessions_miss() -> None:
+    _deny(f"cat {TOOL_RESULTS % 'b1'}", session="other")
+    _deny(f"cat {TOOL_RESULTS % 'b2'}", session="s1")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and result["reason"].count("=== Retro brief") == 1
+
+
+def test_a_plain_transcript_read_has_no_class() -> None:
+    assert retro.miss_class({"kind": "deny", "target": "cat ~/.claude/projects/-x/s.jsonl"}) is None

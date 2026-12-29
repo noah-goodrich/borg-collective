@@ -50,7 +50,8 @@ WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collectiv
 OPEN_PR_DAYS = 7
 # Path parts that make a deny miss one class: the same false positive reaches the hook as many different commands.
 _CLASS_PARTS = ("tool-results", "memory", "workflows", "subagents")
-_PROJECT_FILE = re.compile(r"\.claude/projects/\S*?(\.\w+)(?=[\s'\"|;)]|$)")
+_PROJECT_FILE = re.compile(r"(?:\.claude|CLAUDE_CONFIG_DIR\}?)/projects/\S*?(\.\w+)(?=[\s'\"|;)]|$)")
+_CLIMB = re.compile(r"/\.\.(?=[/\s'\"|;)]|$)")
 ROOT_CAUSES = (
     "not archived",
     "not indexed, or a stale sync",
@@ -146,9 +147,9 @@ def miss_class(miss: dict[str, Any]) -> str | None:
         return None
     parts = [p for p in _CLASS_PARTS if f"/{p}" in target]
     found = _PROJECT_FILE.search(target)
-    if ".." in target.split("/"):
+    if _CLIMB.search(target):
         parts.append("climb")
-    ext = found[1] if found else ""
+    ext = found[1] if found and not found[1].startswith(".jsonl") else ""
     return f"deny:{'+'.join(parts)}{ext}" if parts or ext else None
 
 
@@ -184,8 +185,6 @@ def pending() -> list[dict[str, Any]]:
         if (cls := miss_class(row)) and cls in covered:
             continue
         seen.add(sig)
-        if cls:
-            covered.add(cls)
         rows.append(row)
     return rows
 
@@ -209,7 +208,14 @@ def pick(session_id: str) -> list[dict[str, Any]]:
     room = MAX_PER_SESSION - started_in(session_id)
     if room <= 0:
         return []
-    return [row for row in pending() if row.get("session_id") == session_id][:room]
+    picked: list[dict[str, Any]] = []
+    classes: set[str] = set()
+    for row in pending():
+        cls = miss_class(row)
+        if row.get("session_id") == session_id and (not cls or cls not in classes):
+            picked.append(row)
+            classes.add(cls or "")
+    return picked[:room]
 
 
 def _subject(miss: dict[str, Any]) -> str:
