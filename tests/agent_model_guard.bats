@@ -130,6 +130,41 @@ _cortex() {
     [ "$status" -eq 2 ]
 }
 
+@test "the Cortex router agent passes with a sonnet or haiku model" {
+    local m
+    for m in haiku sonnet claude-haiku-4-5; do
+        _agent "{\"subagent_type\":\"snowflake-cortex-code:cortex-router-agent\",\"model\":\"$m\"}"
+        [ "$status" -eq 0 ] || { echo "model $m: $output"; false; }
+    done
+}
+
+@test "the Cortex router agent with no model is denied and the message names the fix" {
+    local t
+    for t in 'snowflake-cortex-code:cortex-router-agent' ' snowflake-cortex-code:cortex-router-agent '; do
+        _agent "{\"subagent_type\":\"$t\"}"
+        [ "$status" -eq 2 ] || { echo "'$t' allowed"; false; }
+        [[ "$output" == *"pins no model"* ]] || false
+        [[ "$output" == *"model: 'haiku'"* ]] || false
+    done
+}
+
+@test "the Cortex router agent keeps the caps, and its plugin's other agents stay denied" {
+    local m
+    for m in opus inherit; do
+        _agent "{\"subagent_type\":\"snowflake-cortex-code:cortex-router-agent\",\"model\":\"$m\"}"
+        [ "$status" -eq 2 ] || { echo "model $m allowed"; false; }
+    done
+    _agent '{"subagent_type":"snowflake-cortex-code:cortex-router-agent","model":"haiku","effort":"xhigh"}'
+    [ "$status" -eq 2 ]
+    _agent '{"subagent_type":"snowflake-cortex-code:other-agent","model":"haiku"}'
+    [ "$status" -eq 2 ]
+}
+
+@test "the model rule does not reach the types that pin their own model" {
+    _agent '{"subagent_type":"borg-collective:borg-scout"}'
+    [ "$status" -eq 0 ]
+}
+
 @test "the legacy Task tool name is guarded too" {
     _agent '{"subagent_type":"general-purpose"}' "" Task
     [ "$status" -eq 2 ]
@@ -363,6 +398,7 @@ _cortex_tp() {
     grep -q "sonnet/haiku" "$hook"
     grep -q "research-tools" "$hook"
     grep -q "claude-code-guide requires effort" "$hook"
+    grep -q "snowflake-cortex-code:cortex-router-agent requires model haiku or sonnet" "$hook"
     ! grep -q "inherit-ok" "$hook"
 }
 
