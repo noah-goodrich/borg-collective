@@ -160,11 +160,11 @@ jobs:
     # under a real zsh on a real BSD userland — the two conditions under which #113 and #114 were
     # invisible.
     #
-    # WHY INTEL AND NOT macos-latest: since 2026-12-29 GitHub's Apple Silicon pool (macos-latest, macos-15)
-    # leaves this job queued for 15 minutes and then cancels it with "not acquired by Runner of type hosted",
-    # and the check is required on main, so no PR could merge. macos-26-intel is the same macOS version as
-    # macos-latest and starts in seconds. The cost is that CI no longer runs on arm64. Go back to macos-latest
-    # when https://github.com/actions/runner-images/issues/15291 closes.
+    # WHY INTEL AND NOT macos-latest: GitHub's Apple Silicon pool is short of runners. From 2026-12-29 this job
+    # often sat queued for 15 minutes and was cancelled with "not acquired by Runner of type hosted"; when it did
+    # get a runner, it passed. The check is required on main, so each miss blocked a merge. macos-26-intel is the
+    # same macOS version as macos-latest and starts in seconds. The cost is that CI no longer runs on arm64. Go
+    # back to macos-latest when https://github.com/actions/runner-images/issues/15291 closes.
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
