@@ -8,7 +8,7 @@ of this file is that a green suite is not a claim of correctness unless you know
 | Lane | Where | What runs | What it proves |
 |---|---|---|---|
 | **fast** | `ubuntu-latest`, and locally | all of `tests/*.bats` (~530 tests) | Unit behavior of portable-sh libs and hooks, under bash, on a GNU userland |
-| **fidelity** | `macos-latest` | `tests/cli_contract.bats` only (~12 tests) | That `borg.zsh` works in its **real interpreter** on a **real BSD userland** |
+| **fidelity** | `macos-26-intel` | `tests/cli_contract.bats` only (~12 tests) | That `borg.zsh` works in its **real interpreter** on a **real BSD userland** |
 
 The fidelity lane is deliberately tiny. macOS runners bill roughly 10x ubuntu minutes, so it runs the contract
 suite rather than the full 530 — buying most of the fidelity for a small fraction of the cost.
