@@ -102,10 +102,12 @@ Lifecycle steps:
 1. **Create** — before touching any files:
    ```
    mkdir -p ${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/<repo-basename>/<slug>
+   git -C <repo_path> fetch -q origin
    git -C <repo_path> worktree add \
        ${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/<repo-basename>/<slug> \
-       -b <branch>
+       --no-track -b <branch> <base>
    ```
+   `<base>` is the brief's explicit base when it gives one, else origin's default branch (`git -C <repo_path> symbolic-ref --short refs/remotes/origin/HEAD`, falling back to `origin/main`). Never omit it: with no start point the branch inherits whatever the main checkout has checked out.
 2. **Work** — read, edit, and commit entirely inside the worktree path. Use absolute paths to
    the worktree, never `cd`. All `git -C` calls use the worktree path for commit/push; use
    the repo path for registry queries (e.g. `git -C <repo_path> worktree list`).
