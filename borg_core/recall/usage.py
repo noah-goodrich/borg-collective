@@ -8,7 +8,7 @@ Writers (R2b's ``borg recall`` calls these, the PreToolUse hook in ``deny.py`` c
     log_event(ev, session_id=..., **fields)         any of EVENTS; stamps ts, origin, agent and session_id
     log_deny(tool=..., ...)                          a ``deny`` event plus its ``deny`` or ``override`` miss row
     log_zero_hit(terms, ...)                         a ``zero_hit`` miss row (a query with no result after relaxation)
-    log_reworded(terms, ...)                         a ``reworded`` miss row (a second query within 2 minutes, no show)
+    log_reworded(terms, ...)                         a ``reworded`` miss row (a re-query soon after an empty one)
 
 Every writer is best effort: it returns the row it built and swallows ``OSError``, so a full disk never breaks a call.
 
@@ -161,10 +161,11 @@ def log_miss(  # pylint: disable=too-many-arguments
     agent_type: str | None = None,
     origin: str | None = None,
     env: Mapping[str, str] | None = None,
+    prior: str = "",
 ) -> dict[str, Any]:
     """Append one ``misses.jsonl`` row. ``subject`` is the terms (zero_hit, reworded) or the denied command or path
     (deny, override). The signature hashes the kind plus the sorted lowercase terms, or the whitespace-collapsed
-    command or path."""
+    command or path. ``prior`` is the query this one reworded (reworded only); it is not part of the signature."""
     if kind not in MISS_KINDS:
         raise ValueError(f"unknown miss kind {kind!r}; expected one of {MISS_KINDS}")
     is_query = kind in ("zero_hit", "reworded")
@@ -179,6 +180,8 @@ def log_miss(  # pylint: disable=too-many-arguments
         "origin": origin or detect_origin(env, agent_type),
         "signature": signature(kind, normalize_terms(subject) if is_query else " ".join(subject.split())),
     }
+    if prior:
+        row["prior"] = prior[:QUERY_MAX]
     _append(misses_path(), row)
     return row
 
@@ -189,7 +192,9 @@ def log_zero_hit(terms: str, **kwargs: Any) -> dict[str, Any]:
 
 
 def log_reworded(terms: str, **kwargs: Any) -> dict[str, Any]:
-    """R2b: a second query followed within 2 minutes with no ``show`` between (``terms`` is the second query)."""
+    """R2b: a query that found nothing was followed within 2 minutes, with no ``show`` between, by a second one
+    (``terms`` is the second query, ``prior`` the first). One row for the whole episode: the second query's own zero_hit
+    is not logged beside it."""
     return log_miss("reworded", subject=terms, **kwargs)
 
 

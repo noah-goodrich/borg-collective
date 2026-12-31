@@ -1,4 +1,4 @@
-"""The recall retro loop (R2d): a Stop hook turns the misses `usage.py` writes into background retro nanoprobes.
+"""The recall retro loop (R2d): a Stop hook tells a session about the misses `usage.py` writes; retros run on pickup.
 
 Directive: docs/plans/directives/2026-12-10-past-session-recall-catalog.md, "Retros: every miss gets a root cause".
 
@@ -6,20 +6,22 @@ Directive: docs/plans/directives/2026-12-10-past-session-recall-catalog.md, "Ret
     <state>/recall-eval/retros.jsonl   the ledger: one row per signature a retro was started or finished for
     <state>/recall-eval/golden.jsonl   private golden set; `done` appends the retro's row (never committed)
 
-THE HOOK (`hooks/borg-recall-retro.sh` runs `python3 -m borg_core.recall.retro hook`) reads the Stop payload. It blocks
-the stop once per batch when this session's own organic misses have no ledger row yet: the reason tells the session to
-spawn one background `borg-collective:borg-nanoprobe` per miss, with the brief below as the prompt. The ledger row is
-written BEFORE the block is printed, so a repeat stop finds nothing new, and a ledger that cannot be written means no
-block (a block that cannot be remembered could repeat). At most `MAX_PER_SESSION` retros start per session, deduped by
-`signature` across every session. A payload with `stop_hook_active` is never blocked a second time.
+THE HOOK (`hooks/borg-recall-retro.sh` runs `python3 -m borg_core.recall.retro hook`) reads the Stop payload and ASKS,
+never commands: when this session's own organic misses have no retro and no note yet, it prints a short non-blocking
+`systemMessage` saying how many are pending and that `borg recall retro pending --briefs` shows them with their retro
+briefs. It never blocks the stop and never orders a spawn; a person or the Queen picks a retro up when they choose. A
+`noted` ledger row is written BEFORE the message is printed, so a repeat stop stays quiet, and a ledger that cannot be
+written means no message. A payload with `stop_hook_active` is never noted. Misses are deduped by `signature` across
+every session and by `miss_class` (one search episode in one session is one pending item).
 
-MISSES WITH NO RETRO (Cortex, a closed session, the cap) stay in `pending()` and show on `borg link` for the Queen.
-So does a `started` row with no `done` row after STALE_AFTER_HOURS; its own session's hook may then start it again.
+MISSES WITH NO RETRO stay in `pending()` and show on `borg link` for the Queen.
+So does a `started` row with no `done` row after STALE_AFTER_HOURS.
 
 FAILS OPEN: `BORG_RECALL_RETRO=0`, `BORG_NO_SESSION_HOOKS=1`, a headless entrypoint (sdk-*), a missing log, a torn line
 and any crash print nothing and exit 0.
 
-CLI: `retro hook` (stdin payload), `retro pending` (the unreviewed misses, one line each), and
+CLI: `retro hook` (stdin payload), `retro pending [--briefs]` (the unreviewed misses, one line each, then each brief),
+and
 `retro done <signature> --pr <url> --q <words> --expect <pointer>...` which the retro nanoprobe runs last.
 """
 
@@ -38,16 +40,17 @@ from typing import Any
 from borg_core import paths
 from borg_core.recall import usage
 
-MAX_PER_SESSION = 2
 SHOWN_MAX = 3
-# A `started` row with no `done` row this old counts as unreviewed again (the session ignored the block, the spawn was
-# denied, or the worker died); a fresher one is still in flight, so the hook never retriggers it in a tight loop.
+# A `started` row with no `done` row this old counts as unreviewed again; a
+# fresher one is still in flight.
 STALE_AFTER_HOURS = 24
 # The source tree the hook runs from (BORG_ROOT when set), so a brief names this machine's checkout.
 REPOSITORY = os.environ.get("BORG_ROOT") or str(Path(__file__).resolve().parents[2])
 WORKTREES = "${XDG_STATE_HOME:-$HOME/.local/state}/borg/worktrees/borg-collective"
 # A `done` row with a PR keeps its miss class covered this long (the PR is presumed open; a merged fix stops the miss).
 OPEN_PR_DAYS = 7
+# Query misses (zero_hit, reworded) of one session no further apart than this are one search episode.
+EPISODE_SECONDS = usage.REFORMULATION_SECONDS
 # Path parts that make a deny miss one class: the same false positive reaches the hook as many different commands.
 _CLASS_PARTS = ("tool-results", "memory", "workflows")
 _PROJECT_PATH = re.compile(r"(?:\.claude|CLAUDE_CONFIG_DIR\}?)/projects/([^\s'\"|;)]*)")
@@ -139,9 +142,40 @@ def _handled() -> set[Any]:
     return done | {sig for sig, at in newest_start.items() if at >= cutoff}
 
 
+_QUERY_KINDS = ("zero_hit", "reworded")
+
+
+def _episodes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tag each query miss with its search episode: a run of one session's query misses, each within EPISODE_SECONDS of
+    the one before it (the user refining a search, whatever the new terms)."""
+    last: dict[Any, tuple[float, str]] = {}
+    for row in rows:
+        if row.get("kind") not in _QUERY_KINDS:
+            continue
+        sid, at = row.get("session_id"), _epoch(row.get("ts"))
+        if at is None or sid in (None, "", "unknown"):
+            continue
+        prev = last.get(sid)
+        key = prev[1] if prev and 0 <= at - prev[0] <= EPISODE_SECONDS else f"query:{sid}:{row.get('ts')}"
+        last[sid] = (at, key)
+        row["episode"] = key
+    return rows
+
+
+def _misses() -> list[dict[str, Any]]:
+    """The misses log with each query miss tagged by its search episode."""
+    return _episodes(_read(usage.misses_path()))
+
+
 def miss_class(miss: dict[str, Any]) -> str | None:
-    """The false-positive class of a deny miss: the non-transcript path parts and file extension its target names
-    (``deny:tool-results.txt``), or None when it names neither (a plain transcript read) or is not a deny miss."""
+    """The class of a miss, or None when it has none.
+
+    A deny miss: the non-transcript path parts and file extension its target names (``deny:tool-results.txt``), or None
+    when it names neither (a plain transcript read). A query miss (zero_hit, reworded): its search episode
+    (``query:<session>:<start>``), set by `_episodes`, so one episode in one session is one class.
+    """
+    if miss.get("kind") in _QUERY_KINDS:
+        return str(miss["episode"]) if miss.get("episode") else None
     target = str(miss.get("target") or "")
     if miss.get("kind") not in ("deny", "override") or not target:
         return None
@@ -161,7 +195,7 @@ def _covered_classes() -> set[str]:
     """Miss classes that already have a retro in flight (a fresh `started` row) or an open PR (a `done` row with a `pr`
     inside OPEN_PR_DAYS). A new miss of such a class is recorded but starts no further worker or PR."""
     now = time.time()
-    by_sig = {r.get("signature"): miss_class(r) for r in _read(usage.misses_path())}
+    by_sig = {r.get("signature"): miss_class(r) for r in _misses()}
     covered: set[str] = set()
     for row in _read(retros_path()):
         state, at = row.get("state"), _epoch(row.get("ts")) or 0.0
@@ -176,54 +210,54 @@ def pending() -> list[dict[str, Any]]:
     """Organic misses with no live retro, oldest first, one per `signature` (the first occurrence).
 
     "No live retro" is no `done` row and no `started` row inside STALE_AFTER_HOURS, and no retro on another miss of the
-    same class (`miss_class`) that is in flight or has an open PR.
+    same class (`miss_class`) that is in flight or has an open PR. Query misses of one search episode in one session
+    collapse to the first.
     """
     handled = _handled()
     covered = _covered_classes()
     seen: set[Any] = set()
     rows: list[dict[str, Any]] = []
-    for row in _read(usage.misses_path()):
+    for row in _misses():
         sig = row.get("signature")
         if not sig or sig in handled or sig in seen or row.get("origin") != "organic":
             continue
-        if (cls := miss_class(row)) and cls in covered:
+        cls = miss_class(row)
+        if cls and (cls in covered or (row.get("episode") and cls in seen)):
             continue
         seen.add(sig)
+        if row.get("episode"):
+            seen.add(cls)
         rows.append(row)
     return rows
 
 
-def started_in(session_id: str) -> int:
-    """How many retros this session has in flight or finished; a stale `started` row no longer takes a slot."""
-    handled = _handled()
-    return len(
-        {
-            r.get("signature")
-            for r in _read(retros_path())
-            if r.get("session_id") == session_id and r.get("state") == "started" and r.get("signature") in handled
-        }
-    )
+def _noted() -> set[Any]:
+    """Signatures a session was already told about (a `noted` ledger row)."""
+    return {r.get("signature") for r in _read(retros_path()) if r.get("state") == "noted"}
 
 
-def pick(session_id: str) -> list[dict[str, Any]]:
-    """This session's unreviewed misses, within what is left of the per-session cap."""
+def mine(session_id: str) -> list[dict[str, Any]]:
+    """This session's pending misses it has not been told about, one per class."""
     if not session_id or session_id == "unknown":
         return []
-    room = MAX_PER_SESSION - started_in(session_id)
-    if room <= 0:
-        return []
-    picked: list[dict[str, Any]] = []
+    told = _noted()
+    found: list[dict[str, Any]] = []
     classes: set[str] = set()
     for row in pending():
         cls = miss_class(row)
-        if row.get("session_id") == session_id and (not cls or cls not in classes):
-            picked.append(row)
+        if row.get("session_id") == session_id and row["signature"] not in told and (not cls or cls not in classes):
+            found.append(row)
             classes.add(cls or "")
-    return picked[:room]
+    return found
 
 
 def _subject(miss: dict[str, Any]) -> str:
     return str(miss.get("terms") or miss.get("target") or "")
+
+
+def _prior_line(miss: dict[str, Any]) -> str:
+    """The brief's line naming the empty first query of a reworded miss, or nothing."""
+    return f"- first query (found nothing): {miss['prior']}\n" if miss.get("prior") else ""
 
 
 def brief(miss: dict[str, Any]) -> str:
@@ -243,8 +277,9 @@ def brief(miss: dict[str, Any]) -> str:
         f"(from `<state>/recall-eval/misses.jsonl`):\n"
         f"- kind: {miss.get('kind')} (deny: a hand read of past transcripts was refused; override: the same under "
         f"BORG_RECALL_DENY=0; zero_hit: a query found nothing; reworded: a second query within 2 minutes with no "
-        f"show)\n"
+        f"show, after one that found nothing)\n"
         f"- {'terms' if 'terms' in miss else 'target'}: {_subject(miss)}\n"
+        f"{_prior_line(miss)}"
         f"- session: {miss.get('session_id')}, cwd: {miss.get('cwd')}, at {miss.get('ts')}, signature: {sig}\n\n"
         f"Steps:\n"
         f"1. Reproduce: run `borg recall` with the original words (and the rewording that did answer, if the "
@@ -264,35 +299,35 @@ def brief(miss: dict[str, Any]) -> str:
     )
 
 
-def reason(misses: list[dict[str, Any]]) -> str:
-    """The Stop block reason: how to spawn the retros, then one brief per miss."""
-    head = (
-        f"Past-session recall missed {len(misses)} time(s) in this session and no retro has run. Before you stop, "
-        f"spawn one background retro per miss below: the Agent tool with subagent_type "
-        f"`borg-collective:borg-nanoprobe` "
-        f"and run_in_background true, passing NO model and NO effort (the routing guard denies overrides). Use each "
-        f"brief verbatim as the prompt. Do not do the retro yourself. Then end the turn with one line naming what you "
-        f"spawned."
+def note(count: int) -> str:
+    """The Stop note: how many misses wait and where to read them. A question to the person, not an order."""
+    plural = "" if count == 1 else "es"
+    return (
+        f"{count} past-session recall miss{plural} pending review. Run `borg recall retro pending --briefs` to see "
+        f"them and their retro briefs when you choose."
     )
-    parts = [f"=== Retro brief {i} of {len(misses)} ===\n{brief(m)}" for i, m in enumerate(misses, 1)]
-    return head + "\n\n" + "\n\n".join(parts)
 
 
 def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
-    """The Stop block for this payload, or None. Records the ledger rows before answering."""
+    """The non-blocking Stop note for this payload, or None. Records the `noted` rows before answering."""
     if payload.get("stop_hook_active"):
         return None
     session_id = payload.get("session_id")
     if not isinstance(session_id, str):
         return None
-    misses = pick(session_id)
+    misses = mine(session_id)
     if not misses:
         return None
     now = usage.now_iso()
-    rows = [{"ts": now, "session_id": session_id, "signature": m["signature"], "state": "started"} for m in misses]
+    rows = [{"ts": now, "session_id": session_id, "signature": m["signature"], "state": "noted"} for m in misses]
     if not all(_append(retros_path(), row) for row in rows):
         return None
-    return {"decision": "block", "reason": reason(misses)}
+    return {"systemMessage": note(len(misses))}
+
+
+def briefs(misses: list[dict[str, Any]]) -> str:
+    """One labelled brief per miss, for `retro pending --briefs`."""
+    return "\n\n".join(f"=== Retro brief {i} of {len(misses)} ===\n{brief(m)}" for i, m in enumerate(misses, 1))
 
 
 def summary() -> dict[str, Any]:
@@ -339,7 +374,7 @@ def record_done(args: argparse.Namespace) -> int:
 
 
 def _hook() -> None:
-    """Read the Stop payload from stdin and print the block, if any. Exit 0 whatever happens."""
+    """Read the Stop payload from stdin and print the note, if any. Exit 0 whatever happens."""
     try:
         with open(0, encoding="utf-8", errors="replace", closefd=False) as handle:
             payload = json.loads(handle.read() or "{}")
@@ -358,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="borg recall retro")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("hook")
-    sub.add_parser("pending")
+    sub.add_parser("pending").add_argument("--briefs", action="store_true")
     done = sub.add_parser("done")
     done.add_argument("signature")
     done.add_argument("--pr", default="")
@@ -373,8 +408,11 @@ def main(argv: list[str] | None = None) -> int:
         _hook()
         return 0
     if args.cmd == "pending":
-        for row in pending():
+        rows = pending()
+        for row in rows:
             print(f"{row.get('signature')}  {row.get('kind')}  {row.get('ts')}  {_subject(row)[:80]}")
+        if args.briefs and rows:
+            print("\n" + briefs(rows))
         return 0
     return record_done(args)
 

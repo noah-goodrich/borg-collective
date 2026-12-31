@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # borg-recall-retro.sh -- Claude Code Stop hook (R2d of the past-session recall directive). At turn end, when this
-# session's own recall misses (<state>/recall-eval/misses.jsonl) have no retro yet, it blocks the stop once with a reason
-# telling the session to spawn a background borg-collective:borg-nanoprobe per miss, at most 2 per session, deduped by
-# signature. A THIN WRAPPER, per hooks/CLAUDE.md's language rule: the body is Python 3 stdlib
+# session's own recall misses (<state>/recall-eval/misses.jsonl) have no retro yet, it prints one short non-blocking
+# systemMessage naming how many are pending and `borg recall retro pending --briefs`. It never blocks the stop and never
+# orders a spawn; retros run when a person or the Queen picks them up. A THIN WRAPPER, per hooks/CLAUDE.md's language rule: the body is Python 3 stdlib
 # (borg_core/recall/retro.py). Directive: docs/plans/directives/2026-12-10-past-session-recall-catalog.md.
 #
 # FAIL-OPEN AND QUIET: with no python3, no borg_core, no miss, or any error, this prints nothing and exits 0. It fires in
@@ -24,7 +24,7 @@ _state="${XDG_STATE_HOME:-$HOME/.local/state}/borg"
 
 # Bash-only fast path: once any miss exists, most Stops belong to a session with none. Pull the payload's session_id and
 # grep the misses file for it as a fixed string; absent means nothing to retro, so exit before python starts. If jq is
-# missing or the id cannot be read, fall through to python (fail-open: the cost is one python start, never a lost block).
+# missing or the id cannot be read, fall through to python (fail-open: the cost is one python start, never a lost note).
 _input=$(cat 2>/dev/null) || _input=""
 if command -v jq >/dev/null 2>&1; then
     _sid=$(printf '%s' "$_input" | jq -r '.session_id // ""' 2>/dev/null) || _sid=""

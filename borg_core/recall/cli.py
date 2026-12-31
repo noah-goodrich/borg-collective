@@ -103,20 +103,6 @@ def _previous_query(session: str, now: float) -> dict | None:
     return mine[-1] if when is not None and now - when <= usage.REFORMULATION_SECONDS else None
 
 
-def _is_rewording(previous: dict, terms: str) -> bool:
-    """A different query after one that listed hits counts only when it shares a term with it.
-
-    Two unrelated questions asked back to back (one call, two ``borg recall`` runs) are not a rewording; the
-    earlier one answered, or was never about this. A previous query with no hits is a rewording whatever follows.
-    """
-    before = str(previous.get("q", ""))
-    if usage.normalize_terms(before) == usage.normalize_terms(terms):
-        return False
-    if previous.get("ev") == "query" and previous.get("hits"):
-        return bool(set(before.lower().split()) & set(terms.lower().split()))
-    return True
-
-
 def _source_of(pointer: str, session: str) -> dict[str, Any]:
     """``from_call`` and ``rank`` when this session's latest listing of ``pointer`` was a query card."""
     if not session:
@@ -214,10 +200,15 @@ def _log_query(
                 "xv": extract.EXTRACTOR_VERSION,
             },
         )
-        if not result.matches and not result.hits:
-            usage.log_zero_hit(terms, **ident)
-    if previous is not None and _is_rewording(previous, terms):
-        usage.log_reworded(terms, **ident)
+    # One miss per query: a rewording after a query that found nothing is one reworded row naming the first query (the
+    # first query's own zero_hit is already logged); a refinement after a query WITH hits is no miss at all.
+    empty = previous is not None and previous["ev"] == "query" and not previous.get("hits")
+    prior = str(previous.get("q", "")) if previous is not None and empty else ""
+    reworded = bool(prior) and usage.normalize_terms(prior) != usage.normalize_terms(terms)
+    if reworded:
+        usage.log_reworded(terms, prior=prior, **ident)
+    if not reworded and result.path != "refused" and not result.matches and not result.hits:
+        usage.log_zero_hit(terms, **ident)
 
 
 # ── show, rebuild ────────────────────────────────────────────────────────────────────────────────
