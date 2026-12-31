@@ -1,0 +1,17 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#724",
+    "title": "borg 0.9.23"
+  },
+  "desc": "borg 0.9.24: 0.9.23 with a new version number, so the plugin mirror can ship its content",
+  "program": "2026-12-30-release-0-9-24",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#724",
+      "status": "merged",
+      "why": "the 0.9.23 release, whose number the plugin mirror had already used"
+    }
+  ]
+}

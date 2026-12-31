@@ -2,7 +2,7 @@
 
 Reference moved verbatim from the top-level CLAUDE.md.
 
-## Current State (v2, release v0.9.23)
+## Current State (v2, release v0.9.24)
 
 ### Implemented
 - Core borg CLI: init, claude, next, link, switch, scan, add, rm, help, and the
@@ -82,6 +82,7 @@ Reference moved verbatim from the top-level CLAUDE.md.
 - 0.9.21: the cold-return guard writes a fresh checkpoint before it holds a prompt, so `/clear` restores this session's work instead of an older checkpoint (PR 682, trigger `cold-return` through the PreCompact writer).
 - 0.9.22: the recall retro loop and review checks. A turn-end Stop hook (`borg-recall-retro.sh`) starts a background retro nanoprobe for a session's own unreviewed recall miss, at most 2 per session (PR 687); a `started` retro with no `done` row counts as pending again after 24 hours, and the hook skips python3 when the session has no logged miss (PR 694). `borg link --brief` warns on a stale or empty recall catalog and `borg recall stats` prints a day-7 data review, closed with `borg recall reviewed` (PR 686). The recall CLI reads `CLAUDE_CODE_SESSION_ID`, so its events carry the real session (PR 689). `borg-scout` may run read-only `borg recall` and `borg spend --session` (PR 691). `/borg-verify` takes CI checks as test evidence when a repository has no devcontainer (PR 693). `borg doctor` counts `last_ok_at` as guardian activity (PR 684). The agent-gates eval fills `VERIFY WORKTREE` and `HEAD SHA` and stubs `drone` (PR 685).
 - 0.9.23: the Cortex router agent allowance and the canary fix worker. The agent and workflow guards allow `snowflake-cortex-code:cortex-router-agent` when the call names Sonnet or Haiku (PR 719). A failed `borg canary` hands off to a fix worker (`borg canary fix`, PR 703) whose per-version state file (`<state root>/canary/fix-<version>.json`) raises a `borg next` waits-on-you row to review its fix PR, or to read its log when it opened none (`borg_core/nextpick/canaryrow.py`, PR 702); no row once the launcher runs that version. The canary keeps an acknowledgement ledger for reviewed changelog lines (PR 700), prints `--gate-hash` (PR 701) and names the failing bats files (PR 704). `drone feature` and the nanoprobe recipe start new branches from origin's default branch (PR 698), relaunched drone windows get the right-hand shell pane (PR 699), and workers never use the shared `git stash` (PR 717). Recall searches the calling session apart from its own recall calls (PR 710), an unrelated query after a hit listing is not a rewording (PR 713), and one rule covers the tool-results deny false positives (PR 721). Tests and CI: PR 705, PR 722.
+- 0.9.24: 0.9.23 with a new version number, so its plugin content can ship. The plugin mirror had already used 0.9.23 for a tests-only change (noah-goodrich/claude-plugins#99), and the version check refuses changed content under the same number. No code change.
 - `borg-sync` (lib/borg-sync.zsh): mtime-based file sync helpers shared by the CLI and hooks
 - Auto-memory read instrumentation: `borg-memory-read-log.sh` (PostToolUse/Read) logs every read
   of a Claude Code project-memory file to `$BORG_DIR/memory-hits.log`; `bin/memory-hits-report`
