@@ -50,6 +50,14 @@ SCOUT="'borg-collective:borg-scout'"
     [[ "$output" == *"pins no effort"* ]] || false
 }
 
+@test "agentType for the Cortex router agent needs a sonnet or haiku model" {
+    _run_script "await agent('q', { agentType: 'snowflake-cortex-code:cortex-router-agent' })"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"pins no model"* ]] || false
+    _run_script "await agent('q', { agentType: 'snowflake-cortex-code:cortex-router-agent', model: 'haiku' })"
+    [ "$status" -eq 0 ]
+}
+
 @test "model + effort within the caps and no agentType is allowed" {
     _run_script "await agent('write', { model: 'sonnet', effort: 'medium' })"
     [ "$status" -eq 0 ]
