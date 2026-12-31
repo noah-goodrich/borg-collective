@@ -14,6 +14,10 @@ briefs. It never blocks the stop and never orders a spawn; a person or the Queen
 written means no message. A payload with `stop_hook_active` is never noted. Misses are deduped by `signature` across
 every session and by `miss_class` (one search episode in one session is one pending item).
 
+FRESHNESS: when the checkout this code runs from is behind origin/main (local refs only: no fetch, a few ms, any git
+error means no line), the note and `retro pending` lead with one line saying so. A miss logged by a stale checkout may
+already be fixed on main; the line is printed once per listing, not stamped on each miss.
+
 MISSES WITH NO RETRO stay in `pending()` and show on `borg link` for the Queen.
 So does a `started` row with no `done` row after STALE_AFTER_HOURS.
 
@@ -32,6 +36,7 @@ import calendar
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -147,7 +152,11 @@ _QUERY_KINDS = ("zero_hit", "reworded")
 
 def _episodes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Tag each query miss with its search episode: a run of one session's query misses, each within EPISODE_SECONDS of
-    the one before it (the user refining a search, whatever the new terms)."""
+    the one before it (the user refining a search, whatever the new terms).
+
+    Episodes CHAIN: the gap is measured from the previous miss, not from the episode's first, so a long run of misses
+    each under EPISODE_SECONDS apart stays one episode (and one pending item), however long the run lasts.
+    """
     last: dict[Any, tuple[float, str]] = {}
     for row in rows:
         if row.get("kind") not in _QUERY_KINDS:
@@ -215,18 +224,20 @@ def pending() -> list[dict[str, Any]]:
     """
     handled = _handled()
     covered = _covered_classes()
-    seen: set[Any] = set()
+    seen_signatures: set[Any] = set()
+    seen_episodes: set[str] = set()
     rows: list[dict[str, Any]] = []
     for row in _misses():
         sig = row.get("signature")
-        if not sig or sig in handled or sig in seen or row.get("origin") != "organic":
+        if not sig or sig in handled or sig in seen_signatures or row.get("origin") != "organic":
             continue
         cls = miss_class(row)
-        if cls and (cls in covered or (row.get("episode") and cls in seen)):
+        episode = row.get("episode")
+        if cls and (cls in covered or (episode and cls in seen_episodes)):
             continue
-        seen.add(sig)
-        if row.get("episode"):
-            seen.add(cls)
+        seen_signatures.add(sig)
+        if episode and cls:
+            seen_episodes.add(cls)
         rows.append(row)
     return rows
 
@@ -282,21 +293,54 @@ def brief(miss: dict[str, Any]) -> str:
         f"{_prior_line(miss)}"
         f"- session: {miss.get('session_id')}, cwd: {miss.get('cwd')}, at {miss.get('ts')}, signature: {sig}\n\n"
         f"Steps:\n"
-        f"1. Reproduce: run `borg recall` with the original words (and the rewording that did answer, if the "
-        f"transcript at {miss.get('transcript_path')} shows one) and say what came back.\n"
+        f"0. Branch from a fresh main, never from local HEAD: `git -C {REPOSITORY} fetch -q origin`, then create your "
+        f"worktree from `origin/main`. The checkout this miss came from may be behind, and the bug may already be "
+        f"fixed on main.\n"
+        f"1. Reproduce on that worktree before you write any fix: run `borg recall` with the original words (and the "
+        f"rewording that did answer, if the transcript at {miss.get('transcript_path')} shows one) and say what came "
+        f"back. If it does not reproduce on origin/main, stop: record it with `borg recall retro done {sig} --note "
+        f'"<already fixed on main, or not archived>"` and open no PR.\n'
         f"2. Classify the root cause as exactly one of: {causes}.\n"
         f"3. Fix it in {REPOSITORY}'s code (borg_core/recall/), with a test that fails before the fix. A change to the "
         f"extractor or the ranking must not lower recall@5 on either golden set; put the private result in the PR "
         f"body.\n"
-        f"4. Open the PR (title `fix(recall): <cause> (retro {sig[:8]}, #649)`), do not merge it.\n"
+        f"4. Open the PR (title `fix(recall): <cause> (retro {sig[:8]}, #649)`), do not merge it. The PR body and "
+        f"commits are public: keep session IDs, local paths and private names out of them.\n"
         f'5. Record it: `borg recall retro done {sig} --pr <PR URL> --q "<the original words>" --expect <pointer> '
         f"[--expect <pointer> ...] [--key <regex>] --repo <repository>`. This appends the `golden.jsonl` row "
         f"(`id`, `q`, `expect`, `key`, `miss`, `repo`, `retro`) and marks the miss reviewed. `expect` is the pointers "
-        f"that answered it; `key` is a regex for the answer probe such as a PR number. If the miss cannot be "
-        f"reproduced, still run it without `--pr` and with the reason in `--note`.\n\n"
+        f"that answered it; `key` is a regex for the answer probe such as a PR number.\n\n"
         f"Return: PR URL, the root cause, the golden row id. Final report under 600 chars.\n\n"
         f"## Shell rules\n{SHELL_RULES}"
     )
+
+
+def commits_behind() -> int:
+    """How many commits origin/main has that this checkout's HEAD lacks, from local refs only.
+
+    No fetch and no network: the Stop hook runs at every stop in every session, and `rev-list --count` over two local
+    refs costs a few ms, so the answer is not cached. Any git error (no git, not a checkout, no origin/main, a timeout,
+    odd output) is 0, so the check fails open and quiet.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", REPOSITORY, "rev-list", "--count", "HEAD..origin/main"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        return max(int(done.stdout.strip()), 0) if done.returncode == 0 else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def freshness_line() -> str:
+    """One plain line when this checkout is behind origin/main, else an empty string."""
+    behind = commits_behind()
+    if not behind:
+        return ""
+    return f"{behind} commit{'' if behind == 1 else 's'} behind origin/main, pull before reviewing misses."
 
 
 def note(count: int) -> str:
@@ -322,7 +366,8 @@ def verdict(payload: dict[str, Any]) -> dict[str, str] | None:
     rows = [{"ts": now, "session_id": session_id, "signature": m["signature"], "state": "noted"} for m in misses]
     if not all(_append(retros_path(), row) for row in rows):
         return None
-    return {"systemMessage": note(len(misses))}
+    behind = freshness_line()
+    return {"systemMessage": f"{behind}\n{note(len(misses))}" if behind else note(len(misses))}
 
 
 def briefs(misses: list[dict[str, Any]]) -> str:
@@ -409,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "pending":
         rows = pending()
+        if rows and (behind := freshness_line()):
+            print(behind)
         for row in rows:
             print(f"{row.get('signature')}  {row.get('kind')}  {row.get('ts')}  {_subject(row)[:80]}")
         if args.briefs and rows:

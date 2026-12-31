@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # borg-recall-retro.sh -- Claude Code Stop hook (R2d of the past-session recall directive). At turn end, when this
 # session's own recall misses (<state>/recall-eval/misses.jsonl) have no retro yet, it prints one short non-blocking
-# systemMessage naming how many are pending and `borg recall retro pending --briefs`. It never blocks the stop and never
-# orders a spawn; retros run when a person or the Queen picks them up. A THIN WRAPPER, per hooks/CLAUDE.md's language rule: the body is Python 3 stdlib
-# (borg_core/recall/retro.py). Directive: docs/plans/directives/2026-12-10-past-session-recall-catalog.md.
+# systemMessage naming how many are pending and `borg recall retro pending --briefs`. When the checkout it runs from is
+# behind origin/main (local refs, no fetch), the note leads with one line saying so. It never blocks the stop and never
+# orders a spawn; retros run when a person or the Queen picks them up. A THIN WRAPPER, per hooks/CLAUDE.md's language
+# rule: the body is Python 3 stdlib (borg_core/recall/retro.py).
+# Directive: docs/plans/directives/2026-12-10-past-session-recall-catalog.md.
 #
-# FAIL-OPEN AND QUIET: with no python3, no borg_core, no miss, or any error, this prints nothing and exits 0. It fires in
-# every session on the machine and the cheap bash path exits before python unless the misses log is non-empty AND mentions this payload's session_id.
+# FAIL-OPEN AND QUIET: with no python3, no borg_core, no miss, or any error, this prints nothing and exits 0. It fires
+# in every session on the machine and the cheap bash path exits before python unless the misses log is non-empty AND
+# mentions this payload's session_id.
 # BORG_RECALL_RETRO=0 disables it; headless sdk-* entrypoints and BORG_NO_SESSION_HOOKS=1 are exempt.
 # Copied by build-plugin.sh WITHOUT the "borg on PATH" guard: it finds borg_core the way borg-decision-gate.sh does.
 

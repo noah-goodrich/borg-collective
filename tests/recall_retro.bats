@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Past-session recall R2d, Tier 1 (AC 12): hooks/borg-recall-retro.sh, the Stop hook that tells the session, without
-# blocking, about its own unreviewed recall misses. The decision table (dedupe by signature and class, the ledger) is pinned in borg_core/recall/test_retro.py; these cases pin the wrapper, the processes and the
-# HOOKS_JSON registration. `borg link` showing the misses is pinned in borg_core/link/test_render.py.
+# blocking, about its own unreviewed recall misses. The decision table (dedupe by signature and class, the ledger) is
+# pinned in borg_core/recall/test_retro.py; these cases pin the wrapper, the processes and the HOOKS_JSON
+# registration. `borg link` showing the misses is pinned in borg_core/link/test_render.py.
 
 load test_helper/setup
 
@@ -10,7 +11,10 @@ BUILD_PLUGIN="${BATS_TEST_DIRNAME}/../scripts/build-plugin.sh"
 
 setup() {
     setup_temp_dirs
-    unset BORG_ROOT BORG_RECALL_RETRO BORG_NO_SESSION_HOOKS BORG_RECALL_ORIGIN CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT
+    unset BORG_RECALL_RETRO BORG_NO_SESSION_HOOKS BORG_RECALL_ORIGIN CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT
+    # BORG_ROOT names the checkout the freshness check reads; a directory that is no git repository keeps the note
+    # free of a "behind origin/main" line, whatever state the developer's clone is in.
+    export BORG_ROOT="$XDG_STATE_HOME/no-checkout"
     MISSES="$XDG_STATE_HOME/borg/recall-eval/misses.jsonl"
     LEDGER="$XDG_STATE_HOME/borg/recall-eval/retros.jsonl"
     mkdir -p "$(dirname "$MISSES")"
@@ -118,4 +122,27 @@ _run() {
     [[ "$output" == *"Never use \`git stash\`"* ]] || false
     grep -q "Never use \`git stash\`" "${BATS_TEST_DIRNAME}/../agents/borg-nanoprobe.md"
     grep -q "Never use \`git stash\`" "${BATS_TEST_DIRNAME}/../agents/borg-grunt.md"
+}
+
+@test "a checkout behind origin/main leads the note with one behind line, from local refs" {
+    repo="$XDG_STATE_HOME/stale-checkout"
+    git init -q "$repo"
+    git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+    git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m two
+    git -C "$repo" update-ref refs/remotes/origin/main HEAD
+    git -C "$repo" reset -q --hard HEAD~1
+    export BORG_ROOT="$repo"
+    _miss s1 aaaa
+    _run '{"session_id":"s1","hook_event_name":"Stop"}'
+    [ "$status" -eq 0 ]
+    msg="$(printf '%s' "$output" | jq -r .systemMessage)"
+    [ "$(printf '%s\n' "$msg" | head -n1)" = "1 commit behind origin/main, pull before reviewing misses." ]
+    [[ "$msg" == *"1 past-session recall miss pending review"* ]] || false
+}
+
+@test "a BORG_ROOT that is no git checkout leaves the note without a behind line" {
+    _miss s1 aaaa
+    _run '{"session_id":"s1","hook_event_name":"Stop"}'
+    [ "$status" -eq 0 ]
+    [[ "$(printf '%s' "$output" | jq -r .systemMessage)" != *"behind"* ]] || false
 }
