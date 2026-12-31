@@ -4,6 +4,7 @@ session, the misses with no retro that `borg link` shows, and `retro done`."""
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,9 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400 + next(clock) * 3600))
 
     monkeypatch.setattr(usage, "now_iso", stamp)
+    # The freshness check reads the checkout the code runs from; point it at a directory that is no git repository so
+    # the tests do not depend on how far behind the developer's clone is.
+    monkeypatch.setattr(retro, "REPOSITORY", str(tmp_path / "not-a-checkout"))
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -306,3 +310,106 @@ def test_pending_briefs_prints_each_brief_on_demand(capsys: pytest.CaptureFixtur
     assert retro.main(["pending", "--briefs"]) == 0
     out = capsys.readouterr().out
     assert "=== Retro brief 1 of 1 ===" in out and sig in out and "borg recall retro done" in out
+
+
+def test_a_long_chain_of_query_misses_each_close_to_the_last_stays_one_pending_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Episodes chain: each miss within EPISODE_SECONDS of the one before it joins, however long the run gets."""
+    stamps = iter(f"2026-12-15T10:{m:02d}:{s:02d}Z" for m, s in ((0, 0), (1, 40), (3, 20), (5, 0), (6, 40)))
+    monkeypatch.setattr(usage, "now_iso", lambda: next(stamps))
+    for words in ("one", "two", "three", "four", "five"):
+        _miss(f"zzz{words}")
+    assert len(retro.pending()) == 1
+
+
+class _Git:
+    """A stand-in for subprocess.run that records each call and answers like `git rev-list --count`."""
+
+    def __init__(self, stdout: str = "6\n", returncode: int = 0, error: Exception | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.stdout, self.returncode, self.error = stdout, returncode, error
+
+    def __call__(self, cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(cmd))
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(cmd, self.returncode, self.stdout, "")
+
+
+def test_a_checkout_behind_origin_main_leads_the_note_with_the_behind_line_and_never_touches_the_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    git = _Git("6\n")
+    monkeypatch.setattr(retro.subprocess, "run", git)
+    _miss("alpha")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None
+    first, _, rest = result["systemMessage"].partition("\n")
+    assert first == "6 commits behind origin/main, pull before reviewing misses."
+    assert "1 past-session recall miss pending review" in rest
+    assert git.calls and all("rev-list" in cmd for cmd in git.calls)
+    assert not any(word in cmd for cmd in git.calls for word in ("fetch", "pull", "ls-remote", "remote"))
+
+
+def test_one_commit_behind_is_singular(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(retro.subprocess, "run", _Git("1\n"))
+    assert retro.freshness_line() == "1 commit behind origin/main, pull before reviewing misses."
+
+
+@pytest.mark.parametrize(
+    "git",
+    [
+        _Git(error=OSError("no git")),
+        _Git(error=subprocess.TimeoutExpired("git", 2)),
+        _Git(stdout="", returncode=128),
+        _Git(stdout="not a number\n"),
+        _Git(stdout="0\n"),
+    ],
+    ids=["no-git", "timeout", "not-a-repo", "garbage", "up-to-date"],
+)
+def test_a_git_error_or_an_up_to_date_checkout_adds_no_line(monkeypatch: pytest.MonkeyPatch, git: _Git) -> None:
+    monkeypatch.setattr(retro.subprocess, "run", git)
+    _miss("alpha")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and result["systemMessage"] == retro.note(1)
+
+
+def test_the_behind_line_is_not_checked_when_there_is_nothing_to_surface(monkeypatch: pytest.MonkeyPatch) -> None:
+    git = _Git("6\n")
+    monkeypatch.setattr(retro.subprocess, "run", git)
+    assert retro.verdict({"session_id": "s1"}) is None
+    assert git.calls == []
+
+
+def test_pending_prints_the_behind_line_first_and_only_when_it_lists_misses(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(retro.subprocess, "run", _Git("3\n"))
+    assert retro.main(["pending"]) == 0
+    assert capsys.readouterr().out == ""
+    sig = _miss("alpha")["signature"]
+    assert retro.main(["pending"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "3 commits behind origin/main, pull before reviewing misses."
+    assert lines[1].startswith(sig)
+
+
+def test_the_brief_tells_the_worker_to_fetch_branch_from_fresh_origin_main_and_reproduce_before_fixing() -> None:
+    text = retro.brief(_miss("alpha"))
+    assert " fetch -q origin" in text and "worktree from `origin/main`" in text
+    assert "never from local HEAD" in text
+    assert "PYTHONPATH=. python3 -m borg_core.recall.cli" in text
+    assert text.index("Reproduce") < text.index("Fix it")
+
+
+def test_the_brief_says_no_repro_on_origin_main_means_a_note_and_no_pr() -> None:
+    text = retro.brief(_miss("alpha"))
+    assert "does not reproduce on origin/main" in text
+    assert "--note" in text and "already fixed on main" in text and "not archived" in text
+    assert "open no PR" in text
+
+
+def test_the_brief_keeps_session_ids_paths_and_private_names_out_of_the_pr() -> None:
+    text = retro.brief(_miss("alpha"))
+    assert "session IDs, local paths and private names" in text
