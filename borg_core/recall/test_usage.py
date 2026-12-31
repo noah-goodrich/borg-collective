@@ -26,15 +26,8 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
-    for name in (
-        usage.ENV_ORIGIN,
-        usage.ENV_AGENT,
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDECODE",
-        "CLAUDE_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ID",
-        "BORG_SESSION_ID",
-    ):
+    for name in (usage.ENV_ORIGIN, usage.ENV_AGENT, "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "CLAUDE_SESSION_ID",
+                 "CLAUDE_CODE_SESSION_ID", "BORG_SESSION_ID"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -91,9 +84,8 @@ def test_agent_detection() -> None:
     assert usage.detect_agent({usage.ENV_AGENT: "cortex"}, "/t/a.jsonl") == "cortex"
 
 
-def test_a_missing_state_dir_is_created_and_an_unwritable_one_is_swallowed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_missing_state_dir_is_created_and_an_unwritable_one_is_swallowed(tmp_path: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     usage.log_event("show", session_id="s")
     assert usage.usage_path().exists()
     blocker = tmp_path / "blocker"
@@ -106,9 +98,8 @@ def test_misses_rows_carry_every_field_for_each_kind() -> None:
     usage.log_zero_hit("Cairn  retire", session_id="s1", transcript_path="/t/s1.jsonl", cwd="/w")
     usage.log_reworded("cairn retirement", session_id="s1", transcript_path="/t/s1.jsonl", cwd="/w")
     usage.log_deny(tool="Bash", target="grep x a.jsonl", session_id="s1", transcript_path="/t/s1.jsonl", cwd="/w")
-    usage.log_deny(
-        tool="Bash", target="grep x a.jsonl", session_id="s1", transcript_path="/t/s1.jsonl", cwd="/w", override=True
-    )
+    usage.log_deny(tool="Bash", target="grep x a.jsonl", session_id="s1", transcript_path="/t/s1.jsonl", cwd="/w",
+                   override=True)
     rows = _lines(usage.misses_path())
     assert [r["kind"] for r in rows] == ["zero_hit", "reworded", "deny", "override"]
     for row in rows:
@@ -145,16 +136,8 @@ def _ev(ev: str, offset: float, session: str = "a", **fields: Any) -> dict[str, 
 def test_stats_metrics_from_a_hand_built_log() -> None:
     events = [
         # session a: query with a hit opened at rank 2, then a reformulation, then a zero-hit, then a deny
-        _ev(
-            "query",
-            -1000,
-            hits=["p1", "p2"],
-            matches=2,
-            ms={"total": 100},
-            deadline=False,
-            window=False,
-            index={"stale_files": 3},
-        ),
+        _ev("query", -1000, hits=["p1", "p2"], matches=2, ms={"total": 100}, deadline=False, window=False,
+            index={"stale_files": 3}),
         _ev("show", -990, pointer="p2", rank=2),
         _ev("query", -900, hits=["p3"], matches=1, ms={"total": 300}),
         _ev("query", -850, hits=[], matches=0, ms={"total": 500}, deadline=True),
@@ -198,20 +181,9 @@ def test_stats_prints_every_listed_metric(capsys: pytest.CaptureFixture[str]) ->
     usage.log_event("query", session_id="s", q="x", matches=1, hits=["p"], ms={"total": 5})
     assert usage.main(["stats", "--weeks", "2"]) == 0
     out = capsys.readouterr().out
-    for label in (
-        "queries per week",
-        "denies per week",
-        "recall after deny",
-        "zero-hit rate",
-        "follow-through",
-        "opened rank",
-        "reformulation",
-        "deny after recall",
-        "query ms",
-        "deadline rate",
-        "stale files",
-        "rewrites",
-    ):
+    for label in ("queries per week", "denies per week", "recall after deny", "zero-hit rate", "follow-through",
+                  "opened rank", "reformulation", "deny after recall", "query ms", "deadline rate", "stale files",
+                  "rewrites"):
         assert label in out
     assert usage.main(["stats", "--weeks", "0"]) == 2
 
@@ -268,14 +240,8 @@ def test_review_numbers_count_organic_only_from_mixed_origins() -> None:
     assert review["show_after_recall"] == 0.5
     assert review["deny_after_recall"] == 0.5
     assert stats["denies_per_week"] == review["denies_per_week"]
-    assert set(review) == {
-        "organic_calls",
-        "first_organic",
-        "denies_per_week",
-        "recall_after_deny",
-        "show_after_recall",
-        "deny_after_recall",
-    }
+    assert set(review) == {"organic_calls", "first_organic", "denies_per_week", "recall_after_deny",
+                           "show_after_recall", "deny_after_recall"}
 
 
 def test_the_review_numbers_have_no_verdict_and_stats_and_the_log_line_agree(
