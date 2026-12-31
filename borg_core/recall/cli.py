@@ -202,7 +202,8 @@ def _log_query(
         )
     # One miss per query: a rewording after a query that found nothing is one reworded row naming the first query (the
     # first query's own zero_hit is already logged); a refinement after a query WITH hits is no miss at all.
-    prior = str(previous.get("q", "")) if previous is not None and not previous.get("hits") else ""
+    empty = previous is not None and previous["ev"] == "query" and not previous.get("hits")
+    prior = str(previous.get("q", "")) if previous is not None and empty else ""
     reworded = bool(prior) and usage.normalize_terms(prior) != usage.normalize_terms(terms)
     if reworded:
         usage.log_reworded(terms, prior=prior, **ident)

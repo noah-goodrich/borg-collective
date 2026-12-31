@@ -8,7 +8,7 @@ Writers (R2b's ``borg recall`` calls these, the PreToolUse hook in ``deny.py`` c
     log_event(ev, session_id=..., **fields)         any of EVENTS; stamps ts, origin, agent and session_id
     log_deny(tool=..., ...)                          a ``deny`` event plus its ``deny`` or ``override`` miss row
     log_zero_hit(terms, ...)                         a ``zero_hit`` miss row (a query with no result after relaxation)
-    log_reworded(terms, ...)                         a ``reworded`` miss row (a second query within 2 minutes, no show)
+    log_reworded(terms, ...)                         a ``reworded`` miss row (a second query within 2 minutes after an empty one, no show)
 
 Every writer is best effort: it returns the row it built and swallows ``OSError``, so a full disk never breaks a call.
 

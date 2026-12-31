@@ -501,9 +501,8 @@ fi
 
 # borg-recall-retro.sh (Stop) is a thin wrapper like borg-decision-gate.sh: it finds borg_core, is copied WITHOUT the
 # "borg on PATH" guard, and is silent and fail-open on any miss. Its bash path exits before python unless
-# <state>/recall-eval/misses.jsonl is non-empty. When this session's own organic recall misses have no retro, it blocks
-# the stop once with a reason that has the session spawn a background borg-collective:borg-nanoprobe per miss (at most 2
-# per session, deduped by signature). BORG_RECALL_RETRO=0 turns it off. tests/recall_retro.bats, borg_core/recall/test_retro.py.
+# <state>/recall-eval/misses.jsonl is non-empty. When this session's own organic recall misses have no retro, it prints
+# one non-blocking note once (it never blocks the stop or orders a spawn). BORG_RECALL_RETRO=0 turns it off. tests/recall_retro.bats, borg_core/recall/test_retro.py.
 _copy_if_changed "$HOOKS_SRC/borg-recall-retro.sh" "$HOOKS_DST/borg-recall-retro.sh" "hooks/borg-recall-retro.sh"
 if [[ "$DRY_RUN" -eq 0 && -f "$HOOKS_DST/borg-recall-retro.sh" ]]; then
     chmod +x "$HOOKS_DST/borg-recall-retro.sh"

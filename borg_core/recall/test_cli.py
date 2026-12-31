@@ -111,6 +111,14 @@ def test_a_zero_hit_requery_after_a_zero_hit_query_is_one_reworded_miss_not_two(
     assert [m["kind"] for m in _misses()] == ["zero_hit", "reworded"]
 
 
+def test_a_query_after_a_refused_one_is_no_rewording() -> None:
+    _session("-proj-a", "s1", ["common word here"] * 30 + ["rare zebra"])
+    sync.rebuild()
+    cli.run_query("common")
+    cli.run_query("zebra")
+    assert [m["kind"] for m in _misses()] == []
+
+
 def test_a_show_between_queries_is_not_a_rewording() -> None:
     _catalog_with("alpha beta", "gamma")
     cli.run_query("alpha")

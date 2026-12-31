@@ -153,7 +153,7 @@ def _episodes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if row.get("kind") not in _QUERY_KINDS:
             continue
         sid, at = row.get("session_id"), _epoch(row.get("ts"))
-        if at is None:
+        if at is None or sid in (None, "", "unknown"):
             continue
         prev = last.get(sid)
         key = prev[1] if prev and 0 <= at - prev[0] <= EPISODE_SECONDS else f"query:{sid}:{row.get('ts')}"
@@ -255,6 +255,11 @@ def _subject(miss: dict[str, Any]) -> str:
     return str(miss.get("terms") or miss.get("target") or "")
 
 
+def _prior_line(miss: dict[str, Any]) -> str:
+    """The brief's line naming the empty first query of a reworded miss, or nothing."""
+    return f"- first query (found nothing): {miss['prior']}\n" if miss.get("prior") else ""
+
+
 def brief(miss: dict[str, Any]) -> str:
     """The prompt for one retro nanoprobe. One deliverable: a fix PR that carries its own proof."""
     sig = str(miss.get("signature", ""))
@@ -272,8 +277,9 @@ def brief(miss: dict[str, Any]) -> str:
         f"(from `<state>/recall-eval/misses.jsonl`):\n"
         f"- kind: {miss.get('kind')} (deny: a hand read of past transcripts was refused; override: the same under "
         f"BORG_RECALL_DENY=0; zero_hit: a query found nothing; reworded: a second query within 2 minutes with no "
-        f"show)\n"
+        f"show, after one that found nothing)\n"
         f"- {'terms' if 'terms' in miss else 'target'}: {_subject(miss)}\n"
+        f"{_prior_line(miss)}"
         f"- session: {miss.get('session_id')}, cwd: {miss.get('cwd')}, at {miss.get('ts')}, signature: {sig}\n\n"
         f"Steps:\n"
         f"1. Reproduce: run `borg recall` with the original words (and the rewording that did answer, if the "
