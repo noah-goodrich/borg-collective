@@ -90,7 +90,7 @@ def test_a_refinement_after_a_query_with_hits_logs_no_miss() -> None:
     _catalog_with("alpha beta", "gamma")
     cli.run_query("alpha")
     assert _events("query")[0]["hits"]
-    cli.run_query("beta")
+    cli.run_query("alpha beta")
     assert _misses() == []
 
 
