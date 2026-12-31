@@ -19,6 +19,14 @@ def _env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     for name in (usage.ENV_ORIGIN, usage.ENV_AGENT, "CLAUDE_CODE_ENTRYPOINT", "BORG_RECALL_RETRO"):
         monkeypatch.delenv(name, raising=False)
+    # Each logged row is an hour after the last, so unrelated misses are never one search episode; the episode tests
+    # pin `usage.now_iso` themselves.
+    clock = iter(range(1000))
+
+    def stamp() -> str:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 86400 + next(clock) * 3600))
+
+    monkeypatch.setattr(usage, "now_iso", stamp)
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
@@ -27,18 +35,6 @@ def _rows(path: Path) -> list[dict[str, Any]]:
 
 def _miss(terms: str, session: str = "s1", **kw: Any) -> dict[str, Any]:
     return usage.log_zero_hit(terms, session_id=session, cwd="/work", transcript_path="/t/s1.jsonl", **kw)
-
-
-def test_an_unreviewed_miss_from_this_session_blocks_with_a_nanoprobe_brief() -> None:
-    row = _miss("alpha beta")
-    result = retro.verdict({"session_id": "s1"})
-    assert result is not None and result["decision"] == "block"
-    text = result["reason"]
-    assert "borg-collective:borg-nanoprobe" in text and "run_in_background true" in text
-    assert "NO model and NO effort" in text
-    assert row["signature"] in text and "alpha beta" in text
-    assert "Shell rules" in text and "run-in /path" in text
-    assert "optional" not in text and "if time" not in text and "as needed" not in text
 
 
 def test_the_brief_names_every_root_cause_the_directive_lists_and_the_golden_fields() -> None:
@@ -50,14 +46,7 @@ def test_the_brief_names_every_root_cause_the_directive_lists_and_the_golden_fie
     assert "borg recall retro done" in text
 
 
-def test_the_block_is_written_to_the_ledger_first_so_a_second_stop_passes() -> None:
-    _miss("alpha")
-    assert retro.verdict({"session_id": "s1"}) is not None
-    assert retro.verdict({"session_id": "s1"}) is None
-    assert [r["state"] for r in _rows(retro.retros_path())] == ["started"]
-
-
-def test_a_miss_from_another_session_or_another_origin_does_not_block() -> None:
+def test_a_miss_from_another_session_or_another_origin_is_not_noted() -> None:
     _miss("alpha", session="other")
     _miss("beta", origin="eval")
     _miss("gamma", origin="subagent")
@@ -67,44 +56,23 @@ def test_a_miss_from_another_session_or_another_origin_does_not_block() -> None:
 def test_the_same_signature_is_deduped_within_and_across_sessions() -> None:
     _miss("alpha beta")
     _miss("beta  ALPHA")
-    result = retro.verdict({"session_id": "s1"})
-    assert result is not None and result["reason"].count("=== Retro brief") == 1
     _miss("alpha beta", session="s2")
+    assert len(retro.pending()) == 1
     assert retro.verdict({"session_id": "s2"}) is None
 
 
-def test_at_most_two_retros_start_per_session() -> None:
-    for terms in ("one", "two", "three", "four"):
-        _miss(terms)
-    first = retro.verdict({"session_id": "s1"})
-    assert first is not None and first["reason"].count("=== Retro brief") == 2
-    _miss("five")
-    assert retro.verdict({"session_id": "s1"}) is None
-    assert len(_rows(retro.retros_path())) == 2
-    assert retro.summary()["count"] == 3  # three, four and five wait for the Queen
-
-
-def test_the_cap_counts_a_retro_started_in_an_earlier_stop() -> None:
-    _miss("one")
-    assert retro.verdict({"session_id": "s1"}) is not None
-    _miss("two")
-    _miss("three")
-    second = retro.verdict({"session_id": "s1"})
-    assert second is not None and second["reason"].count("=== Retro brief") == 1
-
-
-def test_stop_hook_active_never_blocks_again() -> None:
+def test_stop_hook_active_is_never_noted() -> None:
     _miss("alpha")
     assert retro.verdict({"session_id": "s1", "stop_hook_active": True}) is None
 
 
-def test_a_payload_without_a_session_id_blocks_nothing() -> None:
+def test_a_payload_without_a_session_id_notes_nothing() -> None:
     _miss("alpha", session="unknown")
     assert retro.verdict({}) is None
     assert retro.verdict({"session_id": "unknown"}) is None
 
 
-def test_an_unwritable_ledger_means_no_block(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unwritable_ledger_means_no_note(monkeypatch: pytest.MonkeyPatch) -> None:
     _miss("alpha")
     monkeypatch.setattr(retro, "_append", lambda *_a, **_k: False)
     assert retro.verdict({"session_id": "s1"}) is None
@@ -193,11 +161,11 @@ def test_a_stale_started_row_with_a_done_row_is_not_pending() -> None:
     assert retro.pending() == []
 
 
-def test_the_hook_restarts_a_stale_retro_once_and_then_stays_quiet() -> None:
+def test_the_hook_notes_a_stale_retro_once_and_then_stays_quiet() -> None:
     row = _miss("alpha")
     _ledger(row["signature"], "started", retro.STALE_AFTER_HOURS + 1)
     result = retro.verdict({"session_id": "s1"})
-    assert result is not None and row["signature"] in result["reason"]
+    assert result is not None and "1 past-session recall miss" in result["systemMessage"]
     assert retro.verdict({"session_id": "s1"}) is None
 
 
@@ -208,17 +176,15 @@ def _deny(target: str, session: str = "s1") -> dict[str, Any]:
 TOOL_RESULTS = "~/.claude/projects/-x/abc/tool-results/%s.txt"
 
 
-def test_deny_misses_of_one_class_start_one_worker_not_one_per_command() -> None:
+def test_deny_misses_of_one_class_are_one_pending_item_not_one_per_command() -> None:
     _deny(f"sed -n '1,9p' {TOOL_RESULTS % 'b1'}")
     _deny(f"grep -o x {TOOL_RESULTS % 'b2'} | sort -u")
-    result = retro.verdict({"session_id": "s1"})
-    assert result is not None and result["reason"].count("=== Retro brief") == 1
-    assert len(retro.pending()) == 0
+    assert len(retro.mine("s1")) == 1
 
 
 def test_a_new_miss_of_a_class_with_a_retro_in_flight_is_recorded_but_starts_nothing() -> None:
     _deny(f"cat {TOOL_RESULTS % 'b1'}")
-    assert retro.verdict({"session_id": "s1"}) is not None
+    _ledger(retro.pending()[0]["signature"], "started", 1)
     later = _deny(f"tail {TOOL_RESULTS % 'b9'}", session="s2")
     assert later["signature"] in {r["signature"] for r in _rows(usage.misses_path())}
     assert retro.verdict({"session_id": "s2"}) is None
@@ -269,9 +235,74 @@ def test_miss_class_sees_a_trailing_climb_out_and_a_config_dir_path() -> None:
 def test_an_older_same_class_miss_from_another_session_does_not_hide_this_sessions_miss() -> None:
     _deny(f"cat {TOOL_RESULTS % 'b1'}", session="other")
     _deny(f"cat {TOOL_RESULTS % 'b2'}", session="s1")
-    result = retro.verdict({"session_id": "s1"})
-    assert result is not None and result["reason"].count("=== Retro brief") == 1
+    assert [r["session_id"] for r in retro.mine("s1")] == ["s1"]
+    assert retro.verdict({"session_id": "s1"}) is not None
 
 
 def test_a_plain_transcript_read_has_no_class() -> None:
     assert retro.miss_class({"kind": "deny", "target": "cat ~/.claude/projects/-x/s.jsonl"}) is None
+
+
+def _reworded(terms: str, session: str = "s1") -> dict[str, Any]:
+    return usage.log_reworded(terms, session_id=session, cwd="/work", transcript_path="/t/s1.jsonl")
+
+
+def test_two_reworded_misses_of_one_search_episode_collapse_to_one_pending_item(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stamps = iter(["2026-12-15T10:00:00Z", "2026-12-15T10:00:06Z"])
+    monkeypatch.setattr(usage, "now_iso", lambda: next(stamps))
+    _reworded("user group")
+    _reworded("meetups")
+    assert len(retro.pending()) == 1
+
+
+def test_a_zero_hit_and_the_reworded_that_follows_it_are_one_pending_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    stamps = iter(["2026-12-15T10:00:00Z", "2026-12-15T10:00:30Z"])
+    monkeypatch.setattr(usage, "now_iso", lambda: next(stamps))
+    _miss("zzzfirst")
+    _reworded("alpha")
+    assert [r["kind"] for r in retro.pending()] == ["zero_hit"]
+
+
+def test_query_misses_far_apart_or_in_different_sessions_stay_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    stamps = iter(["2026-12-15T10:00:00Z", "2026-12-15T10:00:05Z", "2026-12-15T10:30:00Z"])
+    monkeypatch.setattr(usage, "now_iso", lambda: next(stamps))
+    _reworded("user group")
+    _reworded("meetups", session="s2")
+    _reworded("much later")
+    assert len(retro.pending()) == 3
+
+
+def test_the_stop_hook_never_blocks_or_demands_a_spawn() -> None:
+    _miss("alpha")
+    result = retro.verdict({"session_id": "s1"})
+    assert result is not None and "decision" not in result
+    text = result["systemMessage"]
+    assert "1 past-session recall miss" in text and "borg recall retro pending" in text
+    for demand in ("spawn", "verbatim", "Before you stop", "Do not do the retro"):
+        assert demand not in text
+    assert "borg-nanoprobe" not in text
+
+
+def test_the_note_is_shown_once_per_miss_and_pending_keeps_the_miss() -> None:
+    _miss("alpha")
+    assert retro.verdict({"session_id": "s1"}) is not None
+    assert retro.verdict({"session_id": "s1"}) is None
+    assert retro.summary()["count"] == 1
+
+
+def test_a_note_for_another_session_or_with_stop_hook_active_is_not_shown() -> None:
+    _miss("alpha", session="other")
+    assert retro.verdict({"session_id": "s1"}) is None
+    _miss("beta")
+    assert retro.verdict({"session_id": "s1", "stop_hook_active": True}) is None
+
+
+def test_pending_briefs_prints_each_brief_on_demand(capsys: pytest.CaptureFixture[str]) -> None:
+    sig = _miss("alpha beta")["signature"]
+    assert retro.main(["pending"]) == 0
+    assert "=== Retro brief" not in capsys.readouterr().out
+    assert retro.main(["pending", "--briefs"]) == 0
+    out = capsys.readouterr().out
+    assert "=== Retro brief 1 of 1 ===" in out and sig in out and "borg recall retro done" in out

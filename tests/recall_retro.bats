@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
-# Past-session recall R2d, Tier 1 (AC 12): hooks/borg-recall-retro.sh, the Stop hook that has the session spawn a
-# background retro nanoprobe for its own unreviewed recall misses. The decision table (dedupe by signature, the cap of 2,
-# the ledger) is pinned in borg_core/recall/test_retro.py; these cases pin the wrapper, the processes and the
+# Past-session recall R2d, Tier 1 (AC 12): hooks/borg-recall-retro.sh, the Stop hook that tells the session, without
+# blocking, about its own unreviewed recall misses. The decision table (dedupe by signature and class, the ledger) is pinned in borg_core/recall/test_retro.py; these cases pin the wrapper, the processes and the
 # HOOKS_JSON registration. `borg link` showing the misses is pinned in borg_core/link/test_render.py.
 
 load test_helper/setup
@@ -17,10 +16,10 @@ setup() {
     mkdir -p "$(dirname "$MISSES")"
 }
 
-# _miss <session> <signature> [origin]: one misses.jsonl row
+# _miss <session> <signature> [origin] [ts]: one misses.jsonl row
 _miss() {
-    jq -nc --arg s "$1" --arg g "$2" --arg o "${3:-organic}" \
-        '{ts:"2026-12-15T10:00:00Z", kind:"zero_hit", session_id:$s, transcript_path:"/t/x.jsonl", cwd:"/work",
+    jq -nc --arg s "$1" --arg g "$2" --arg o "${3:-organic}" --arg t "${4:-2026-12-15T10:00:00Z}" \
+        '{ts:$t, kind:"zero_hit", session_id:$s, transcript_path:"/t/x.jsonl", cwd:"/work",
           terms:("terms " + $g), origin:$o, signature:$g}' >>"$MISSES"
 }
 
@@ -28,13 +27,18 @@ _run() {
     run bash -c "printf '%s' \"\$1\" | bash '$HOOK' 2>&1" _ "$1"
 }
 
-@test "an unreviewed miss from this session blocks once with a nanoprobe brief" {
+@test "an unreviewed miss from this session prints one non-blocking note and never demands a spawn" {
     _miss s1 aaaa
     _run '{"session_id":"s1","hook_event_name":"Stop"}'
     [ "$status" -eq 0 ]
-    [ "$(printf '%s' "$output" | jq -r .decision)" = "block" ]
-    [[ "$(printf '%s' "$output" | jq -r .reason)" == *"borg-collective:borg-nanoprobe"* ]] || false
-    [[ "$(printf '%s' "$output" | jq -r .reason)" == *"terms aaaa"* ]] || false
+    [ "$(printf '%s' "$output" | jq -r '.decision // "none"')" = "none" ]
+    [ "$(printf '%s' "$output" | jq -r '.continue // true')" = "true" ]
+    msg="$(printf '%s' "$output" | jq -r .systemMessage)"
+    [[ "$msg" == *"1 past-session recall miss pending review"* ]] || false
+    [[ "$msg" == *"borg recall retro pending"* ]] || false
+    for word in spawn verbatim nanoprobe "Before you stop" "Do not do"; do
+        [[ "$msg" != *"$word"* ]] || false
+    done
     [ "$(wc -l <"$LEDGER" | tr -d ' ')" = "1" ]
     _run '{"session_id":"s1","hook_event_name":"Stop"}'
     [ "$status" -eq 0 ]
@@ -51,12 +55,12 @@ _run() {
     [ -z "$output" ]
 }
 
-@test "three misses in one session start two retros" {
-    _miss s1 a1
-    _miss s1 a2
-    _miss s1 a3
+@test "three misses in one session are one note that counts them" {
+    _miss s1 a1 organic 2026-12-15T10:00:00Z
+    _miss s1 a2 organic 2026-12-15T11:00:00Z
+    _miss s1 a3 organic 2026-12-15T12:00:00Z
     _run '{"session_id":"s1"}'
-    [ "$(printf '%s' "$output" | jq -r .reason | grep -c '=== Retro brief')" = "2" ]
+    [[ "$(printf '%s' "$output" | jq -r .systemMessage)" == "3 past-session recall misses pending review"* ]] || false
     _run '{"session_id":"s1"}'
     [ -z "$output" ]
 }

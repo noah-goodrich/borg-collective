@@ -86,11 +86,29 @@ def test_unrelated_query_after_a_hit_listing_is_not_a_rewording() -> None:
     assert not [m for m in _misses() if m["kind"] == "reworded"]
 
 
-def test_overlapping_query_after_a_hit_listing_is_a_rewording() -> None:
-    _catalog_with("alpha beta", "gamma delta")
-    cli.run_query("alpha beta")
-    cli.run_query("alpha gamma")
-    assert [m["kind"] for m in _misses()] == ["reworded"]
+def test_a_refinement_after_a_query_with_hits_logs_no_miss() -> None:
+    _catalog_with("alpha beta", "gamma")
+    cli.run_query("alpha")
+    assert _events("query")[0]["hits"]
+    cli.run_query("beta")
+    assert _misses() == []
+
+
+def test_a_second_query_after_a_zero_hit_query_logs_exactly_one_miss_that_names_the_first() -> None:
+    _catalog_with("alpha beta", "gamma")
+    cli.run_query("zzzfirst")
+    before = len(_misses())
+    cli.run_query("alpha")
+    added = _misses()[before:]
+    assert [m["kind"] for m in added] == ["reworded"]
+    assert added[0]["prior"] == "zzzfirst"
+
+
+def test_a_zero_hit_requery_after_a_zero_hit_query_is_one_reworded_miss_not_two() -> None:
+    _catalog_with("alpha beta", "gamma")
+    cli.run_query("zzzfirst")
+    cli.run_query("zzzsecond")
+    assert [m["kind"] for m in _misses()] == ["zero_hit", "reworded"]
 
 
 def test_a_show_between_queries_is_not_a_rewording() -> None:
