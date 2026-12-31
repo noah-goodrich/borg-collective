@@ -9,12 +9,21 @@ load test_helper/setup
 HOOK="${BATS_TEST_DIRNAME}/../hooks/borg-recall-retro.sh"
 BUILD_PLUGIN="${BATS_TEST_DIRNAME}/../scripts/build-plugin.sh"
 
+# _checkout <dir>: a stand-in checkout with the hook copied in and borg_core linked, so the hook runs "from" <dir>
+_checkout() {
+    mkdir -p "$1/hooks"
+    cp "${BATS_TEST_DIRNAME}/../hooks/borg-recall-retro.sh" "$1/hooks/"
+    ln -sfn "${BATS_TEST_DIRNAME}/../borg_core" "$1/borg_core"
+    printf '%s' "$1/hooks/borg-recall-retro.sh"
+}
+
 setup() {
     setup_temp_dirs
-    unset BORG_RECALL_RETRO BORG_NO_SESSION_HOOKS BORG_RECALL_ORIGIN CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT
-    # BORG_ROOT names the checkout the freshness check reads; a directory that is no git repository keeps the note
-    # free of a "behind origin/main" line, whatever state the developer's clone is in.
-    export BORG_ROOT="$XDG_STATE_HOME/no-checkout"
+    unset BORG_ROOT BORG_RECALL_RETRO BORG_NO_SESSION_HOOKS BORG_RECALL_ORIGIN CLAUDE_CONFIG_DIR CLAUDE_CODE_ENTRYPOINT
+    # The hook runs from a copy inside a directory that is no git repository (borg_core linked in), so the freshness
+    # check, which reads the checkout the hook runs from, adds no "behind origin/main" line whatever state this clone
+    # is in.
+    HOOK="$(_checkout "$XDG_STATE_HOME/no-checkout")"
     MISSES="$XDG_STATE_HOME/borg/recall-eval/misses.jsonl"
     LEDGER="$XDG_STATE_HOME/borg/recall-eval/retros.jsonl"
     mkdir -p "$(dirname "$MISSES")"
@@ -131,7 +140,7 @@ _run() {
     git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m two
     git -C "$repo" update-ref refs/remotes/origin/main HEAD
     git -C "$repo" reset -q --hard HEAD~1
-    export BORG_ROOT="$repo"
+    HOOK="$(_checkout "$repo")"
     _miss s1 aaaa
     _run '{"session_id":"s1","hook_event_name":"Stop"}'
     [ "$status" -eq 0 ]
@@ -140,7 +149,7 @@ _run() {
     [[ "$msg" == *"1 past-session recall miss pending review"* ]] || false
 }
 
-@test "a BORG_ROOT that is no git checkout leaves the note without a behind line" {
+@test "a hook that runs from no git checkout leaves the note without a behind line" {
     _miss s1 aaaa
     _run '{"session_id":"s1","hook_event_name":"Stop"}'
     [ "$status" -eq 0 ]

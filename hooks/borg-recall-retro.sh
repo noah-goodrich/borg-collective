@@ -53,6 +53,7 @@ else
 fi
 [ -n "$_core_root" ] || exit 0
 
-PYTHONSAFEPATH=1 PYTHONPATH="$_core_root${PYTHONPATH:+:$PYTHONPATH}" \
+# BORG_ROOT names the checkout the code runs from, so the freshness check reads that one and not another clone.
+BORG_ROOT="$_core_root" PYTHONSAFEPATH=1 PYTHONPATH="$_core_root${PYTHONPATH:+:$PYTHONPATH}" \
     python3 -m borg_core.recall.retro hook 2>/dev/null <<<"$_input"
 exit 0

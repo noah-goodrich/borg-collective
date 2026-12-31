@@ -399,6 +399,7 @@ def test_the_brief_tells_the_worker_to_fetch_branch_from_fresh_origin_main_and_r
     text = retro.brief(_miss("alpha"))
     assert " fetch -q origin" in text and "worktree from `origin/main`" in text
     assert "never from local HEAD" in text
+    assert "PYTHONPATH=. python3 -m borg_core.recall.cli" in text
     assert text.index("Reproduce") < text.index("Fix it")
 
 
