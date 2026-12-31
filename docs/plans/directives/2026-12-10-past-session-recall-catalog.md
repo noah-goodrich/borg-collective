@@ -121,7 +121,7 @@ per file  same inode, size, mtime  -> skip
           shrank or tail mismatch  -> REWRITE, detached only:
                                       delete rows, re-extract,
                                       log a rewrite event
-          caller's own session     -> skip (excluded anyway)
+          caller's own session     -> indexed like any other (retro 35008e7a)
 stop      when the 500 ms sync deadline passes; leftovers
           go to the next call or hook, and the output says
           "N files not yet indexed"
@@ -149,7 +149,7 @@ borg recall show <pointer> [--context N]
 4. **The stopwatch is a backstop only.** The candidate step runs under a 250 ms deadline: `set_progress_handler` interrupts the statement. On interrupt, the same query reruns on the newest 150,000 rows (`rowid > max - 150000`, about two months at today's rate). It measured 65 to 117 ms at 16 times and runs under its own 150 ms deadline. If that trips too, the newest five matches come back (0.6 ms). The header says which path answered and suggests adding a term or `--since`. The stopwatch bounds the damage; it is not the scaling answer, because a query that trips it has lost its ranking.
 5. **Rerank and filter.**
    - Tool-call rows are down-weighted (bm25 × 0.5, since bm25 is negative).
-   - The calling session and its subagents are excluded.
+   - The calling session and its subagents are searchable, except their own `borg recall` calls (retro 35008e7a).
    - Date, repository and role filters apply here.
    - Each session keeps at most 2 hits.
 6. **Snippets** for the final 5 only, cut to 300 characters.

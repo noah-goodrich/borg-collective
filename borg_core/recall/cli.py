@@ -148,7 +148,7 @@ def run_query(
     """One ``borg recall <terms>`` call: top up the catalog, search, log, return the cards."""
     started = time.perf_counter()
     session = _caller()
-    res = sync.sync(exclude_session=session or None, deadline_s=sync_deadline_s)
+    res = sync.sync(deadline_s=sync_deadline_s)
     _log_sync_events(res, session)
     if res.needs_rebuild:
         spawn_rebuild()
