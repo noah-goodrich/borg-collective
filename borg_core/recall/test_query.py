@@ -109,14 +109,27 @@ def test_each_session_keeps_at_most_two_hits() -> None:
     assert len(result.hits) == 2
 
 
-def test_calling_session_is_excluded_and_filters_apply() -> None:
+def test_calling_session_is_searchable_and_filters_apply() -> None:
     _session("-proj-a", "me", ["borg note mine"])
     _session("-proj-b", "other", ["borg note theirs", "borg note reply"])
     conn = _build()
-    assert {h.session for h in query.search(conn, "borg note", session="me").hits} == {"other"}
+    assert {h.session for h in query.search(conn, "borg note", session="me").hits} == {"me", "other"}
     assert {h.session for h in query.search(conn, "borg note", repo="proj-a").hits} == {"me"}
     assert {h.role for h in query.search(conn, "borg note", role="assistant").hits} == {"assistant"}
     assert not query.search(conn, "borg note", since="2027-01-01").hits
+
+
+def test_calling_session_finds_its_own_tool_output_but_not_its_own_recall_call() -> None:
+    path = _session("-proj-a", "me", ["start"])
+    call = {"type": "tool_use", "name": "Bash", "input": {"command": "borg recall bzjzci8su"}}
+    other = {"type": "tool_use", "name": "Bash", "input": {"command": "tail -15 tool-results/bzjzci8su.txt"}}
+    with path.open("a", encoding="utf-8") as f:
+        for i, block in enumerate((call, other)):
+            line = {"type": "assistant", "uuid": _uuid("me", 90 + i), "timestamp": "2026-12-01T00:00:00.000Z"}
+            f.write(json.dumps({**line, "message": {"content": [block]}}) + "\n")
+    hits = query.search(_build(), "bzjzci8su", session="me").hits
+    assert len(hits) == 1
+    assert hits[0].session == "me"
 
 
 def _broad_corpus() -> sqlite3.Connection:

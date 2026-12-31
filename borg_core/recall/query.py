@@ -9,7 +9,8 @@ The design is docs/plans/directives/2026-12-10-past-session-recall-catalog.md, "
     deadline  the ranked candidate step runs under QUERY_DEADLINE_S (a progress handler interrupts the statement); on
               interrupt the same query reruns on the newest WINDOW_ROWS rows under WINDOW_DEADLINE_S; if that trips too,
               the newest 5 matches come back unranked. ``QueryResult.path`` says which answered
-    rerank    tool rows count half, the caller's own session is excluded, date, repo and role filters apply, at most 2
+    rerank    tool rows count half, the caller's own `borg recall` calls are excluded (the rest of its session is
+              searchable: a compaction drops it from context), date, repo and role filters apply, at most 2
               hits per session, 5 cards in all
 
 Ranking is FTS5 ``rank`` (bm25); the matched-set ranking of step (b) is R2e, so there is no second ranker here. This
@@ -155,7 +156,7 @@ WITH c AS (
   SELECT r.id, r.uuid, r.ts, r.role, f.project, f.session,
          c.bm * CASE r.role WHEN 'tool_use' THEN 0.5 ELSE 1.0 END AS score
   FROM c JOIN records r ON r.id = c.id JOIN files f ON f.id = r.file_id
-  WHERE f.session != :self AND COALESCE(f.parent_session, '') != :self
+  WHERE NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE 'Bash borg recall%')
     AND COALESCE(r.ts, '') >= :since AND COALESCE(r.ts, '') < :until
     AND (:role = '' OR r.role = :role)
     AND (:repo = '' OR f.project = :repo OR f.project LIKE '%-' || :repo)
@@ -169,7 +170,7 @@ _NEWEST_SQL = """
 SELECT r.id, r.uuid, r.ts, r.role, f.project, f.session, 0.0
 FROM records r JOIN files f ON f.id = r.file_id
 WHERE r.id IN (SELECT rowid FROM records_fts WHERE records_fts MATCH :q ORDER BY rowid DESC LIMIT 200)
-  AND f.session != :self AND COALESCE(f.parent_session, '') != :self
+  AND NOT ((f.session = :self OR COALESCE(f.parent_session, '') = :self) AND r.role = 'tool_use' AND r.body LIKE 'Bash borg recall%')
   AND COALESCE(r.ts, '') >= :since AND COALESCE(r.ts, '') < :until
   AND (:role = '' OR r.role = :role)
   AND (:repo = '' OR f.project = :repo OR f.project LIKE '%-' || :repo)

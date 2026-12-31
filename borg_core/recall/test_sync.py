@@ -314,18 +314,6 @@ def test_a_second_rebuild_while_one_runs_is_skipped():
     assert not catalog.db_path().exists()
 
 
-def test_the_callers_own_session_is_not_indexed_until_a_later_call():
-    _transcript("-dev-a", "s1.jsonl@11", [_msg("u1", "other session")])
-    _transcript("-dev-a", "mine.jsonl@12", [_msg("u2", "my own words")])
-    _built()
-    path = archive.archive_dir() / "-dev-a" / "mine.jsonl@12"
-    _append(path, _msg("u3", "more of my words"))
-    sync.sync(exclude_session="mine")
-    assert "more of my words" not in _bodies()
-    sync.sync()
-    assert "more of my words" in _bodies()
-
-
 # ── deadline, lock, term_df, meta ────────────────────────────────────────────────────────────────
 
 

@@ -103,6 +103,20 @@ def _previous_query(session: str, now: float) -> dict | None:
     return mine[-1] if when is not None and now - when <= usage.REFORMULATION_SECONDS else None
 
 
+def _is_rewording(previous: dict, terms: str) -> bool:
+    """A different query after one that listed hits counts only when it shares a term with it.
+
+    Two unrelated questions asked back to back (one call, two ``borg recall`` runs) are not a rewording; the
+    earlier one answered, or was never about this. A previous query with no hits is a rewording whatever follows.
+    """
+    before = str(previous.get("q", ""))
+    if usage.normalize_terms(before) == usage.normalize_terms(terms):
+        return False
+    if previous.get("ev") == "query" and previous.get("hits"):
+        return bool(set(before.lower().split()) & set(terms.lower().split()))
+    return True
+
+
 def _source_of(pointer: str, session: str) -> dict[str, Any]:
     """``from_call`` and ``rank`` when this session's latest listing of ``pointer`` was a query card."""
     if not session:
@@ -134,7 +148,7 @@ def run_query(
     """One ``borg recall <terms>`` call: top up the catalog, search, log, return the cards."""
     started = time.perf_counter()
     session = _caller()
-    res = sync.sync(exclude_session=session or None, deadline_s=sync_deadline_s)
+    res = sync.sync(deadline_s=sync_deadline_s)
     _log_sync_events(res, session)
     if res.needs_rebuild:
         spawn_rebuild()
@@ -202,7 +216,7 @@ def _log_query(
         )
         if not result.matches and not result.hits:
             usage.log_zero_hit(terms, **ident)
-    if previous is not None and usage.normalize_terms(str(previous.get("q", ""))) != usage.normalize_terms(terms):
+    if previous is not None and _is_rewording(previous, terms):
         usage.log_reworded(terms, **ident)
 
 

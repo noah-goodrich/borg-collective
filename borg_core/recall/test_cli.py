@@ -79,6 +79,20 @@ def test_reworded_second_query_logs_a_reworded_miss() -> None:
     assert _misses()[1]["terms"] == "alpha"
 
 
+def test_unrelated_query_after_a_hit_listing_is_not_a_rewording() -> None:
+    _catalog_with("alpha beta", "gamma delta")
+    cli.run_query("alpha")
+    cli.run_query("gamma")
+    assert not [m for m in _misses() if m["kind"] == "reworded"]
+
+
+def test_overlapping_query_after_a_hit_listing_is_a_rewording() -> None:
+    _catalog_with("alpha beta", "gamma delta")
+    cli.run_query("alpha beta")
+    cli.run_query("alpha gamma")
+    assert [m["kind"] for m in _misses()] == ["reworded"]
+
+
 def test_a_show_between_queries_is_not_a_rewording() -> None:
     _catalog_with("alpha beta", "gamma")
     cli.run_query("alpha")
