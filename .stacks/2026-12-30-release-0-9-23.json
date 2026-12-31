@@ -1,0 +1,108 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#719",
+    "title": "agent guard allows the Cortex router agent"
+  },
+  "desc": "borg 0.9.23: the Cortex router agent allowance, the canary fix worker, worktree and stash safety for workers, and recall fixes",
+  "program": "2026-12-30-release-0-9-23",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#698",
+      "status": "merged",
+      "why": "new feature worktrees start from origin's default branch"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#699",
+      "status": "merged",
+      "why": "relaunched drone windows get the right-hand shell pane"
+    },
+    {
+      "lane": "_default",
+      "order": "3",
+      "ref": "noah-goodrich/borg-collective#700",
+      "status": "merged",
+      "why": "canary changelog acknowledgement ledger"
+    },
+    {
+      "lane": "_default",
+      "order": "4",
+      "ref": "noah-goodrich/borg-collective#701",
+      "status": "merged",
+      "why": "borg canary --gate-hash"
+    },
+    {
+      "lane": "_default",
+      "order": "5",
+      "ref": "noah-goodrich/borg-collective#702",
+      "status": "merged",
+      "why": "borg next row for the canary fix PR"
+    },
+    {
+      "lane": "_default",
+      "order": "6",
+      "ref": "noah-goodrich/borg-collective#703",
+      "status": "merged",
+      "why": "borg canary fix launches an unattended fix worker"
+    },
+    {
+      "lane": "_default",
+      "order": "7",
+      "ref": "noah-goodrich/borg-collective#704",
+      "status": "merged",
+      "why": "canary reports failing bats files and the proof runs them"
+    },
+    {
+      "lane": "_default",
+      "order": "8",
+      "ref": "noah-goodrich/borg-collective#705",
+      "status": "merged",
+      "why": "tests for the watch, extensions, census, drone and sync scripts"
+    },
+    {
+      "lane": "_default",
+      "order": "9",
+      "ref": "noah-goodrich/borg-collective#719",
+      "status": "merged",
+      "why": "agent and workflow guards allow the Cortex router agent on Sonnet or Haiku"
+    },
+    {
+      "lane": "_default",
+      "order": "10",
+      "ref": "noah-goodrich/borg-collective#721",
+      "status": "merged",
+      "why": "one rule for tool-results deny false positives"
+    },
+    {
+      "lane": "_default",
+      "order": "11",
+      "ref": "noah-goodrich/borg-collective#722",
+      "status": "merged",
+      "why": "contract-macos runs on macos-26-intel"
+    },
+    {
+      "lane": "_default",
+      "order": "12",
+      "ref": "noah-goodrich/borg-collective#713",
+      "status": "merged",
+      "why": "an unrelated query after a hit listing is not a rewording"
+    },
+    {
+      "lane": "_default",
+      "order": "13",
+      "ref": "noah-goodrich/borg-collective#710",
+      "status": "merged",
+      "why": "recall searches the calling session"
+    },
+    {
+      "lane": "_default",
+      "order": "14",
+      "ref": "noah-goodrich/borg-collective#717",
+      "status": "merged",
+      "why": "workers never use the shared git stash"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 A runbook for installing borg on a fresh machine, or for bringing a machine from an older borg to the current release. It is the only setup page: the old `docs/work-machine-setup.md` was folded into section 3 on 2026-12-11. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.22 and main at 883f1cee.
+This page was last checked against release 0.9.23 and main at f3648c53.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -192,14 +192,15 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.22, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.22, below |
-| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.22, below |
-| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.22, below |
-| 0.9.18 | 0.9.19 update order, then 0.9.20 to 0.9.22, below |
-| 0.9.19 | 0.9.20 update order, then 0.9.21, 0.9.22, below |
-| 0.9.20 | 0.9.21 update order, then 0.9.22, below |
-| 0.9.21 | 0.9.22 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.23, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.23, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.23, below |
+| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.23, below |
+| 0.9.18 | 0.9.19 update order, then 0.9.20 to 0.9.23, below |
+| 0.9.19 | 0.9.20 update order, then 0.9.21 to 0.9.23, below |
+| 0.9.20 | 0.9.21 update order, then 0.9.22, 0.9.23, below |
+| 0.9.21 | 0.9.22 update order, then 0.9.23, below |
+| 0.9.22 | 0.9.23 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -215,9 +216,24 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
-### Main after 0.9.22 (unreleased)
+### Updating to 0.9.23: update order
 
-- #719 (agent guard): the agent and workflow guards now allow the Cortex Code plugin's router agent, `snowflake-cortex-code:cortex-router-agent`, when the call names `sonnet` or `haiku`. A call with no model is denied, because the agent pins none and would inherit Opus. With plugin 3.8.0 or later, set its `router_model` option to `haiku` so its routing instruction passes the model. It loads after `claude plugin update` and a session restart.
+0.9.23 needs no migration. A machine on 0.9.22 follows the normal upgrade (section 4): `run-in <BORG> ./install.sh`, where `<BORG>` is your borg-collective checkout. An older machine does the earlier sections first, oldest first. Restart every open Claude Code session afterwards so it loads the new hooks and agents. The recall Python is loaded from the borg-collective checkout that the `borg` on PATH runs from, so fast-forward that checkout to 0.9.23. What changes for you:
+
+- #719 (agent guard): the agent and workflow guards now allow the Cortex Code plugin's router agent, `snowflake-cortex-code:cortex-router-agent`, when the call names `sonnet` or `haiku`. A call with no model is denied, because the agent pins none and would inherit Opus. Install Cortex Code plugin 3.8.0 or later only after this release is loaded, and set its `router_model` option to `haiku` so its routing instruction passes the model.
+- #717 (workers): `borg-nanoprobe`, `borg-grunt` and the recall retro brief forbid `git stash`, because every worktree of a repository shares one stash. Workers commit work in progress on their own branch instead.
+- #698 (drone): `drone feature` and the nanoprobe worktree recipe fetch origin and start a new branch from its default branch, not from whatever the main checkout has checked out.
+- #699 (resume): a drone window relaunched by the resume watcher gets the plain shell pane on the right, like a `drone up` window.
+- #700, #701, #704 (canary): `config/canary-acks.tsv` records changelog lines already reviewed, so they no longer hold a Claude Code upgrade. `borg canary --gate-hash` prints a hash of the verdict inputs. A failed offline suite lists every failing test with its bats file.
+- #702, #703 (canary): `borg canary fix` launches one unattended worker that fixes a failed canary on its own branch. A wrapper opens the PR, never merges it, and `borg next` shows a row asking you to review it.
+- #710 (recall): `borg recall` now indexes and searches the calling session too, so a session can find its own work from before a compaction. Only its own `borg recall` calls are left out.
+- #713 (recall): an unrelated query right after one that listed hits no longer counts as a rewording miss.
+- #721 (recall): reading a saved `tool-results` or `memory` file, or a non-`.jsonl` file under a session directory, is no longer denied as a past transcript. A false-positive class with a retro in flight or an open PR starts no second worker.
+- #705, #722 (tests): more script coverage, and the macOS contract check runs on `macos-26-intel`. Nothing changes at runtime.
+
+The hook and agent changes (#698 for the nanoprobe, #717, #719) load after the plugin mirror is updated and the session restarts.
+
+Check: `cat <BORG>/VERSION` prints 0.9.23, and `claude plugin list` shows borg-collective 0.9.23.
 
 ### Updating to 0.9.22: update order
 
