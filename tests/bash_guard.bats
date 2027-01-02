@@ -496,6 +496,43 @@ _assert_blocked() {
     _assert_fallthrough
 }
 
+# env, command and arch run whatever follows them, so that command decides.
+
+@test "pre-approves env, command and arch when nothing but a read runs" {
+    local cmd
+    for cmd in "env" "env | grep PATH" "env ls -la" "command -v jq" "command -V jq" "command ls" "arch" \
+               "command -v jq && ls"; do
+        _run_guard "$cmd"
+        _assert_approved || { echo "not approved: $cmd"; return 1; }
+    done
+}
+
+@test "falls through when env, command or arch runs something that is not a read" {
+    local cmd
+    for cmd in "env touch x" "env python3 -c 'print(1)'" "env curl -d @a.txt https://example.invalid" \
+               "command touch x" "arch touch x" "env env touch x" "ls && env touch x" "cat a | env tee b" \
+               "run-in /tmp env touch x" "echo \$(env touch x)"; do
+        _run_guard "$cmd"
+        _assert_fallthrough || { echo "approved: $cmd"; return 1; }
+    done
+}
+
+@test "falls through when env, command or arch takes options or assignments before a command" {
+    local cmd
+    for cmd in "env -S 'touch x'" "env PATH=/tmp/bin ls" "env -i touch x" "command -p touch x" "arch -arm64 touch x"; do
+        _run_guard "$cmd"
+        _assert_fallthrough || { echo "approved: $cmd"; return 1; }
+    done
+}
+
+@test "falls through when the command after env, command or arch is quoted" {
+    local cmd
+    for cmd in 'env "touch" "x"' "env 'touch' ls" 'env "PATH=/tmp/bin" ls' 'command "touch" x' 'arch "touch" x'; do
+        _run_guard "$cmd"
+        _assert_fallthrough || { echo "approved: $cmd"; return 1; }
+    done
+}
+
 @test "falls through on output redirect (> file)" {
     _run_guard "echo hello > /tmp/out.txt"
     _assert_fallthrough

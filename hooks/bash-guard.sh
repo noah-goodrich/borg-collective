@@ -317,6 +317,18 @@ _trim() {
     echo "$s"
 }
 
+# env, command and arch run whatever follows them, so judge that command instead.
+# Takes one segment; returns 0 if RO. Options and NAME=VALUE can change what runs
+# (env -S, env PATH=...), so anything but a plain command after them is not RO.
+_wrapper_ro() {
+    local bin="${1%% *}" rest=""
+    [[ "$1" == *" "* ]] && rest=$(_trim "${1#* }")
+    [[ -z "$rest" ]] && return 0
+    [[ "$bin" == "command" && "$rest" =~ ^-[vV]([[:space:]]|$) ]] && return 0
+    [[ "$rest" == -* || "${rest%% *}" == *=* ]] && return 1
+    is_segment_ro "$rest"
+}
+
 # Classify a single "segment" (one invocation, no top-level pipes/chains).
 # Returns 0 if RO, 1 otherwise.
 is_segment_ro() {
@@ -356,6 +368,10 @@ is_segment_ro() {
         is_command_ro "$remainder" && return 0 || return 1
     fi
 
+    case "$bin" in
+        env|command|arch) _wrapper_ro "$seg"; return ;;
+    esac
+
     # Simple RO binaries
     case "$bin" in
         cat|head|tail|less|more|nl|od|xxd|hexdump|strings|tac) return 0 ;;
@@ -363,11 +379,11 @@ is_segment_ro() {
         grep|egrep|fgrep|rg|ag|ack) return 0 ;;
         wc|stat|file|du|df|size) return 0 ;;
         shasum|sha256sum|sha1sum|md5|md5sum|cksum) return 0 ;;
-        which|command|type|whence|whereis|locate) return 0 ;;
+        which|type|whence|whereis|locate) return 0 ;;
         echo|printf) return 0 ;;
         sort|uniq|cut|paste|tr|rev|column|expand|unexpand|fold|fmt) return 0 ;;
         date|cal) return 0 ;;
-        uname|hostname|whoami|id|tty|env|printenv|locale|arch) return 0 ;;
+        uname|hostname|whoami|id|tty|printenv|locale) return 0 ;;
         ps|uptime|w|last|free|sysctl|vm_stat) return 0 ;;
         jq|yq|tomlq|xq) return 0 ;;
         awk|xargs) return 0 ;;
@@ -594,6 +610,10 @@ is_command_ro() {
     uq_split=$(printf '%s' "$cmd" | tr -d '\047"' | sed -E 's/[[:space:]]*(&&|\|\||[;|])[[:space:]]*/\n/g')
     while IFS= read -r uq_seg; do
         uq_seg=$(_trim "$uq_seg")
+        # Same for a quoted command after a wrapper (env "touch" x).
+        case "${uq_seg%% *}" in
+            env|command|arch) _wrapper_ro "$uq_seg" || return 1 ;;
+        esac
         [[ "${uq_seg%% *}" == "find" ]] || continue
         echo " $uq_seg " | grep -qE '[[:space:]](-exec|-delete|-ok|-execdir|-okdir|-fprint|-fprintf)([[:space:]]|$)' && return 1
     done <<< "$uq_split"
