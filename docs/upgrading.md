@@ -2,7 +2,7 @@
 
 A runbook for installing borg on a fresh machine, or for bringing a machine from an older borg to the current release. It is the only setup page: the old `docs/work-machine-setup.md` was folded into section 3 on 2026-12-11. It is written so that a person, or a Claude Code session with no other context, can follow it top to bottom. The GitHub release notes for each version describe what changed; this page holds the per-machine steps, and a future release that needs anything from you adds a row to the migration table in section 5 instead of rewriting the notes.
 
-This page was last checked against release 0.9.24 and main at dfe0800d.
+This page was last checked against release 0.9.25 and main at fd057f36.
 
 ## 1. Who this is for and how to use it with Claude Code
 
@@ -192,16 +192,17 @@ Find the row for the version you started from. If you skipped several releases, 
 | 0.9.11 | 0.9.12 update order, below |
 | 0.9.12 | 0.9.13 update order, below |
 | 0.9.13 | 0.9.14 update order, below |
-| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.24, below |
-| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.24, below |
-| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.24, below |
-| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.24, below |
-| 0.9.18 | 0.9.19 update order, then 0.9.20 to 0.9.24, below |
-| 0.9.19 | 0.9.20 update order, then 0.9.21 to 0.9.24, below |
-| 0.9.20 | 0.9.21 update order, then 0.9.22 to 0.9.24, below |
-| 0.9.21 | 0.9.22 update order, then 0.9.23, 0.9.24, below |
-| 0.9.22 | 0.9.23 update order, then 0.9.24, below |
-| 0.9.23 | 0.9.24 update order, below |
+| 0.9.14 | 0.9.16 update order, then 0.9.17 to 0.9.25, below |
+| 0.9.15 | 0.9.16 update order, then 0.9.17 to 0.9.25, below |
+| 0.9.16 | 0.9.17 update order, then 0.9.18 to 0.9.25, below |
+| 0.9.17 | 0.9.18 update order, then 0.9.19 to 0.9.25, below |
+| 0.9.18 | 0.9.19 update order, then 0.9.20 to 0.9.25, below |
+| 0.9.19 | 0.9.20 update order, then 0.9.21 to 0.9.25, below |
+| 0.9.20 | 0.9.21 update order, then 0.9.22 to 0.9.25, below |
+| 0.9.21 | 0.9.22 update order, then 0.9.23 to 0.9.25, below |
+| 0.9.22 | 0.9.23 update order, then 0.9.24, 0.9.25, below |
+| 0.9.23 | 0.9.24 update order, then 0.9.25, below |
+| 0.9.24 | 0.9.25 update order, below |
 
 Cortex hooks: 0.9.7's `borg setup` registers borg's Cortex hooks in Cortex's `hooks.json`, where Cortex reads them; older versions wrote them to a file Cortex never read. The normal upgrade's `borg setup` step does it, nothing extra.
 
@@ -217,9 +218,11 @@ run-in <BORG> ./install.sh
 
 2. Run `borg doctor`. Every RESUME row should now be OK except `resume-guardian`, which stays a known warning (section 6). On a machine signed in with a subscription this clears both the `resume-watch` and the `resume-probe` FAIL rows: the probe reads the path of the Claude binary from the watcher's plist, so it cannot pass without it. Tell the accounts apart by what `claude -p /usage` prints. A `Total cost:` summary is a usage-billed account: it has no session limit, so `resume-probe` shows `INFO`, not `OK`: limit-class resumes and the guardian's limit thresholds do not apply there, and every other resume path is unchanged. "You are currently using your subscription" with a limits breakdown and no `Current session:` line is a subscription with session limits, but the session percentage then has to come from the status line. Until `borg setup --statusline` is run and a session is open, `resume-probe` is a `FAIL` that names that command, and that FAIL is expected, not a probe bug. If the status line runs and Claude Code still sends it no `rate_limits` (an Enterprise seat can be like this), `resume-probe` shows `UNSUPPORTED`: the usage guardian cannot work on that account, nothing borg installs changes it, and doctor does not count it as a failure. Any other `FAIL` on that row means the probe could not read `/usage` at all: check `BORG_CLAUDE_BIN` in the watcher plist.
 
-### Unreleased: recall retros ask instead of command
+### Updating to 0.9.25: update order
 
-Needs no migration and no `borg setup` beyond the normal upgrade, because the recall Python loads from the borg-collective checkout that `borg` runs from. Two changes to the recall-miss retro loop: the Stop hook (`borg-recall-retro.sh`) no longer blocks the stop or orders a background retro; it prints one non-blocking note, once per miss, and `borg recall retro pending --briefs` is how you see the pending misses and their retro briefs when you choose. New in this change: when the checkout `borg` runs from is behind origin/main (a local-refs check, no fetch), the note and `retro pending` lead with one line saying how many commits behind, so pull before reviewing; and each retro brief now tells the worker to fetch, branch from a fresh origin/main, reproduce the miss there before any fix, and open no PR when it does not reproduce.
+0.9.25 needs no migration and no `borg setup` beyond the normal upgrade (section 4), because the recall Python loads from the borg-collective checkout that `borg` runs from. Two changes to the recall-miss retro loop: the Stop hook (`borg-recall-retro.sh`) no longer blocks the stop or orders a background retro; it prints one non-blocking note, once per miss, and `borg recall retro pending --briefs` is how you see the pending misses and their retro briefs when you choose. New in this change: when the checkout `borg` runs from is behind origin/main (a local-refs check, no fetch), the note and `retro pending` lead with one line saying how many commits behind, so pull before reviewing; and each retro brief now tells the worker to fetch, branch from a fresh origin/main, reproduce the miss there before any fix, and open no PR when it does not reproduce.
+
+The hook change ships in the 0.9.25 plugin mirror and loads after a session restart. Check: `cat <BORG>/VERSION` prints 0.9.25, and `claude plugin list` shows borg-collective 0.9.25.
 
 ### Updating to 0.9.24: update order
 
