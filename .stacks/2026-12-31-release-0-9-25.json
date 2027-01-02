@@ -1,0 +1,24 @@
+{
+  "apex": {
+    "ref": "noah-goodrich/borg-collective#726",
+    "title": "borg 0.9.25"
+  },
+  "desc": "borg 0.9.25: the recall retro hook asks instead of commanding, with a freshness guard and repro gate",
+  "program": "2026-12-31-release-0-9-25",
+  "rows": [
+    {
+      "lane": "_default",
+      "order": "1",
+      "ref": "noah-goodrich/borg-collective#723",
+      "status": "merged",
+      "why": "the retro hook prints a non-blocking note instead of blocking the stop"
+    },
+    {
+      "lane": "_default",
+      "order": "2",
+      "ref": "noah-goodrich/borg-collective#726",
+      "status": "merged",
+      "why": "freshness guard and repro gate for retros"
+    }
+  ]
+}
